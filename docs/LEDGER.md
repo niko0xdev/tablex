@@ -56,6 +56,7 @@ Commands and results on this host (Apple Silicon, macOS, `rustc 1.100.0`):
 2. `cargo clippy --workspace --all-targets -- -D warnings` → **PASS**; `cargo clippy -p ds-desktop-ui --features preview --all-targets -- -D warnings` → **PASS**
 3. `cargo test --workspace` → **PASS** (88 passed, 0 failed, 2 ignored live tests)
 4. Live agent flow → **PASS** for Claude Code 2.1.296, Codex CLI 0.167.0, OpenCode 2.4.1 (see table)
+5. `cargo build --release -p database-studio` → **PASS**; stripped binary **36 MB** (the bundle budget in ADR-012 should be re-measured with `packaging/macos/build_dmg.sh`); `database-studio --self-check` → **PASS**
 
 Known limitations and follow-ups:
 
