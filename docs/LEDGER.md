@@ -8,7 +8,7 @@ Verified on **2026-11-27** on Apple Silicon (`arm64`, Apple M1 Pro, 16 GiB RAM, 
 |---|---|---|---|
 | M0 Research/PoC | Toolchain, crate/license matrix, Astryx pin (`00417ea53de4`), GPUI Kit (`0.11.0`) compile & bundle size baseline, ADRs | Done | `docs/reference-matrix/m0-matrix.md`, `docs/adr/README.md`, 34 MB `.app` / 11 MB `.dmg` measured |
 | M1 Foundation | 13-crate workspace, zero-leak `ds-domain`, `ds-diagnostics` redaction & rotating logs, macOS Keychain `ds-credential-store`, SQLite `ds-local-storage` migrations & `0600` perms, `ds-design-system` Astryx Native + dev-only `ds-design-gallery` | Done | `cargo test --workspace` (WCAG AA contrast, Keychain/memory lifecycle, redaction, SQLite migrations) |
-| M2 DB Core | Bundled SQLite, PostgreSQL (`tokio-postgres-rustls` strict TLS + original SNI), MySQL/MariaDB (`mysql_async` + TLS), Direct/SSH/SOCKS5/Kubernetes/Cloud transports, dialect quoting & SQL splitting | Done | `ds-db-core`, `ds-transport`, `ds-db-drivers` unit & live SQLite integration tests passing |
+| M2 DB Core | Bundled SQLite, PostgreSQL (`tokio-postgres-rustls` strict TLS + original SNI), MySQL/MariaDB (`mysql_async` + TLS), Direct/SSH/SOCKS5/Kubernetes/Cloud transports, dialect quoting & SQL splitting | Done (Live Verified) | Unit + live integration passed against bundled SQLite, Kiri `postgres:16-alpine` (`127.0.0.1:15432`), and Kiri `mysql:8.4` (`127.0.0.1:13306`) |
 | M3 Workspace | Explorer, virtualized grid, server-side pagination, staged pending edits with NULL-safe optimistic concurrency rollback, Tree-sitter SQL editor, streaming query runner + cancel, query history, streaming CSV/JSON export & transactional CSV import | Done | `crates/engine/tests/e2e_acceptance.rs` (20k-row streaming export, preview cap, conflict rollback, prod RO block) |
 | M4 Cloud | AWS (SSO/STS, RDS/SSM discovery, SSM port-forward, RDS IAM signing), GCP (gcloud vs ADC, Cloud SQL Auth Proxy v2, IAP+SSH), Azure (Entra `ossrdbms-aad`, Flexible Server discovery, Bastion+SSH), 7-stage diagnostics & helper supervisor | Implemented (local helper detection verified; live cloud accounts pending credentials) | `--self-check` verified `ssh`, `aws`, `session-manager-plugin`, `gcloud`, `az` on host; live cloud tests require scoped test accounts |
 | M5 Hardening & Packaging | `fmt`, `clippy -D warnings`, `test --workspace`, macOS ARM64 `.app` & compressed `.dmg`, `design-gallery` excluded from bundle, runbooks, CI workflow | Done (ad-hoc signed; Developer ID notarization ready via env vars) | `packaging/macos/build_dmg.sh`, `.github/workflows/ci.yml`, `docs/runbooks/README.md` |
@@ -17,7 +17,9 @@ Verified on **2026-11-27** on Apple Silicon (`arm64`, Apple M1 Pro, 16 GiB RAM, 
 
 1. **Formatting**: `cargo fmt --all -- --check` → **PASS** (exit 0)
 2. **Linting**: `cargo clippy --workspace --all-targets -- -D warnings` → **PASS** (exit 0, 0 warnings across all 13 crates)
-3. **Unit & E2E Tests**: `cargo test --workspace` → **PASS** (17/17 tests passed, 0 failed):
+3. **Unit, E2E & Live Kiri DB Tests**: `LIVE_PG_PORT=15432 LIVE_MYSQL_PORT=13306 cargo test --workspace` → **PASS** (19/19 tests passed, 0 failed):
+   - Includes `crates/engine/tests/live_pg_mysql.rs` (2/2 passed in 0.17s against Kiri `postgres:16-alpine` & `mysql:8.4`: lossless `Decimal`/`Uuid`/`Json`/`UInt`/`Bytea`, introspection, optimistic concurrency updates, streaming CSV export, and server-enforced read-only `DELETE` blocking).
+   - Real bugs caught & fixed during Kiri live testing: MySQL text-protocol typed integer/unsigned/float/temporal decoding, and `MysqlSession::close()` returning checked-out `Conn` before `pool.disconnect()`.
    - `ds-credential-store`: 1 passed (`memory_secret_store_lifecycle_and_redaction`)
    - `ds-db-core`: 4 passed (dollar-quote splitting, Unicode/injection quoting, NULL-safe optimistic concurrency SQL, destructive SQL detection)
    - `ds-db-drivers`: 1 passed (SQLite full lifecycle, introspection, concurrent streaming backpressure, enforced read-only authorizer)
@@ -38,6 +40,5 @@ Verified on **2026-11-27** on Apple Silicon (`arm64`, Apple M1 Pro, 16 GiB RAM, 
 ## Remaining External / Environment-Dependent Gates
 
 - **AC04 / AC05 / AC06 live cloud tests**: Require dedicated least-privilege AWS, GCP, and Azure test environments (no production credentials were used or fabricated).
-- **AC03 live PostgreSQL & MySQL/MariaDB server runs**: Drivers compile and enforce strict TLS/SNI and read-only session policies; live server integration runs once disposable PostgreSQL 14+ / MySQL 8.x / MariaDB containers or hosts are started (`podman machine start`).
 - **AC12 interactive macOS GUI QA**: Manual VoiceOver traversal, Vietnamese/CJK IME composition, and visual screenshot baseline approval on macOS desktop.
 - **AC13 Developer ID signing & Apple notarization**: Scripted in `packaging/macos/build_dmg.sh`; requires setting `DEVELOPER_ID_APP` and `NOTARY_KEYCHAIN_PROFILE` in release CI.

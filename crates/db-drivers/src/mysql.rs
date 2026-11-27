@@ -124,7 +124,7 @@ impl DatabaseDriver for MysqlDriver {
         Ok(Arc::new(MysqlSession {
             engine: self.engine,
             pool,
-            conn: Mutex::new(conn),
+            conn: Mutex::new(Some(conn)),
             connection_id,
             readonly_enforcement,
             tx_state: StdMutex::new(TransactionState::Idle),
@@ -135,10 +135,19 @@ impl DatabaseDriver for MysqlDriver {
 pub struct MysqlSession {
     engine: EngineKind,
     pool: Pool,
-    conn: Mutex<Conn>,
+    conn: Mutex<Option<Conn>>,
     connection_id: u32,
     readonly_enforcement: ReadOnlyEnforcement,
     tx_state: StdMutex<TransactionState>,
+}
+
+fn active_conn(guard: &mut Option<Conn>) -> AppResult<&mut Conn> {
+    guard.as_mut().ok_or_else(|| {
+        AppError::new(
+            ErrorCategory::NetworkUnreachable,
+            "MySQL session has already been closed",
+        )
+    })
 }
 
 fn to_mysql_params(params: &[TypedValue]) -> Vec<MyValue> {
@@ -168,7 +177,11 @@ fn to_mysql_params(params: &[TypedValue]) -> Vec<MyValue> {
         .collect()
 }
 
-fn decode_mysql_value(val: MyValue, col_type: mysql_async::consts::ColumnType) -> TypedValue {
+fn decode_mysql_value(
+    val: MyValue,
+    col_type: mysql_async::consts::ColumnType,
+    is_unsigned: bool,
+) -> TypedValue {
     use mysql_async::consts::ColumnType;
     match val {
         MyValue::NULL => TypedValue::Null,
@@ -197,11 +210,46 @@ fn decode_mysql_value(val: MyValue, col_type: mysql_async::consts::ColumnType) -
             }
         }
         MyValue::Bytes(b) => match col_type {
+            ColumnType::MYSQL_TYPE_TINY
+            | ColumnType::MYSQL_TYPE_SHORT
+            | ColumnType::MYSQL_TYPE_INT24
+            | ColumnType::MYSQL_TYPE_LONG
+            | ColumnType::MYSQL_TYPE_LONGLONG
+            | ColumnType::MYSQL_TYPE_YEAR => {
+                let s = String::from_utf8_lossy(&b);
+                if is_unsigned {
+                    s.parse::<u64>()
+                        .map(TypedValue::UInt)
+                        .unwrap_or_else(|_| TypedValue::Text(s.into_owned()))
+                } else {
+                    s.parse::<i64>()
+                        .map(TypedValue::Int)
+                        .unwrap_or_else(|_| TypedValue::Text(s.into_owned()))
+                }
+            }
+            ColumnType::MYSQL_TYPE_FLOAT | ColumnType::MYSQL_TYPE_DOUBLE => {
+                let s = String::from_utf8_lossy(&b);
+                s.parse::<f64>()
+                    .map(TypedValue::Float)
+                    .unwrap_or_else(|_| TypedValue::Text(s.into_owned()))
+            }
             ColumnType::MYSQL_TYPE_DECIMAL | ColumnType::MYSQL_TYPE_NEWDECIMAL => {
                 let s = String::from_utf8_lossy(&b);
                 Decimal::from_str(&s)
                     .map(TypedValue::Decimal)
                     .unwrap_or_else(|_| TypedValue::Text(s.into_owned()))
+            }
+            ColumnType::MYSQL_TYPE_DATE | ColumnType::MYSQL_TYPE_NEWDATE => {
+                TypedValue::Date(String::from_utf8_lossy(&b).into_owned())
+            }
+            ColumnType::MYSQL_TYPE_TIME | ColumnType::MYSQL_TYPE_TIME2 => {
+                TypedValue::Time(String::from_utf8_lossy(&b).into_owned())
+            }
+            ColumnType::MYSQL_TYPE_TIMESTAMP
+            | ColumnType::MYSQL_TYPE_TIMESTAMP2
+            | ColumnType::MYSQL_TYPE_DATETIME
+            | ColumnType::MYSQL_TYPE_DATETIME2 => {
+                TypedValue::Timestamp(String::from_utf8_lossy(&b).into_owned())
             }
             ColumnType::MYSQL_TYPE_JSON => {
                 let s = String::from_utf8_lossy(&b);
@@ -241,8 +289,8 @@ impl DatabaseSession for MysqlSession {
     }
 
     async fn ping(&self) -> AppResult<()> {
-        let mut conn = self.conn.lock().await;
-        conn.ping().await.map_err(map_mysql_err)
+        let mut guard = self.conn.lock().await;
+        active_conn(&mut guard)?.ping().await.map_err(map_mysql_err)
     }
 
     async fn execute_stream(
@@ -264,7 +312,8 @@ impl DatabaseSession for MysqlSession {
             .await;
         seq += 1;
 
-        let mut conn = self.conn.lock().await;
+        let mut guard = self.conn.lock().await;
+        let conn = active_conn(&mut guard)?;
         let my_params = to_mysql_params(params);
 
         if my_params.is_empty() {
@@ -280,7 +329,8 @@ impl DatabaseSession for MysqlSession {
     }
 
     async fn execute_dml(&self, sql: &str, params: &[TypedValue]) -> AppResult<u64> {
-        let mut conn = self.conn.lock().await;
+        let mut guard = self.conn.lock().await;
+        let conn = active_conn(&mut guard)?;
         let my_params = to_mysql_params(params);
         if my_params.is_empty() {
             conn.query_drop(sql).await.map_err(map_mysql_err)?;
@@ -301,7 +351,8 @@ impl DatabaseSession for MysqlSession {
     }
 
     async fn begin_transaction(&self, read_only: bool) -> AppResult<()> {
-        let mut conn = self.conn.lock().await;
+        let mut guard = self.conn.lock().await;
+        let conn = active_conn(&mut guard)?;
         let sql = if read_only {
             "START TRANSACTION READ ONLY"
         } else {
@@ -314,7 +365,8 @@ impl DatabaseSession for MysqlSession {
 
     async fn commit_transaction(&self) -> AppResult<()> {
         *self.tx_state.lock().unwrap_or_else(|e| e.into_inner()) = TransactionState::Committing;
-        let mut conn = self.conn.lock().await;
+        let mut guard = self.conn.lock().await;
+        let conn = active_conn(&mut guard)?;
         match conn.query_drop("COMMIT").await {
             Ok(()) => {
                 *self.tx_state.lock().unwrap_or_else(|e| e.into_inner()) =
@@ -330,14 +382,16 @@ impl DatabaseSession for MysqlSession {
     }
 
     async fn rollback_transaction(&self) -> AppResult<()> {
-        let mut conn = self.conn.lock().await;
+        let mut guard = self.conn.lock().await;
+        let conn = active_conn(&mut guard)?;
         conn.query_drop("ROLLBACK").await.map_err(map_mysql_err)?;
         *self.tx_state.lock().unwrap_or_else(|e| e.into_inner()) = TransactionState::RolledBack;
         Ok(())
     }
 
     async fn list_namespaces(&self) -> AppResult<Vec<NamespaceMeta>> {
-        let mut conn = self.conn.lock().await;
+        let mut guard = self.conn.lock().await;
+        let conn = active_conn(&mut guard)?;
         let rows: Vec<String> = conn
             .query("SELECT SCHEMA_NAME FROM information_schema.SCHEMATA ORDER BY SCHEMA_NAME")
             .await
@@ -355,7 +409,8 @@ impl DatabaseSession for MysqlSession {
     }
 
     async fn list_objects(&self, namespace: &str) -> AppResult<Vec<SchemaObject>> {
-        let mut conn = self.conn.lock().await;
+        let mut guard = self.conn.lock().await;
+        let conn = active_conn(&mut guard)?;
         let rows: Vec<(String, String, Option<u64>)> = conn
             .exec(
                 "SELECT TABLE_NAME, TABLE_TYPE, TABLE_ROWS
@@ -382,7 +437,8 @@ impl DatabaseSession for MysqlSession {
     }
 
     async fn describe_table(&self, namespace: &str, table: &str) -> AppResult<TableMeta> {
-        let mut conn = self.conn.lock().await;
+        let mut guard = self.conn.lock().await;
+        let conn = active_conn(&mut guard)?;
         let col_rows: Vec<(String, String, String, Option<String>, String, Option<String>, u64)> =
             conn.exec(
                 "SELECT COLUMN_NAME, COLUMN_TYPE, IS_NULLABLE, COLUMN_DEFAULT, COLUMN_KEY, COLUMN_COMMENT, ORDINAL_POSITION
@@ -491,7 +547,14 @@ impl DatabaseSession for MysqlSession {
     }
 
     async fn close(&self) -> AppResult<()> {
-        let _ = self.pool.clone().disconnect().await;
+        // Return the checked-out connection to the pool BEFORE disconnecting so pool.disconnect() never deadlocks.
+        let taken = self.conn.lock().await.take();
+        drop(taken);
+        let _ = tokio::time::timeout(
+            std::time::Duration::from_secs(3),
+            self.pool.clone().disconnect(),
+        )
+        .await;
         Ok(())
     }
 }
@@ -543,8 +606,16 @@ async fn drain_mysql_result<P: Protocol + Unpin>(
             nullable: None,
         })
         .collect();
-    let col_types: Vec<mysql_async::consts::ColumnType> =
-        col_defs.iter().map(|c| c.column_type()).collect();
+    let col_types: Vec<(mysql_async::consts::ColumnType, bool)> = col_defs
+        .iter()
+        .map(|c| {
+            (
+                c.column_type(),
+                c.flags()
+                    .contains(mysql_async::consts::ColumnFlags::UNSIGNED_FLAG),
+            )
+        })
+        .collect();
 
     let _ = tx
         .send(QueryEvent::Columns {
@@ -567,9 +638,9 @@ async fn drain_mysql_result<P: Protocol + Unpin>(
     let all_rows: Vec<mysql_async::Row> = result.collect().await.map_err(map_mysql_err)?;
     for mut my_row in all_rows {
         let mut cells = Vec::with_capacity(col_types.len());
-        for (i, ctype) in col_types.iter().enumerate() {
+        for (i, (ctype, is_unsigned)) in col_types.iter().enumerate() {
             let raw = my_row.take::<MyValue, _>(i).unwrap_or(MyValue::NULL);
-            cells.push(decode_mysql_value(raw, *ctype));
+            cells.push(decode_mysql_value(raw, *ctype, *is_unsigned));
         }
         let row = Row { cells };
         let r_bytes = row.approx_bytes();

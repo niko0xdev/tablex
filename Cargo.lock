@@ -1656,6 +1656,7 @@ dependencies = [
  "ds-domain",
  "ds-local-storage",
  "ds-transport",
+ "rust_decimal",
  "serde",
  "serde_json",
  "tempfile",
