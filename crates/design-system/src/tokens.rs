@@ -1,33 +1,53 @@
-//! Astryx Native × Grok/Muse Neon semantic token system.
+//! Astryx Native semantic tokens for Database Studio.
 //!
-//! Deep obsidian surfaces with electric cyan (`#00E5FF`), plasma violet (`#B36BFF`),
-//! neon mint (`#00F5A0`), laser amber (`#FFC857`), and neon crimson (`#FF4D79`) accents.
-//! All foreground/background pairs are tested against WCAG 2.1 AA (>= 4.5:1).
+//! The palette follows the Astryx "Neutral" theme (as published on astryx.atmeta.com):
+//! monochrome primary actions, soft warm-neutral surfaces, generous radii, and low,
+//! diffuse shadows. Status colours are muted tints with dark-on-light (or light-on-dark)
+//! text so every foreground/background pair meets WCAG 2.1 AA (>= 4.5:1).
+//!
+//! Field names are stable across the redesign so feature code reads semantic roles
+//! (`surface`, `text_secondary`, `danger_bg`, …) and never raw hex values.
 
 use ds_domain::{ThemeMode, UiDensity};
 use gpui_kit::component::{Theme, ThemeMode as ComponentThemeMode};
-use gpui_kit::{App, Hsla, Rgba, Window, rgb};
+use gpui_kit::{App, BoxShadow, Hsla, Rgba, Window, point, px, rgb, rgba};
 
 #[derive(Debug, Clone, Copy)]
 pub struct AstryxTokens {
     pub is_dark: bool,
+    /// Window background behind the sidebar and floating panels (`color-background-body`).
     pub canvas: Hsla,
+    /// Sidebar background; equal to `canvas` so the main panel floats.
     pub rail: Hsla,
+    /// Main panel and card background (`color-background-surface`).
     pub surface: Hsla,
+    /// Neutral fill for chips, secondary buttons, and keycaps (`color-neutral`).
     pub surface_raised: Hsla,
+    /// Hover overlay (`color-overlay-hover`).
     pub surface_hover: Hsla,
+    /// Popovers, composer, and dialogs (`color-background-popover`).
+    pub popover: Hsla,
+    /// Sunken areas such as code blocks and the SQL editor gutter.
+    pub sunken: Hsla,
+    /// Modal scrim (`color-overlay`).
+    pub scrim: Hsla,
     pub border: Hsla,
     pub border_subtle: Hsla,
+    pub border_strong: Hsla,
+    /// Focus ring colour (kept under its historical name).
     pub border_glow: Hsla,
     pub text_primary: Hsla,
     pub text_secondary: Hsla,
     pub text_muted: Hsla,
     pub text_disabled: Hsla,
+    /// Primary action fill (`color-accent`): near-black in light, near-white in dark.
     pub accent: Hsla,
     pub accent_hover: Hsla,
     pub accent_secondary: Hsla,
     pub accent_secondary_bg: Hsla,
     pub on_accent: Hsla,
+    pub info: Hsla,
+    pub info_bg: Hsla,
     pub selection: Hsla,
     pub focus_ring: Hsla,
     pub success: Hsla,
@@ -39,75 +59,108 @@ pub struct AstryxTokens {
     pub prod_bg: Hsla,
     pub prod_fg: Hsla,
     pub prod_border: Hsla,
+    /// Tree-sitter SQL palette (Astryx Neutral syntax tokens).
+    pub syntax_keyword: Hsla,
+    pub syntax_string: Hsla,
+    pub syntax_number: Hsla,
+    pub syntax_function: Hsla,
+    pub syntax_comment: Hsla,
+    shadow_alpha: f32,
+    shadow_ring: Option<Hsla>,
 }
 
 impl AstryxTokens {
     pub fn light() -> Self {
         Self {
             is_dark: false,
-            canvas: rgb(0xF5F7FC).into(),
-            rail: rgb(0xECEFF8).into(),
+            canvas: rgb(0xF1F1F1).into(),
+            rail: rgb(0xF1F1F1).into(),
             surface: rgb(0xFFFFFF).into(),
-            surface_raised: rgb(0xF0F4FC).into(),
-            surface_hover: rgb(0xE6ECF8).into(),
-            border: rgb(0xD5DFF0).into(),
-            border_subtle: rgb(0xE5ECF7).into(),
-            border_glow: rgb(0x0070F3).into(),
-            text_primary: rgb(0x0E1320).into(),
-            text_secondary: rgb(0x475470).into(),
-            text_muted: rgb(0x6C7A96).into(),
-            text_disabled: rgb(0x9AA6BD).into(),
-            accent: rgb(0x005CE6).into(),
-            accent_hover: rgb(0x0049B8).into(),
-            accent_secondary: rgb(0x7C3AED).into(),
-            accent_secondary_bg: rgb(0xF2EBFF).into(),
+            surface_raised: rgba(0x0000000F).into(),
+            surface_hover: rgba(0x0000000D).into(),
+            popover: rgb(0xFFFFFF).into(),
+            sunken: rgb(0xF7F7F7).into(),
+            scrim: rgba(0x00000066).into(),
+            border: rgba(0x00000014).into(),
+            border_subtle: rgba(0x0000000D).into(),
+            border_strong: rgb(0xD4D4D4).into(),
+            border_glow: rgb(0x0074E2).into(),
+            text_primary: rgb(0x0A0A0A).into(),
+            text_secondary: rgb(0x474747).into(),
+            text_muted: rgb(0x5E5E5E).into(),
+            text_disabled: rgb(0x919191).into(),
+            accent: rgb(0x1B1B1B).into(),
+            accent_hover: rgb(0x333333).into(),
+            accent_secondary: rgb(0x5C0E6C).into(),
+            accent_secondary_bg: rgb(0xF7E6FB).into(),
             on_accent: rgb(0xFFFFFF).into(),
-            selection: rgb(0xE6F2FF).into(),
-            focus_ring: rgb(0x005CE6).into(),
-            success: rgb(0x047857).into(),
-            success_bg: rgb(0xE6FAF3).into(),
-            danger: rgb(0xC81E4A).into(),
-            danger_bg: rgb(0xFDECEF).into(),
-            warning: rgb(0x9A5B00).into(),
-            warning_bg: rgb(0xFEF6E4).into(),
-            prod_bg: rgb(0xC81E4A).into(),
-            prod_fg: rgb(0xFFFFFF).into(),
-            prod_border: rgb(0x9E1438).into(),
+            info: rgb(0x0067CE).into(),
+            info_bg: rgb(0xE3EEFF).into(),
+            selection: rgba(0x0074E21F).into(),
+            focus_ring: rgb(0x0074E2).into(),
+            success: rgb(0x1F6B22).into(),
+            success_bg: rgb(0xE3F2E2).into(),
+            danger: rgb(0xB01F26).into(),
+            danger_bg: rgb(0xFFE7E4).into(),
+            warning: rgb(0x735A00).into(),
+            warning_bg: rgb(0xFFF3CC).into(),
+            prod_bg: rgb(0xFFE7E4).into(),
+            prod_fg: rgb(0x8A0011).into(),
+            prod_border: rgb(0xFFAEA7).into(),
+            syntax_keyword: rgb(0x6B187C).into(),
+            syntax_string: rgb(0x0B5615).into(),
+            syntax_number: rgb(0x733100).into(),
+            syntax_function: rgb(0x00458C).into(),
+            syntax_comment: rgb(0x525252).into(),
+            shadow_alpha: 1.0,
+            shadow_ring: None,
         }
     }
 
-    /// Signature Grok × Muse Obsidian Neon palette.
     pub fn dark() -> Self {
         Self {
             is_dark: true,
-            canvas: rgb(0x08090E).into(),
-            rail: rgb(0x0C0E16).into(),
-            surface: rgb(0x10131E).into(),
-            surface_raised: rgb(0x161A29).into(),
-            surface_hover: rgb(0x1D2336).into(),
-            border: rgb(0x252C44).into(),
-            border_subtle: rgb(0x191E30).into(),
-            border_glow: rgb(0x00E5FF).into(),
-            text_primary: rgb(0xF2F6FF).into(),
-            text_secondary: rgb(0x9BA8C7).into(),
-            text_muted: rgb(0x6D7999).into(),
-            text_disabled: rgb(0x4C5570).into(),
-            accent: rgb(0x00E5FF).into(),
-            accent_hover: rgb(0x4DF0FF).into(),
-            accent_secondary: rgb(0xB975FF).into(),
-            accent_secondary_bg: rgb(0x24153B).into(),
-            on_accent: rgb(0x06080D).into(),
-            selection: rgb(0x0D283A).into(),
-            focus_ring: rgb(0x00E5FF).into(),
-            success: rgb(0x00F5A0).into(),
-            success_bg: rgb(0x07291E).into(),
-            danger: rgb(0xFF4D79).into(),
-            danger_bg: rgb(0x330E1A).into(),
-            warning: rgb(0xFFC857).into(),
-            warning_bg: rgb(0x2E2208).into(),
-            prod_bg: rgb(0xD91E4E).into(),
-            prod_fg: rgb(0xFFFFFF).into(),
-            prod_border: rgb(0xFF4D79).into(),
+            canvas: rgb(0x1B1B1B).into(),
+            rail: rgb(0x1B1B1B).into(),
+            surface: rgb(0x262626).into(),
+            surface_raised: rgba(0xFFFFFF1A).into(),
+            surface_hover: rgba(0xFFFFFF0D).into(),
+            popover: rgb(0x303030).into(),
+            sunken: rgb(0x1F1F1F).into(),
+            scrim: rgba(0x000000B3).into(),
+            border: rgba(0xFFFFFF1A).into(),
+            border_subtle: rgba(0xFFFFFF0F).into(),
+            border_strong: rgb(0x525252).into(),
+            border_glow: rgb(0x6D9CFE).into(),
+            text_primary: rgb(0xF5F5F5).into(),
+            text_secondary: rgb(0xA3A3A3).into(),
+            text_muted: rgb(0x969696).into(),
+            text_disabled: rgb(0x5C5C5C).into(),
+            accent: rgb(0xF1F1F1).into(),
+            accent_hover: rgb(0xFFFFFF).into(),
+            accent_secondary: rgb(0xEAACF8).into(),
+            accent_secondary_bg: rgb(0x4A2F51).into(),
+            on_accent: rgb(0x111111).into(),
+            info: rgb(0xA1CAFF).into(),
+            info_bg: rgb(0x253C5A).into(),
+            selection: rgba(0x6D9CFE33).into(),
+            focus_ring: rgb(0x6D9CFE).into(),
+            success: rgb(0x90CA90).into(),
+            success_bg: rgb(0x2B422B).into(),
+            danger: rgb(0xFFAEA7).into(),
+            danger_bg: rgb(0x5B2B28).into(),
+            warning: rgb(0xEEC448).into(),
+            warning_bg: rgb(0x453A1C).into(),
+            prod_bg: rgb(0x5B2B28).into(),
+            prod_fg: rgb(0xFFAEA7).into(),
+            prod_border: rgb(0xFA6762).into(),
+            syntax_keyword: rgb(0xEFA8FF).into(),
+            syntax_string: rgb(0xA4D6A3).into(),
+            syntax_number: rgb(0xFFB37E).into(),
+            syntax_function: rgb(0xA1CAFF).into(),
+            syntax_comment: rgb(0xB9B9B9).into(),
+            shadow_alpha: 3.5,
+            shadow_ring: Some(rgba(0xFFFFFF14).into()),
         }
     }
 
@@ -124,10 +177,53 @@ impl AstryxTokens {
             }
         }
     }
+
+    fn shadow(&self, layers: &[(f32, f32, f32)]) -> Vec<BoxShadow> {
+        let mut out: Vec<BoxShadow> = layers
+            .iter()
+            .map(|&(y, blur, alpha)| BoxShadow {
+                color: Hsla {
+                    h: 0.0,
+                    s: 0.0,
+                    l: 0.0,
+                    a: (alpha * self.shadow_alpha).min(0.8),
+                },
+                offset: point(px(0.0), px(y)),
+                blur_radius: px(blur),
+                spread_radius: px(0.0),
+                inset: false,
+            })
+            .collect();
+        if let Some(ring) = self.shadow_ring {
+            out.push(BoxShadow {
+                color: ring,
+                offset: point(px(0.0), px(0.0)),
+                blur_radius: px(0.0),
+                spread_radius: px(1.0),
+                inset: true,
+            });
+        }
+        out
+    }
+
+    /// `shadow-low`: resting cards and the floating main panel.
+    pub fn shadow_low(&self) -> Vec<BoxShadow> {
+        self.shadow(&[(1.0, 2.0, 0.04), (2.0, 8.0, 0.06)])
+    }
+
+    /// `shadow-med`: the composer and hovered cards.
+    pub fn shadow_med(&self) -> Vec<BoxShadow> {
+        self.shadow(&[(2.0, 4.0, 0.05), (4.0, 12.0, 0.10)])
+    }
+
+    /// `shadow-high`: popovers and dialogs.
+    pub fn shadow_high(&self) -> Vec<BoxShadow> {
+        self.shadow(&[(4.0, 6.0, 0.10), (12.0, 24.0, 0.15)])
+    }
 }
 
-/// Synchronizes `gpui-component`'s global theme (Input, Editor, Button, TitleBar)
-/// with the active Grok × Muse Neon palette.
+/// Synchronises `gpui-component`'s global theme (Input, Editor, Button, TitleBar)
+/// with the active Astryx palette.
 pub fn sync_gpui_component_theme(mode: ThemeMode, window: &mut Window, cx: &mut App) {
     let sys_dark = matches!(
         window.appearance(),
@@ -142,29 +238,33 @@ pub fn sync_gpui_component_theme(mode: ThemeMode, window: &mut Window, cx: &mut 
     Theme::change(target, Some(window), cx);
 
     let theme = Theme::global_mut(cx);
-    theme.background = tokens.canvas;
+    theme.background = tokens.surface;
     theme.foreground = tokens.text_primary;
     theme.secondary = tokens.surface_raised;
     theme.secondary_foreground = tokens.text_primary;
     theme.secondary_hover = tokens.surface_hover;
-    theme.muted = tokens.surface;
+    theme.muted = tokens.sunken;
     theme.muted_foreground = tokens.text_secondary;
     theme.border = tokens.border;
-    theme.input = tokens.border;
+    theme.input = tokens.border_strong;
     theme.ring = tokens.focus_ring;
     theme.primary = tokens.accent;
     theme.primary_foreground = tokens.on_accent;
     theme.primary_hover = tokens.accent_hover;
-    theme.accent = tokens.selection;
+    theme.accent = tokens.surface_hover;
     theme.accent_foreground = tokens.text_primary;
     theme.title_bar = tokens.canvas;
-    theme.title_bar_border = tokens.border_subtle;
-    theme.sidebar = tokens.surface;
+    theme.title_bar_border = tokens.canvas;
+    theme.sidebar = tokens.rail;
     theme.sidebar_foreground = tokens.text_primary;
-    theme.sidebar_border = tokens.border;
+    theme.sidebar_border = tokens.border_subtle;
     theme.list_hover = tokens.surface_hover;
     theme.list_active = tokens.selection;
-    theme.list_active_border = tokens.accent;
+    theme.list_active_border = tokens.focus_ring;
+    theme.popover = tokens.popover;
+    theme.popover_foreground = tokens.text_primary;
+    theme.radius = px(radii::ELEMENT);
+    theme.radius_lg = px(radii::CONTAINER);
 }
 
 pub mod spacing {
@@ -176,19 +276,52 @@ pub mod spacing {
     pub const XXL: f32 = 32.0;
 }
 
+/// Astryx radius scale (`radius-inner`, `radius-element`, `radius-container`, `radius-page`, `radius-chat`).
 pub mod radii {
-    pub const SM: f32 = 6.0;
-    pub const MD: f32 = 8.0;
-    pub const LG: f32 = 12.0;
-    pub const XL: f32 = 16.0;
+    pub const INNER: f32 = 6.0;
+    pub const ELEMENT: f32 = 10.0;
+    pub const CONTAINER: f32 = 12.0;
+    pub const PANEL: f32 = 16.0;
+    pub const CHAT: f32 = 24.0;
+    pub const PAGE: f32 = 28.0;
+    // Historical aliases kept for feature code written against the previous scale.
+    pub const SM: f32 = INNER;
+    pub const MD: f32 = ELEMENT;
+    pub const LG: f32 = CONTAINER;
+    pub const XL: f32 = PANEL;
+}
+
+/// Astryx element heights (`size-element-sm|md|lg`).
+pub mod sizes {
+    pub const ELEMENT_SM: f32 = 28.0;
+    pub const ELEMENT_MD: f32 = 32.0;
+    pub const ELEMENT_LG: f32 = 36.0;
+}
+
+/// Astryx type scale (points).
+pub mod type_scale {
+    pub const DISPLAY: f32 = 30.0;
+    pub const HEADING_1: f32 = 22.0;
+    pub const HEADING_2: f32 = 18.0;
+    pub const HEADING_3: f32 = 15.0;
+    pub const BODY: f32 = 13.5;
+    pub const LABEL: f32 = 13.0;
+    pub const SMALL: f32 = 12.0;
+    pub const CAPTION: f32 = 11.0;
+    pub const CODE: f32 = 12.5;
+    pub const MONO_FAMILY: &str = "SF Mono";
 }
 
 pub mod layout {
     pub const RAIL_WIDTH_PT: f32 = 52.0;
-    pub const SIDEBAR_DEFAULT_PT: f32 = 248.0;
-    pub const SIDEBAR_MIN_PT: f32 = 180.0;
+    pub const SIDEBAR_DEFAULT_PT: f32 = 260.0;
+    pub const SIDEBAR_MIN_PT: f32 = 200.0;
     pub const SIDEBAR_MAX_PT: f32 = 420.0;
-    pub const INSPECTOR_DEFAULT_PT: f32 = 288.0;
+    pub const INSPECTOR_DEFAULT_PT: f32 = 300.0;
+    pub const CONTEXT_PANEL_PT: f32 = 300.0;
+    pub const THREAD_MAX_WIDTH_PT: f32 = 760.0;
+    pub const COMPOSER_MAX_WIDTH_PT: f32 = 720.0;
+    pub const NARROW_BREAKPOINT_PT: f32 = 1100.0;
     pub const MIN_WINDOW_WIDTH_PT: f32 = 900.0;
     pub const MIN_WINDOW_HEIGHT_PT: f32 = 600.0;
 }
@@ -220,21 +353,56 @@ fn relative_luminance(c: Rgba) -> f64 {
 mod tests {
     use super::*;
 
-    #[test]
-    fn semantic_tokens_meet_wcag_aa_contrast() {
-        // Neon Dark (Obsidian)
-        assert!(wcag_contrast_ratio(0xF2F6FF, 0x08090E) >= 4.5);
-        assert!(wcag_contrast_ratio(0xF2F6FF, 0x10131E) >= 4.5);
-        assert!(wcag_contrast_ratio(0x9BA8C7, 0x08090E) >= 4.5);
-        assert!(wcag_contrast_ratio(0x00E5FF, 0x08090E) >= 4.5);
-        assert!(wcag_contrast_ratio(0x06080D, 0x00E5FF) >= 4.5);
-        assert!(wcag_contrast_ratio(0x00F5A0, 0x07291E) >= 4.5);
-        assert!(wcag_contrast_ratio(0xFFFFFF, 0xD91E4E) >= 4.5);
+    fn aa(fg: u32, bg: u32) {
+        let ratio = wcag_contrast_ratio(fg, bg);
+        assert!(
+            ratio >= 4.5,
+            "#{fg:06X} on #{bg:06X} is {ratio:.2}:1, below WCAG AA"
+        );
+    }
 
-        // Neon Light
-        assert!(wcag_contrast_ratio(0x0E1320, 0xF5F7FC) >= 4.5);
-        assert!(wcag_contrast_ratio(0x475470, 0xFFFFFF) >= 4.5);
-        assert!(wcag_contrast_ratio(0xFFFFFF, 0x005CE6) >= 4.5);
-        assert!(wcag_contrast_ratio(0xFFFFFF, 0xC81E4A) >= 4.5);
+    #[test]
+    fn neutral_light_pairs_meet_wcag_aa() {
+        for bg in [0xFFFFFF, 0xF1F1F1, 0xF7F7F7] {
+            aa(0x0A0A0A, bg);
+            aa(0x474747, bg);
+            aa(0x5E5E5E, bg);
+        }
+        aa(0xFFFFFF, 0x1B1B1B);
+        aa(0x1F6B22, 0xE3F2E2);
+        aa(0xB01F26, 0xFFE7E4);
+        aa(0x735A00, 0xFFF3CC);
+        aa(0x8A0011, 0xFFE7E4);
+        aa(0x0067CE, 0xE3EEFF);
+        aa(0x5C0E6C, 0xF7E6FB);
+        for syn in [0x6B187C, 0x0B5615, 0x733100, 0x00458C, 0x525252] {
+            aa(syn, 0xFFFFFF);
+            aa(syn, 0xF7F7F7);
+        }
+    }
+
+    #[test]
+    fn neutral_dark_pairs_meet_wcag_aa() {
+        for bg in [0x262626, 0x1B1B1B, 0x303030, 0x1F1F1F] {
+            aa(0xF5F5F5, bg);
+            aa(0xA3A3A3, bg);
+            aa(0x969696, bg);
+        }
+        aa(0x111111, 0xF1F1F1);
+        aa(0x90CA90, 0x2B422B);
+        aa(0xFFAEA7, 0x5B2B28);
+        aa(0xEEC448, 0x453A1C);
+        aa(0xA1CAFF, 0x253C5A);
+        aa(0xEAACF8, 0x4A2F51);
+        for syn in [0xEFA8FF, 0xA4D6A3, 0xFFB37E, 0xA1CAFF, 0xB9B9B9] {
+            aa(syn, 0x1F1F1F);
+            aa(syn, 0x262626);
+        }
+    }
+
+    #[test]
+    fn dark_shadows_carry_an_inset_ring_and_light_shadows_do_not() {
+        assert!(AstryxTokens::dark().shadow_high().iter().any(|s| s.inset));
+        assert!(!AstryxTokens::light().shadow_high().iter().any(|s| s.inset));
     }
 }
