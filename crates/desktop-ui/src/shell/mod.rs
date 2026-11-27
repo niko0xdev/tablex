@@ -1,18 +1,18 @@
-//! Native macOS Astryx Native GPUI shell for Database Studio.
+//! Native macOS GPUI shell for Database Studio, AI-first on the Astryx design system.
 //!
-//! Features:
-//! - Unified macOS TitleBar with native traffic lights, segmented nav, and Spotlight-style `⌘K` search.
-//! - Full `gpui-component` Light/Dark/System theme synchronization (zero clashing controls).
-//! - Real Lucide SVG icons (`AllAssets`), crisp sidebar explorer tree, native IDE tabs,
-//!   spreadsheet-grade virtualized data grid (no buttons in cells!), Tree-sitter SQL editor,
-//!   and scrollable forms/inspector panels.
+//! Structure:
+//! - A unified title bar (sidebar toggle, new thread, `⌘K` search-or-ask, theme switch).
+//! - A soft sidebar: New thread, navigation (Ask, Data & SQL, Connections, Activity),
+//!   the thread list, and the active connection card.
+//! - One floating main panel per page; connection setup, diagnostics, write review, and the
+//!   command palette open as dialogs above it.
 
 use chrono::Utc;
 use ds_cloud::run_staged_diagnostics;
 use ds_db_core::{analyze_destructive_sql, synthesize_table_ddl};
 use ds_design_system::{
     AstryxTokens, SemanticTone, card_surface, cell_inspector_panel, diagnostic_stage_row,
-    env_badge, keycap, layout, radii, section_header, state_banner, status_pill,
+    env_badge, env_symbol, keycap, layout, radii, section_header, state_banner, status_pill,
     sync_gpui_component_theme,
 };
 use ds_domain::{
@@ -28,35 +28,41 @@ use gpui_kit::component::{
     input::{Editor, EditorState, Input, InputEvent, InputState},
 };
 use gpui_kit::{
-    AppContext as _, Context, Entity, FontWeight, InteractiveElement as _, IntoElement, KeyBinding,
-    Menu, MenuItem, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Subscription, Window, WindowBounds, WindowOptions, actions, div,
-    prelude::FluentBuilder as _, px, size, svg,
+    AnyElement, AppContext as _, Context, Entity, FontWeight, InteractiveElement as _, IntoElement,
+    KeyBinding, Menu, MenuItem, ParentElement as _, Render, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Window, WindowBounds,
+    WindowOptions, actions, div, prelude::FluentBuilder as _, px, size, svg,
 };
 use std::sync::Arc;
 use tokio::runtime::Handle as TokioHandle;
 use uuid::Uuid;
 
-mod ops;
-mod chrome;
-mod ask;
-mod data;
-mod schema;
-mod editor;
-mod connect;
-mod cloud;
-mod diagnostics;
 mod activity;
+mod agent_ops;
+mod ask;
+mod chrome;
+mod cloud;
+mod connect;
+mod data;
+mod diagnostics;
+mod editor;
+mod explorer;
+mod ops;
+mod palette;
+mod schema;
 mod settings;
 
 use crate::state::{
-    AppRoute, AppViewModel, ConnectionWizardDraft, OpenWorkspaceTab, TransportKindChoice, WizardTab,
+    AppRoute, AppViewModel, ConnectionWizardDraft, ModalKind, OpenWorkspaceTab,
+    TransportKindChoice, WizardTab,
 };
 
 actions!(
     database_studio,
     [
         OpenCommandPalette,
+        NewThread,
+        SwitchToAsk,
         NewConnection,
         NewSqlTab,
         CloseActiveTab,
@@ -89,6 +95,7 @@ pub struct StudioShell {
     sql_input: Entity<EditorState>,
     profile_search_input: Entity<InputState>,
     palette_input: Entity<InputState>,
+    ask_input: Entity<InputState>,
     cell_edit_input: Entity<InputState>,
     filter_input: Entity<InputState>,
     // Wizard input entities
@@ -132,8 +139,11 @@ impl StudioShell {
         });
         let profile_search_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("Filter connections..."));
-        let palette_input = cx
-            .new(|cx| InputState::new(window, cx).placeholder("Jump to connection or command..."));
+        let palette_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Search, jump, or ask the agent…"));
+        let ask_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder("Ask about your data, or describe a change…")
+        });
         let cell_edit_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("New value (NULL for SQL NULL)"));
         let filter_input =
@@ -198,8 +208,29 @@ impl StudioShell {
             }),
         );
 
+        subs.push(
+            cx.subscribe_in(&ask_input, window, |this, _state, event, window, cx| {
+                if let InputEvent::PressEnter { shift: false, .. } = event {
+                    this.submit_question(None, window, cx);
+                }
+            }),
+        );
+        subs.push(
+            cx.subscribe_in(&palette_input, window, |this, state, event, window, cx| {
+                if let InputEvent::PressEnter { .. } = event {
+                    let q = state.read(cx).value().trim().to_string();
+                    if !q.is_empty() {
+                        this.vm.show_command_palette = false;
+                        this.submit_question(Some(q), window, cx);
+                    }
+                } else if matches!(event, InputEvent::Change) {
+                    cx.notify();
+                }
+            }),
+        );
+
         let mut vm = AppViewModel {
-            route: Some(AppRoute::Workspace),
+            route: Some(AppRoute::Ask),
             settings,
             profiles,
             history,
@@ -208,6 +239,9 @@ impl StudioShell {
             ..Default::default()
         };
         vm.cloud.accounts = cloud_accounts;
+        vm.ask.mode = vm.settings.ai.default_mode;
+        vm.ask.selected_agent = vm.settings.ai.default_agent;
+        vm.selected_profile_id = vm.profiles.first().map(|p| p.id);
         vm.cloud.selected_provider = Some(CloudProvider::Aws);
 
         let shell = Self {
@@ -218,6 +252,7 @@ impl StudioShell {
             sql_input,
             profile_search_input,
             palette_input,
+            ask_input,
             cell_edit_input,
             filter_input,
             wiz_name,
@@ -234,6 +269,27 @@ impl StudioShell {
             cloud_secondary,
             _subscriptions: subs,
         };
+
+        let agents_handle = tokio.clone();
+        cx.spawn(async move |this, cx| {
+            let agents = agents_handle
+                .spawn(async move { ds_agent::detect_agents().await })
+                .await
+                .unwrap_or_default();
+            let _ = this.update(cx, |this, cx| {
+                this.vm.ask.agents = agents;
+                this.vm.ask.detecting = false;
+                let preferred = this
+                    .vm
+                    .ask
+                    .selected_agent
+                    .filter(|k| this.vm.ask.agent(*k).is_some_and(|a| a.is_available()));
+                this.vm.ask.selected_agent =
+                    preferred.or_else(|| this.vm.ask.resolved_agent().map(|a| a.kind));
+                cx.notify();
+            });
+        })
+        .detach();
 
         let toolchain = services.toolchain.clone();
         let handle = tokio.clone();
@@ -260,7 +316,12 @@ impl StudioShell {
         AstryxTokens::resolve(self.vm.settings.theme, system_dark)
     }
 
-    pub(super) fn apply_theme(&mut self, mode: ThemeMode, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn apply_theme(
+        &mut self,
+        mode: ThemeMode,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.vm.settings.theme = mode;
         sync_gpui_component_theme(mode, window, cx);
         let _ = self.services.repo.save_settings(&self.vm.settings);
@@ -283,6 +344,25 @@ impl StudioShell {
     }
 }
 
+impl StudioShell {
+    /// Opens the connection dialog with a fresh draft (optionally preset to `engine`).
+    pub(super) fn open_connection_wizard(
+        &mut self,
+        engine: Option<EngineKind>,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let mut draft = ConnectionWizardDraft::default();
+        if let Some(e) = engine {
+            draft.engine = e;
+        }
+        self.vm.wizard = draft;
+        self.vm.modal = Some(ModalKind::ConnectionWizard);
+        self.vm.show_command_palette = false;
+        cx.notify();
+    }
+}
+
 impl Render for StudioShell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if !self.theme_synced {
@@ -290,34 +370,65 @@ impl Render for StudioShell {
             self.theme_synced = true;
         }
         let tokens = self.tokens(window);
-        let route = self.vm.route.unwrap_or(AppRoute::Workspace);
+        let t = &tokens;
+        let route = self.vm.route.unwrap_or(AppRoute::Ask);
 
-        let main_view = match route {
-            AppRoute::Workspace => self.render_workspace_center(&tokens, cx).into_any_element(),
-            AppRoute::NewConnection => self
-                .render_connection_wizard(&tokens, cx)
+        let main_view: AnyElement = match route {
+            AppRoute::Ask => self.render_ask(t, cx),
+            AppRoute::Workspace => div()
+                .size_full()
+                .flex()
+                .child(self.render_explorer(t, cx))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .h_full()
+                        .child(self.render_workspace_center(t, cx)),
+                )
                 .into_any_element(),
-            AppRoute::CloudAccounts => self.render_cloud_accounts(&tokens, cx).into_any_element(),
-            AppRoute::Diagnostics => self.render_diagnostics(&tokens, cx).into_any_element(),
-            AppRoute::QueryHistory => self.render_history(&tokens, cx).into_any_element(),
-            AppRoute::Settings => self.render_settings(&tokens, cx).into_any_element(),
+            AppRoute::CloudAccounts => self.render_cloud_accounts(t, cx).into_any_element(),
+            AppRoute::QueryHistory => self.render_history(t, cx).into_any_element(),
+            AppRoute::Settings => self.render_settings(t, cx).into_any_element(),
         };
 
-        let mut root = div()
+        let modal: Option<AnyElement> = match self.vm.modal {
+            Some(ModalKind::ConnectionWizard) => Some(self.render_connection_dialog(t, cx)),
+            Some(ModalKind::Diagnostics) => Some(self.render_diagnostics_dialog(t, cx)),
+            Some(ModalKind::ReviewStep {
+                thread_id,
+                turn_id,
+                step,
+            }) => Some(self.render_review_dialog(t, thread_id, turn_id, step, cx)),
+            None => None,
+        };
+        let show_sidebar = self.vm.show_sidebar;
+
+        div()
+            .relative()
             .flex()
             .flex_col()
             .size_full()
             .overflow_hidden()
-            .bg(tokens.canvas)
-            .text_color(tokens.text_primary)
-            .on_action(cx.listener(|this, _: &OpenCommandPalette, _, cx| {
+            .bg(t.canvas)
+            .text_color(t.text_primary)
+            .on_action(cx.listener(|this, _: &OpenCommandPalette, window, cx| {
                 this.vm.show_command_palette = !this.vm.show_command_palette;
+                if this.vm.show_command_palette {
+                    this.palette_input
+                        .update(cx, |inp, cx| inp.set_value("", window, cx));
+                }
                 cx.notify();
             }))
-            .on_action(cx.listener(|this, _: &NewConnection, _, cx| {
-                this.vm.wizard = ConnectionWizardDraft::default();
-                this.vm.route = Some(AppRoute::NewConnection);
+            .on_action(cx.listener(|this, _: &NewThread, window, cx| {
+                this.start_new_thread(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &SwitchToAsk, _, cx| {
+                this.vm.route = Some(AppRoute::Ask);
                 cx.notify();
+            }))
+            .on_action(cx.listener(|this, _: &NewConnection, window, cx| {
+                this.open_connection_wizard(None, window, cx);
             }))
             .on_action(cx.listener(|this, _: &NewSqlTab, window, cx| {
                 if let Some(pid) = this.vm.selected_profile_id {
@@ -367,181 +478,39 @@ impl Render for StudioShell {
                 this.vm.route = Some(AppRoute::Settings);
                 cx.notify();
             }))
-            .child(self.render_top_bar(&tokens, cx));
-
-        if let Some((ref err_msg, ref rem)) = self.vm.banner_error {
-            root = root.child(
+            .child(self.render_title_bar(t, cx))
+            .child(
                 div()
                     .flex()
-                    .items_center()
-                    .justify_between()
-                    .px(px(12.0))
-                    .py(px(6.0))
-                    .bg(tokens.danger_bg)
-                    .border_b_1()
-                    .border_color(tokens.danger)
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .when(show_sidebar, |el| el.child(self.render_app_sidebar(t, cx)))
                     .child(
                         div()
-                            .flex()
-                            .items_center()
-                            .gap(px(8.0))
-                            .child(lucide(IconName::CircleAlert, 14.0, tokens.danger))
-                            .child(div().text_size(px(12.0)).text_color(tokens.danger).child(
-                                format!(
-                                        "{}{}",
-                                        err_msg,
-                                        rem.as_deref()
-                                            .map(|r| format!(" — {r}"))
-                                            .unwrap_or_default()
-                                    ),
-                            )),
-                    )
-                    .child(
-                        div()
-                            .id("dismiss-err")
-                            .cursor_pointer()
-                            .child(lucide(IconName::Close, 12.0, tokens.danger))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.vm.banner_error = None;
-                                cx.notify();
-                            })),
-                    ),
-            );
-        } else if let Some(ref info) = self.vm.banner_info {
-            root = root.child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .px(px(12.0))
-                    .py(px(5.0))
-                    .bg(tokens.selection)
-                    .border_b_1()
-                    .border_color(tokens.border)
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(6.0))
-                            .child(lucide(IconName::Info, 13.0, tokens.accent))
+                            .flex_1()
+                            .min_w_0()
+                            .h_full()
+                            .pr(px(8.0))
+                            .pb(px(8.0))
+                            .when(!show_sidebar, |el| el.pl(px(8.0)))
                             .child(
                                 div()
-                                    .text_size(px(11.5))
-                                    .text_color(tokens.accent)
-                                    .child(info.clone()),
+                                    .relative()
+                                    .size_full()
+                                    .rounded(px(radii::PANEL))
+                                    .overflow_hidden()
+                                    .bg(t.surface)
+                                    .shadow(t.shadow_low())
+                                    .child(main_view),
                             ),
-                    )
-                    .child(
-                        div()
-                            .id("dismiss-info")
-                            .cursor_pointer()
-                            .child(lucide(IconName::Close, 11.0, tokens.accent))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.vm.banner_info = None;
-                                cx.notify();
-                            })),
                     ),
-            );
-        }
-
-        if self.vm.show_command_palette {
-            let query = self.palette_input.read(cx).value().to_ascii_lowercase();
-            let matches: Vec<ConnectionProfile> = self
-                .vm
-                .profiles
-                .iter()
-                .filter(|p| query.is_empty() || p.name.to_ascii_lowercase().contains(&query))
-                .take(8)
-                .cloned()
-                .collect();
-            let mut pal = div()
-                .flex()
-                .flex_col()
-                .gap(px(6.0))
-                .px(px(16.0))
-                .py(px(12.0))
-                .bg(tokens.surface)
-                .border_b_2()
-                .border_color(tokens.accent)
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .child(section_header(
-                            &tokens,
-                            "Command Palette (Highlight never executes destructive actions)",
-                        ))
-                        .child(
-                            div()
-                                .id("close-palette")
-                                .cursor_pointer()
-                                .child(lucide(IconName::Close, 13.0, tokens.text_muted))
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.vm.show_command_palette = false;
-                                    cx.notify();
-                                })),
-                        ),
-                )
-                .child(Input::new(&self.palette_input).small());
-            for p in matches {
-                let p_id = p.id;
-                let p_name = p.name.clone();
-                pal = pal.child(
-                    div()
-                        .id(SharedString::from(format!("pal-{p_id}")))
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .px(px(10.0))
-                        .py(px(6.0))
-                        .rounded(px(radii::SM))
-                        .cursor_pointer()
-                        .hover(|s| s.bg(tokens.surface_hover))
-                        .child(
-                            div()
-                                .text_size(px(12.0))
-                                .text_color(tokens.text_primary)
-                                .child(p_name),
-                        )
-                        .child(env_badge(&tokens, p.environment))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.vm.selected_profile_id = Some(p_id);
-                            this.vm.show_command_palette = false;
-                            this.vm.route = Some(AppRoute::Workspace);
-                            cx.notify();
-                        })),
-                );
-            }
-            root = root.child(pal);
-        }
-
-        root.child(
-            div()
-                .flex()
-                .flex_1()
-                .size_full()
-                .p(px(6.0))
-                .gap(px(6.0))
-                .overflow_hidden()
-                .bg(tokens.canvas)
-                .child(self.render_activity_rail(&tokens, cx))
-                .when(self.vm.show_sidebar, |el| {
-                    el.child(self.render_sidebar(&tokens, cx))
-                })
-                .child(
-                    div()
-                        .flex_1()
-                        .size_full()
-                        .rounded(px(radii::LG))
-                        .overflow_hidden()
-                        .bg(tokens.surface)
-                        .border_1()
-                        .border_color(tokens.border)
-                        .child(main_view),
-                ),
-        )
-        .child(self.render_status_bar(&tokens))
+            )
+            .child(self.render_toasts(t, cx))
+            .when_some(modal, |el, m| el.child(m))
+            .when(self.vm.show_command_palette, |el| {
+                el.child(self.render_command_palette(t, cx))
+            })
     }
 }
 
@@ -554,7 +523,9 @@ pub fn launch_desktop_app(services: Arc<AppServices>, tokio: TokioHandle) {
 
             cx.bind_keys([
                 KeyBinding::new("cmd-k", OpenCommandPalette, None),
-                KeyBinding::new("cmd-n", NewConnection, None),
+                KeyBinding::new("cmd-n", NewThread, None),
+                KeyBinding::new("cmd-shift-n", NewConnection, None),
+                KeyBinding::new("cmd-0", SwitchToAsk, None),
                 KeyBinding::new("cmd-t", NewSqlTab, None),
                 KeyBinding::new("cmd-w", CloseActiveTab, None),
                 KeyBinding::new("cmd-enter", RunCurrentStatement, None),
@@ -581,7 +552,8 @@ pub fn launch_desktop_app(services: Arc<AppServices>, tokio: TokioHandle) {
                     name: "File".into(),
                     disabled: false,
                     items: vec![
-                        MenuItem::action("New Connection", NewConnection),
+                        MenuItem::action("New Thread", NewThread),
+                        MenuItem::action("New Connection…", NewConnection),
                         MenuItem::action("New SQL Tab", NewSqlTab),
                         MenuItem::action("Save SQL Draft", SaveSqlDraft),
                         MenuItem::action("Close Tab", CloseActiveTab),
@@ -599,7 +571,8 @@ pub fn launch_desktop_app(services: Arc<AppServices>, tokio: TokioHandle) {
                     name: "View".into(),
                     disabled: false,
                     items: vec![
-                        MenuItem::action("Command Palette", OpenCommandPalette),
+                        MenuItem::action("Search or Ask…", OpenCommandPalette),
+                        MenuItem::action("Ask", SwitchToAsk),
                         MenuItem::action("Toggle Sidebar", ToggleSidebar),
                         MenuItem::action("Toggle Cell Inspector", ToggleInspector),
                     ],

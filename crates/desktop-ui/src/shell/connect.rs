@@ -429,4 +429,26 @@ impl StudioShell {
                     ),
             )
     }
+
+    /// The connection wizard presented as a dialog above the current page.
+    pub(super) fn render_connection_dialog(
+        &self,
+        tokens: &AstryxTokens,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let content = self.render_connection_wizard(tokens, cx).into_any_element();
+        super::ask::dialog_frame(
+            tokens,
+            if self.vm.wizard.editing_id.is_some() {
+                "Edit connection"
+            } else {
+                "New connection"
+            },
+            780.0,
+            content,
+            div(),
+            cx,
+        )
+        .into_any_element()
+    }
 }

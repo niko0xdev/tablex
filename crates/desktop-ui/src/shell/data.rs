@@ -12,7 +12,9 @@ impl StudioShell {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         if self.vm.tabs.is_empty() {
-            return div().size_full().child(self.render_welcome(tokens, cx));
+            return div()
+                .size_full()
+                .child(self.render_workspace_empty(tokens, cx));
         }
 
         let mut tab_bar = div()
@@ -156,7 +158,7 @@ impl StudioShell {
                 .render_structure_tab(tokens, tab, cx)
                 .into_any_element(),
             Some(tab) => self.render_data_tab(tokens, tab, cx).into_any_element(),
-            None => self.render_welcome(tokens, cx).into_any_element(),
+            None => self.render_workspace_empty(tokens, cx).into_any_element(),
         };
 
         div()
@@ -778,6 +780,71 @@ impl StudioShell {
                     .overflow_hidden()
                     .child(grid_wrap)
                     .children(inspector),
+            )
+    }
+
+    /// Empty Data & SQL canvas: point people at the explorer or back to the agent.
+    pub(super) fn render_workspace_empty(
+        &self,
+        tokens: &AstryxTokens,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        use ds_design_system::{ButtonSize, ButtonTone, soft_button, type_scale};
+        let pid = self.vm.selected_profile_id;
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .gap(px(14.0))
+            .p(px(32.0))
+            .child(
+                div()
+                    .size(px(44.0))
+                    .rounded_full()
+                    .bg(tokens.surface_raised)
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(lucide(IconName::Table2, 20.0, tokens.text_primary)),
+            )
+            .child(
+                div()
+                    .text_size(px(type_scale::HEADING_1))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(tokens.text_primary)
+                    .child("Nothing open yet"),
+            )
+            .child(
+                div()
+                    .max_w(px(460.0))
+                    .text_center()
+                    .text_size(px(type_scale::BODY))
+                    .line_height(px(21.0))
+                    .text_color(tokens.text_secondary)
+                    .child("Pick a table in the explorer to browse and edit it, open a SQL editor, or ask the agent and open its steps here."),
+            )
+            .child(
+                div()
+                    .flex()
+                    .gap(px(8.0))
+                    .child(
+                        soft_button(tokens, ButtonTone::Primary, ButtonSize::Medium, "Ask the agent", false)
+                            .id("ws-empty-ask")
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.start_new_thread(window, cx);
+                            })),
+                    )
+                    .child(
+                        soft_button(tokens, ButtonTone::Secondary, ButtonSize::Medium, "New SQL editor", pid.is_none())
+                            .id("ws-empty-sql")
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                if let Some(pid) = pid {
+                                    this.open_new_sql_tab(pid, window, cx);
+                                }
+                            })),
+                    ),
             )
     }
 }

@@ -1,5 +1,7 @@
 //! Typed UI view-model state for Database Studio workspace, tabs, wizard, cloud accounts, and dialogs.
 
+use ds_agent::{AgentPlan, DetectedAgent, StepPolicy};
+use ds_domain::{AgentKind, AgentMode};
 use ds_domain::{
     AppSettings, AuthMethod, CloudAccount, CloudIdentityInfo, CloudProvider, ConnectionProfile,
     DiagnosticReport, DiscoveredResource, EngineKind, Environment, HelperStatus, NamespaceMeta,
@@ -13,12 +15,27 @@ use uuid::Uuid;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AppRoute {
+    /// AI-first home and conversation threads.
+    Ask,
+    /// Data, SQL, and structure canvases (tabs) with the schema explorer.
     Workspace,
-    NewConnection,
+    /// Connection profiles and cloud accounts.
     CloudAccounts,
-    Diagnostics,
+    /// Query history.
     QueryHistory,
     Settings,
+}
+
+/// Dialogs that float above the current page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ModalKind {
+    ConnectionWizard,
+    Diagnostics,
+    ReviewStep {
+        thread_id: Uuid,
+        turn_id: Uuid,
+        step: usize,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -431,9 +448,120 @@ pub struct DiagnosticsViewState {
     pub exported_path: Option<String>,
 }
 
+/// Execution state of one proposed plan step.
+#[derive(Debug, Clone)]
+pub enum StepStatus {
+    Proposed,
+    Running,
+    Done(Box<QueryExecutionResult>),
+    Failed(String),
+    Skipped,
+}
+
+#[derive(Debug, Clone)]
+pub struct StepRun {
+    pub policy: StepPolicy,
+    pub status: StepStatus,
+    pub show_sql: bool,
+}
+
+#[derive(Debug, Clone)]
+pub enum TurnStatus {
+    Planning,
+    Ready,
+    Summarising,
+    Failed {
+        message: String,
+        remediation: Option<String>,
+    },
+}
+
+/// One question and the agent's plan for it.
+#[derive(Debug, Clone)]
+pub struct ThreadTurn {
+    pub id: Uuid,
+    pub question: String,
+    pub asked_at: chrono::DateTime<chrono::Utc>,
+    pub status: TurnStatus,
+    pub plan: Option<AgentPlan>,
+    pub steps: Vec<StepRun>,
+    pub summary: Option<String>,
+    pub summary_follow_ups: Vec<String>,
+}
+
+/// A conversation bound to one connection profile and one local agent.
+#[derive(Debug, Clone)]
+pub struct AgentThread {
+    pub id: Uuid,
+    pub title: String,
+    pub profile_id: Option<Uuid>,
+    pub agent: AgentKind,
+    pub mode: AgentMode,
+    pub created_at: chrono::DateTime<chrono::Utc>,
+    pub turns: Vec<ThreadTurn>,
+}
+
+impl AgentThread {
+    pub fn needs_review(&self) -> bool {
+        self.turns.iter().any(|t| {
+            t.steps.iter().any(|s| {
+                matches!(s.status, StepStatus::Proposed)
+                    && matches!(s.policy, StepPolicy::NeedsApproval)
+            })
+        })
+    }
+
+    pub fn is_busy(&self) -> bool {
+        self.turns.iter().any(|t| {
+            matches!(t.status, TurnStatus::Planning | TurnStatus::Summarising)
+                || t.steps
+                    .iter()
+                    .any(|s| matches!(s.status, StepStatus::Running))
+        })
+    }
+}
+
+/// Agent integration state: detected CLIs, the selected agent and mode, and threads.
+#[derive(Debug, Default)]
+pub struct AskState {
+    pub agents: Vec<DetectedAgent>,
+    pub detecting: bool,
+    pub selected_agent: Option<AgentKind>,
+    pub mode: AgentMode,
+    pub threads: Vec<AgentThread>,
+    pub active_thread_id: Option<Uuid>,
+    pub show_agent_picker: bool,
+    pub show_profile_picker: bool,
+}
+
+impl AskState {
+    pub fn active_thread(&self) -> Option<&AgentThread> {
+        let id = self.active_thread_id?;
+        self.threads.iter().find(|t| t.id == id)
+    }
+
+    pub fn thread_mut(&mut self, id: Uuid) -> Option<&mut AgentThread> {
+        self.threads.iter_mut().find(|t| t.id == id)
+    }
+
+    pub fn agent(&self, kind: AgentKind) -> Option<&DetectedAgent> {
+        self.agents.iter().find(|a| a.kind == kind)
+    }
+
+    /// The agent to use: the selected one if installed, else the first installed one.
+    pub fn resolved_agent(&self) -> Option<&DetectedAgent> {
+        self.selected_agent
+            .and_then(|k| self.agent(k))
+            .filter(|a| a.is_available())
+            .or_else(|| self.agents.iter().find(|a| a.is_available()))
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct AppViewModel {
     pub route: Option<AppRoute>,
+    pub modal: Option<ModalKind>,
+    pub ask: AskState,
     pub settings: AppSettings,
     pub profiles: Vec<ConnectionProfile>,
     pub active_profile_ids: Vec<Uuid>,

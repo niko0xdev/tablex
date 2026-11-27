@@ -6,7 +6,11 @@ impl StudioShell {
     // -------------------------------------------------------------------------
     // Settings & Official Helper Toolchain (UI16)
     // -------------------------------------------------------------------------
-    pub(super) fn render_settings(&self, tokens: &AstryxTokens, cx: &mut Context<Self>) -> impl IntoElement {
+    pub(super) fn render_settings(
+        &self,
+        tokens: &AstryxTokens,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let s = &self.vm.settings;
         let mut helpers_card =
             card_surface(tokens).child(section_header(tokens, "Official Cloud & Tunnel Helpers"));

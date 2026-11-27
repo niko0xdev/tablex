@@ -143,7 +143,12 @@ impl StudioShell {
         self.reload_table_tab(tab_id, cx);
     }
 
-    pub(super) fn open_new_sql_tab(&mut self, pid: Uuid, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn open_new_sql_tab(
+        &mut self,
+        pid: Uuid,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let tab = OpenWorkspaceTab::new_sql(pid, self.vm.tabs.len() + 1);
         let tid = tab.id;
         let draft = tab.sql_text.clone();
@@ -229,7 +234,12 @@ impl StudioShell {
         .detach();
     }
 
-    pub(super) fn execute_active_sql(&mut self, run_all: bool, bypass_confirm: bool, cx: &mut Context<Self>) {
+    pub(super) fn execute_active_sql(
+        &mut self,
+        run_all: bool,
+        bypass_confirm: bool,
+        cx: &mut Context<Self>,
+    ) {
         let Some(tab) = self.active_tab().cloned() else {
             return;
         };
@@ -560,7 +570,7 @@ impl StudioShell {
         secret: Option<SecretString>,
         cx: &mut Context<Self>,
     ) {
-        self.vm.route = Some(AppRoute::Diagnostics);
+        self.vm.modal = Some(ModalKind::Diagnostics);
         self.vm.diagnostics.running = true;
         self.vm.diagnostics.report = None;
         self.vm.diagnostics.exported_path = None;
@@ -631,6 +641,7 @@ impl StudioShell {
         self.vm.profiles = self.services.repo.list_profiles().unwrap_or_default();
         self.vm.selected_profile_id = Some(profile.id);
         self.vm.banner_info = Some(format!("Saved profile '{}'.", profile.name));
+        self.vm.modal = None;
         self.vm.route = Some(AppRoute::Workspace);
         if connect_after {
             self.connect_profile(profile, cx);

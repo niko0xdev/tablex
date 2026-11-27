@@ -180,7 +180,11 @@ pub fn soft_button(
         .justify_center()
         .gap(px(6.0))
         .h(px(h))
-        .px(px(if size == ButtonSize::Small { 10.0 } else { 12.0 }))
+        .px(px(if size == ButtonSize::Small {
+            10.0
+        } else {
+            12.0
+        }))
         .rounded(px(radii::ELEMENT))
         .text_size(px(type_scale::LABEL))
         .font_weight(FontWeight::MEDIUM)

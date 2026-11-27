@@ -6,7 +6,11 @@ impl StudioShell {
     // -------------------------------------------------------------------------
     // Query History (UI14)
     // -------------------------------------------------------------------------
-    pub(super) fn render_history(&self, tokens: &AstryxTokens, cx: &mut Context<Self>) -> impl IntoElement {
+    pub(super) fn render_history(
+        &self,
+        tokens: &AstryxTokens,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let mut inner = div()
             .flex()
             .flex_col()

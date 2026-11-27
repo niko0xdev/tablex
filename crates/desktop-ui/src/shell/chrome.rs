@@ -1,854 +1,524 @@
-//! chrome view and behaviour for the Database Studio shell.
+//! Window chrome: the unified title bar, the AI-first sidebar (navigation, threads, and the
+//! connection card), and soft toast notifications.
 
 use super::*;
+use ds_design_system::{icon_button_base, monogram, type_scale};
 
 impl StudioShell {
-    // -------------------------------------------------------------------------
-    // Grok-style Ultra-Minimal Top TitleBar with Centered Pill Command Bar
-    // -------------------------------------------------------------------------
-    pub(super) fn render_top_bar(&self, tokens: &AstryxTokens, cx: &mut Context<Self>) -> impl IntoElement {
-        let selected_prod = self
+    pub(super) fn render_title_bar(
+        &self,
+        t: &AstryxTokens,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let prod = self
             .selected_profile()
             .is_some_and(|p| p.environment.is_production());
+        let theme_icon = if t.is_dark {
+            IconName::Sun
+        } else {
+            IconName::Moon
+        };
 
         TitleBar::new().child(
             div()
                 .flex()
                 .items_center()
-                .justify_between()
                 .w_full()
-                .pr(px(12.0))
+                .gap(px(4.0))
+                .pr(px(10.0))
+                .child(
+                    icon_button_base(t, false)
+                        .id("tb-sidebar")
+                        .child(lucide(IconName::PanelLeft, 16.0, t.text_secondary))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.vm.show_sidebar = !this.vm.show_sidebar;
+                            cx.notify();
+                        })),
+                )
+                .child(
+                    icon_button_base(t, false)
+                        .id("tb-new-thread")
+                        .child(lucide(IconName::SquarePen, 16.0, t.text_secondary))
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.start_new_thread(window, cx);
+                        })),
+                )
+                .child(div().flex_1())
                 .child(
                     div()
+                        .id("tb-search")
                         .flex()
                         .items_center()
                         .gap(px(8.0))
-                        .child(div().size(px(8.0)).rounded_full().bg(tokens.accent))
-                        .child(
-                            div()
-                                .text_size(px(12.5))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(tokens.text_primary)
-                                .child("Database Studio"),
-                        )
-                        .child(
-                            div()
-                                .px(px(6.0))
-                                .py(px(1.0))
-                                .rounded_full()
-                                .bg(tokens.accent_secondary_bg)
-                                .border_1()
-                                .border_color(tokens.accent_secondary)
-                                .font_family("SF Mono")
-                                .text_size(px(9.5))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(tokens.accent_secondary)
-                                .child("NEON"),
-                        ),
-                )
-                .child(
-                    div()
-                        .id("spotlight-search-trigger")
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .w(px(340.0))
+                        .w(px(360.0))
+                        .h(px(28.0))
                         .px(px(12.0))
-                        .py(px(4.0))
                         .rounded_full()
-                        .bg(tokens.surface)
-                        .border_1()
-                        .border_color(tokens.border)
+                        .bg(t.surface_raised)
                         .cursor_pointer()
-                        .hover(|s| s.border_color(tokens.accent).bg(tokens.surface_raised))
+                        .hover(|s| s.bg(t.surface_hover))
+                        .child(lucide(IconName::Search, 14.0, t.text_secondary))
+                        .child(
+                            div()
+                                .flex_1()
+                                .text_size(px(type_scale::SMALL + 0.5))
+                                .text_color(t.text_secondary)
+                                .child("Search, jump, or ask the agent"),
+                        )
+                        .child(keycap(t, "⌘K"))
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.vm.show_command_palette = !this.vm.show_command_palette;
                             cx.notify();
-                        }))
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap(px(8.0))
-                                .child(lucide(IconName::DatabaseSearch, 13.0, tokens.accent))
-                                .child(
-                                    div()
-                                        .text_size(px(11.5))
-                                        .text_color(tokens.text_muted)
-                                        .child("Jump to connection, table, or SQL..."),
-                                ),
-                        )
-                        .child(keycap(tokens, "⌘K")),
+                        })),
                 )
+                .child(div().flex_1())
+                .when(prod, |el| {
+                    el.child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(5.0))
+                            .h(px(24.0))
+                            .px(px(10.0))
+                            .rounded_full()
+                            .bg(t.prod_bg)
+                            .text_size(px(type_scale::CAPTION))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(t.prod_fg)
+                            .child(lucide(IconName::Lock, 12.0, t.prod_fg))
+                            .child("■ Production · read-only"),
+                    )
+                })
                 .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(8.0))
-                        .when(selected_prod, |el| {
-                            el.child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(5.0))
-                                    .px(px(9.0))
-                                    .py(px(3.0))
-                                    .rounded_full()
-                                    .bg(tokens.prod_bg)
-                                    .border_1()
-                                    .border_color(tokens.prod_border)
-                                    .text_size(px(10.5))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(tokens.prod_fg)
-                                    .child(lucide(IconName::ShieldAlert, 12.0, tokens.prod_fg))
-                                    .child("PROD · READ-ONLY"),
-                            )
-                        })
-                        .child(
-                            div()
-                                .id("new-conn-cta")
-                                .flex()
-                                .items_center()
-                                .gap(px(5.0))
-                                .px(px(11.0))
-                                .py(px(4.0))
-                                .rounded_full()
-                                .bg(tokens.accent)
-                                .hover(|s| s.bg(tokens.accent_hover))
-                                .cursor_pointer()
-                                .text_size(px(11.5))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(tokens.on_accent)
-                                .child(lucide(IconName::ServerPlus, 12.5, tokens.on_accent))
-                                .child("Connect")
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.vm.wizard = ConnectionWizardDraft::default();
-                                    this.vm.route = Some(AppRoute::NewConnection);
-                                    cx.notify();
-                                })),
-                        ),
+                    icon_button_base(t, false)
+                        .id("tb-theme")
+                        .child(lucide(theme_icon, 16.0, t.text_secondary))
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            let next = if this.tokens(window).is_dark {
+                                ThemeMode::Light
+                            } else {
+                                ThemeMode::Dark
+                            };
+                            this.apply_theme(next, window, cx);
+                        })),
                 ),
         )
     }
 
-    // -------------------------------------------------------------------------
-    // Muse-style Floating Vertical Activity Icon Rail (52pt)
-    // -------------------------------------------------------------------------
-    pub(super) fn render_activity_rail(
+    pub(super) fn render_app_sidebar(
         &self,
-        tokens: &AstryxTokens,
+        t: &AstryxTokens,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let route = self.vm.route.unwrap_or(AppRoute::Workspace);
-        let next_theme = if tokens.is_dark {
-            ThemeMode::Light
-        } else {
-            ThemeMode::Dark
-        };
+        let route = self.vm.route.unwrap_or(AppRoute::Ask);
+        let on_home = route == AppRoute::Ask && self.vm.ask.active_thread_id.is_none();
 
-        let rail_btn = |id: &'static str,
-                        icon: IconName,
-                        target: AppRoute,
-                        accent_color: gpui_kit::Hsla,
-                        cx: &mut Context<Self>| {
-            let active = route == target;
+        let nav_item = |id: &'static str, icon: IconName, label: &'static str, active: bool| {
             div()
                 .id(id)
                 .flex()
                 .items_center()
-                .justify_center()
-                .size(px(36.0))
-                .rounded(px(radii::MD))
+                .gap(px(10.0))
+                .h(px(34.0))
+                .px(px(10.0))
+                .rounded(px(radii::ELEMENT))
                 .cursor_pointer()
-                .bg(if active {
-                    tokens.selection
-                } else {
-                    gpui_kit::transparent_black()
-                })
-                .border_1()
-                .border_color(if active {
-                    accent_color
-                } else {
-                    gpui_kit::transparent_black()
-                })
-                .hover(|s| {
-                    if active {
-                        s
-                    } else {
-                        s.bg(tokens.surface_hover)
-                    }
-                })
+                .when(active, |el| el.bg(t.surface_raised))
+                .hover(|s| s.bg(t.surface_hover))
                 .child(lucide(
                     icon,
                     16.0,
                     if active {
-                        accent_color
+                        t.text_primary
                     } else {
-                        tokens.text_muted
+                        t.text_secondary
                     },
                 ))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.vm.route = Some(target);
-                    if target == AppRoute::QueryHistory {
-                        this.vm.history = this
-                            .services
-                            .repo
-                            .list_history(None, None, 100)
-                            .unwrap_or_default();
-                    }
-                    cx.notify();
-                }))
+                .child(
+                    div()
+                        .text_size(px(type_scale::LABEL + 0.5))
+                        .font_weight(if active {
+                            FontWeight::MEDIUM
+                        } else {
+                            FontWeight::NORMAL
+                        })
+                        .text_color(if active {
+                            t.text_primary
+                        } else {
+                            t.text_secondary
+                        })
+                        .child(label),
+                )
         };
 
-        div()
+        let nav = div()
             .flex()
             .flex_col()
-            .items_center()
-            .justify_between()
-            .w(px(layout::RAIL_WIDTH_PT))
-            .flex_shrink_0()
-            .h_full()
-            .py(px(10.0))
-            .rounded(px(radii::LG))
-            .bg(tokens.rail)
-            .border_1()
-            .border_color(tokens.border_subtle)
+            .gap(px(2.0))
             .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .gap(px(8.0))
-                    .child(rail_btn(
-                        "rail-ws",
-                        IconName::Table2,
-                        AppRoute::Workspace,
-                        tokens.accent,
-                        cx,
-                    ))
-                    .child(rail_btn(
-                        "rail-new",
-                        IconName::ServerPlus,
-                        AppRoute::NewConnection,
-                        tokens.success,
-                        cx,
-                    ))
-                    .child(rail_btn(
-                        "rail-cloud",
-                        IconName::Cloud,
-                        AppRoute::CloudAccounts,
-                        tokens.accent_secondary,
-                        cx,
-                    ))
-                    .child(rail_btn(
-                        "rail-hist",
-                        IconName::FileCode,
-                        AppRoute::QueryHistory,
-                        tokens.accent,
-                        cx,
-                    ))
-                    .child(rail_btn(
-                        "rail-diag",
-                        IconName::Activity,
-                        AppRoute::Diagnostics,
-                        tokens.warning,
-                        cx,
-                    )),
+                nav_item("nav-ask", IconName::Sparkles, "Ask", on_home).on_click(cx.listener(
+                    |this, _, window, cx| {
+                        this.start_new_thread(window, cx);
+                    },
+                )),
             )
             .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .gap(px(8.0))
-                    .child(
-                        div()
-                            .id("rail-toggle-sidebar")
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .size(px(36.0))
-                            .rounded(px(radii::MD))
-                            .cursor_pointer()
-                            .bg(if self.vm.show_sidebar {
-                                tokens.surface_raised
-                            } else {
-                                gpui_kit::transparent_black()
-                            })
-                            .hover(|s| s.bg(tokens.surface_hover))
-                            .child(lucide(
-                                IconName::LayoutPanelLeft,
-                                15.5,
-                                if self.vm.show_sidebar {
-                                    tokens.accent
-                                } else {
-                                    tokens.text_muted
-                                },
-                            ))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.vm.show_sidebar = !this.vm.show_sidebar;
-                                cx.notify();
-                            })),
-                    )
-                    .child(
-                        div()
-                            .id("rail-theme-toggle")
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .size(px(36.0))
-                            .rounded(px(radii::MD))
-                            .cursor_pointer()
-                            .hover(|s| s.bg(tokens.surface_hover))
-                            .child(lucide(
-                                if tokens.is_dark {
-                                    IconName::Sun
-                                } else {
-                                    IconName::Moon
-                                },
-                                15.5,
-                                tokens.accent_secondary,
-                            ))
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                this.apply_theme(next_theme, window, cx);
-                            })),
-                    )
-                    .child(rail_btn(
-                        "rail-settings",
-                        IconName::Settings2,
-                        AppRoute::Settings,
-                        tokens.accent,
-                        cx,
-                    )),
+                nav_item(
+                    "nav-workspace",
+                    IconName::Table2,
+                    "Data & SQL",
+                    route == AppRoute::Workspace,
+                )
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.vm.route = Some(AppRoute::Workspace);
+                    cx.notify();
+                })),
             )
-    }
-
-    // -------------------------------------------------------------------------
-    // Sleek Native macOS Sidebar & Explorer Tree
-    // -------------------------------------------------------------------------
-    pub(super) fn render_sidebar(&self, tokens: &AstryxTokens, cx: &mut Context<Self>) -> impl IntoElement {
-        let search_filter = self
-            .profile_search_input
-            .read(cx)
-            .value()
-            .to_ascii_lowercase();
-        let filtered_profiles: Vec<ConnectionProfile> = self
-            .vm
-            .profiles
-            .iter()
-            .filter(|p| {
-                search_filter.is_empty()
-                    || p.name.to_ascii_lowercase().contains(&search_filter)
-                    || p.host.to_ascii_lowercase().contains(&search_filter)
-            })
-            .cloned()
-            .collect();
-
-        let mut list_box = div()
-            .id("sidebar-scroll")
-            .flex()
-            .flex_col()
-            .flex_1()
-            .gap(px(4.0))
-            .overflow_y_scroll();
-
-        if filtered_profiles.is_empty() {
-            list_box = list_box.child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .gap(px(6.0))
-                    .p(px(16.0))
-                    .rounded(px(radii::MD))
-                    .border_1()
-                    .border_color(tokens.border_subtle)
-                    .child(lucide(IconName::Server, 20.0, tokens.text_muted))
-                    .child(
-                        div()
-                            .text_size(px(12.0))
-                            .text_color(tokens.text_secondary)
-                            .child("No connections"),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(11.0))
-                            .text_color(tokens.text_muted)
-                            .child("Press ⌘N to add PostgreSQL, MySQL, or SQLite."),
-                    ),
+            .child(
+                nav_item(
+                    "nav-connections",
+                    IconName::Database,
+                    "Connections",
+                    route == AppRoute::CloudAccounts,
+                )
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.vm.route = Some(AppRoute::CloudAccounts);
+                    cx.notify();
+                })),
+            )
+            .child(
+                nav_item(
+                    "nav-activity",
+                    IconName::Clock,
+                    "Activity",
+                    route == AppRoute::QueryHistory,
+                )
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.vm.route = Some(AppRoute::QueryHistory);
+                    cx.notify();
+                })),
             );
-        } else {
-            for prof in filtered_profiles {
-                let pid = prof.id;
-                let is_connected = self.vm.active_profile_ids.contains(&pid);
-                let is_selected = self.vm.selected_profile_id == Some(pid);
-                let prof_connect = prof.clone();
-                let prof_clone = prof.clone();
 
-                let subtitle = if prof.engine.is_file_based() {
-                    prof.sqlite_path
-                        .as_ref()
-                        .and_then(|p| p.file_name())
-                        .and_then(|n| n.to_str())
-                        .unwrap_or("SQLite")
-                        .to_string()
-                } else {
-                    format!("{}:{}", prof.host, prof.port)
-                };
-
-                let mut item = div()
+        // Threads
+        let mut threads = div()
+            .id("sidebar-threads")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .flex()
+            .flex_col()
+            .gap(px(1.0))
+            .child(
+                div()
+                    .px(px(10.0))
+                    .pt(px(6.0))
+                    .pb(px(4.0))
+                    .child(section_header(t, "Threads")),
+            );
+        if self.vm.ask.threads.is_empty() {
+            threads = threads.child(
+                div()
+                    .px(px(10.0))
+                    .py(px(4.0))
+                    .text_size(px(type_scale::SMALL))
+                    .line_height(px(18.0))
+                    .text_color(t.text_secondary)
+                    .child("Your conversations with the agent appear here, one per question."),
+            );
+        }
+        for th in &self.vm.ask.threads {
+            let tid = th.id;
+            let active = route == AppRoute::Ask && self.vm.ask.active_thread_id == Some(tid);
+            let review = th.needs_review();
+            let busy = th.is_busy();
+            threads = threads.child(
+                div()
+                    .id(SharedString::from(format!("thread-{tid}")))
                     .flex()
-                    .flex_col()
-                    .gap(px(4.0))
-                    .p(px(8.0))
-                    .rounded(px(radii::MD))
-                    .bg(if is_selected {
-                        tokens.selection
-                    } else {
-                        gpui_kit::transparent_black()
-                    })
-                    .border_1()
-                    .border_color(if is_selected {
-                        tokens.accent
-                    } else {
-                        gpui_kit::transparent_black()
-                    })
-                    .hover(|s| {
-                        if is_selected {
-                            s
-                        } else {
-                            s.bg(tokens.surface_raised)
-                        }
-                    })
+                    .items_center()
+                    .gap(px(8.0))
+                    .h(px(32.0))
+                    .px(px(10.0))
+                    .rounded(px(radii::ELEMENT))
+                    .cursor_pointer()
+                    .when(active, |el| el.bg(t.surface_raised))
+                    .hover(|s| s.bg(t.surface_hover))
                     .child(
                         div()
-                            .id(SharedString::from(format!("prof-row-{pid}")))
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .gap(px(6.0))
-                            .cursor_pointer()
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.vm.selected_profile_id = Some(pid);
-                                cx.notify();
-                            }))
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(6.0))
-                                    .min_w_0()
-                                    .child(div().size(px(7.0)).rounded_full().flex_shrink_0().bg(
-                                        if is_connected {
-                                            tokens.success
-                                        } else {
-                                            tokens.border
-                                        },
-                                    ))
-                                    .child(
-                                        div()
-                                            .text_size(px(12.5))
-                                            .font_weight(FontWeight::MEDIUM)
-                                            .text_color(tokens.text_primary)
-                                            .overflow_hidden()
-                                            .whitespace_nowrap()
-                                            .child(prof.name.clone()),
-                                    ),
-                            )
-                            .child(env_badge(tokens, prof.environment)),
+                            .flex_1()
+                            .min_w_0()
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .text_ellipsis()
+                            .text_size(px(type_scale::LABEL))
+                            .text_color(t.text_primary)
+                            .child(th.title.clone()),
                     )
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .pl(px(13.0))
-                            .child(
-                                div()
-                                    .text_size(px(11.0))
-                                    .text_color(tokens.text_muted)
-                                    .overflow_hidden()
-                                    .whitespace_nowrap()
-                                    .child(format!(
-                                        "{} · {}",
-                                        prof.engine.display_name(),
-                                        subtitle
-                                    )),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(4.0))
-                            .pl(px(13.0))
-                            .pt(px(2.0))
-                            .child(
-                                div()
-                                    .id(SharedString::from(format!("conn-{pid}")))
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(4.0))
-                                    .px(px(7.0))
-                                    .py(px(2.5))
-                                    .rounded(px(radii::SM))
-                                    .cursor_pointer()
-                                    .bg(if is_connected {
-                                        tokens.surface_raised
-                                    } else {
-                                        tokens.canvas
-                                    })
-                                    .border_1()
-                                    .border_color(tokens.border)
-                                    .hover(|s| s.border_color(tokens.accent))
-                                    .text_size(px(11.0))
-                                    .text_color(tokens.text_primary)
-                                    .child(lucide(
-                                        if is_connected {
-                                            IconName::Unplug
-                                        } else {
-                                            IconName::Plug
-                                        },
-                                        11.0,
-                                        if is_connected {
-                                            tokens.warning
-                                        } else {
-                                            tokens.success
-                                        },
-                                    ))
-                                    .child(if is_connected {
-                                        "Disconnect"
-                                    } else {
-                                        "Connect"
-                                    })
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        if is_connected {
-                                            this.disconnect_profile(pid, cx);
-                                        } else {
-                                            this.connect_profile(prof_connect.clone(), cx);
-                                        }
-                                    })),
-                            )
-                            .child(
-                                div()
-                                    .id(SharedString::from(format!("sql-{pid}")))
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(3.0))
-                                    .px(px(6.0))
-                                    .py(px(2.5))
-                                    .rounded(px(radii::SM))
-                                    .cursor_pointer()
-                                    .hover(|s| s.bg(tokens.surface_hover))
-                                    .text_size(px(11.0))
-                                    .text_color(tokens.text_secondary)
-                                    .child(lucide(IconName::SquareTerminal, 11.0, tokens.accent))
-                                    .child("SQL")
-                                    .on_click(cx.listener(move |this, _, window, cx| {
-                                        this.open_new_sql_tab(pid, window, cx);
-                                    })),
-                            )
-                            .child(
-                                div()
-                                    .id(SharedString::from(format!("clone-{pid}")))
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .size(px(22.0))
-                                    .rounded(px(radii::SM))
-                                    .cursor_pointer()
-                                    .hover(|s| s.bg(tokens.surface_hover))
-                                    .child(lucide(IconName::Copy, 11.5, tokens.text_muted))
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        let copy = prof_clone.cloned_with_name(format!(
-                                            "{} (Copy)",
-                                            prof_clone.name
-                                        ));
-                                        let _ = this.services.repo.upsert_profile(&copy);
-                                        this.vm.profiles =
-                                            this.services.repo.list_profiles().unwrap_or_default();
-                                        cx.notify();
-                                    })),
-                            )
-                            .child(
-                                div()
-                                    .id(SharedString::from(format!("del-{pid}")))
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .size(px(22.0))
-                                    .rounded(px(radii::SM))
-                                    .cursor_pointer()
-                                    .hover(|s| s.bg(tokens.danger_bg))
-                                    .child(lucide(IconName::Trash, 11.5, tokens.text_muted))
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.disconnect_profile(pid, cx);
-                                        let _ = this.services.repo.delete_profile(pid);
-                                        this.vm.profiles =
-                                            this.services.repo.list_profiles().unwrap_or_default();
-                                        if this.vm.selected_profile_id == Some(pid) {
-                                            this.vm.selected_profile_id = None;
-                                        }
-                                        cx.notify();
-                                    })),
-                            ),
-                    );
-
-                // Clean explorer tree for connected profile
-                if is_connected && let Some(namespaces) = self.vm.explorer.namespaces.get(&pid) {
-                    let mut tree = div()
-                        .flex()
-                        .flex_col()
-                        .gap(px(2.0))
-                        .pl(px(10.0))
-                        .pt(px(6.0))
-                        .border_t_1()
-                        .border_color(tokens.border_subtle);
-                    for ns in namespaces.iter().filter(|n| !n.is_system).take(8) {
-                        let ns_name = ns.name.clone();
-                        tree = tree.child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap(px(5.0))
-                                .py(px(3.0))
-                                .text_size(px(11.5))
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(tokens.text_secondary)
-                                .child(lucide(IconName::ChevronDown, 11.0, tokens.text_muted))
-                                .child(lucide(IconName::Folder, 12.0, tokens.accent))
-                                .child(ns_name.clone()),
-                        );
-                        if let Some(objs) = self.vm.explorer.objects.get(&(pid, ns_name.clone())) {
-                            for obj in objs.iter().take(60) {
-                                let tname = obj.name.clone();
-                                let ns_for_open = ns_name.clone();
-                                let tname_for_open = tname.clone();
-                                let is_active_tbl = self.active_tab().is_some_and(|t| {
-                                    t.profile_id == pid
-                                        && t.namespace.as_deref() == Some(ns_name.as_str())
-                                        && t.table.as_deref() == Some(tname.as_str())
-                                });
-                                tree = tree.child(
-                                    div()
-                                        .id(SharedString::from(format!(
-                                            "tbl-{pid}-{ns_name}-{tname}"
-                                        )))
-                                        .flex()
-                                        .items_center()
-                                        .gap(px(6.0))
-                                        .pl(px(18.0))
-                                        .pr(px(6.0))
-                                        .py(px(3.5))
-                                        .rounded(px(radii::SM))
-                                        .cursor_pointer()
-                                        .bg(if is_active_tbl {
-                                            tokens.canvas
-                                        } else {
-                                            gpui_kit::transparent_black()
-                                        })
-                                        .hover(|s| s.bg(tokens.surface_hover))
-                                        .text_size(px(12.0))
-                                        .text_color(if is_active_tbl {
-                                            tokens.accent
-                                        } else {
-                                            tokens.text_primary
-                                        })
-                                        .child(lucide(
-                                            IconName::Table2,
-                                            12.0,
-                                            if is_active_tbl {
-                                                tokens.accent
-                                            } else {
-                                                tokens.text_muted
-                                            },
-                                        ))
-                                        .child(tname)
-                                        .on_click(cx.listener(move |this, _, _, cx| {
-                                            this.open_table_tab(
-                                                pid,
-                                                ns_for_open.clone(),
-                                                tname_for_open.clone(),
-                                                cx,
-                                            );
-                                        })),
-                                );
-                            }
-                        }
-                    }
-                    item = item.child(tree);
-                }
-                list_box = list_box.child(item);
-            }
+                    .when(busy, |el| {
+                        el.child(lucide(IconName::LoaderCircle, 13.0, t.text_secondary))
+                    })
+                    .when(review && !busy, |el| {
+                        el.child(status_pill(t, "Review", SemanticTone::Warning))
+                    })
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.vm.ask.active_thread_id = Some(tid);
+                        this.vm.route = Some(AppRoute::Ask);
+                        cx.notify();
+                    })),
+            );
         }
 
-        div()
-            .flex()
-            .flex_col()
-            .w(px(layout::SIDEBAR_DEFAULT_PT))
-            .flex_shrink_0()
-            .h_full()
-            .rounded(px(radii::LG))
-            .overflow_hidden()
-            .bg(tokens.surface)
-            .border_1()
-            .border_color(tokens.border)
-            .child(
+        // Connection card
+        let profile = self.selected_profile();
+        let connected = profile.is_some_and(|p| self.vm.active_profile_ids.contains(&p.id));
+        let conn_card = match profile {
+            Some(p) => {
+                let pid = p.id;
+                let prof = p.clone();
                 div()
+                    .id("sidebar-conn")
                     .flex()
                     .flex_col()
-                    .gap(px(6.0))
-                    .p(px(10.0))
-                    .border_b_1()
-                    .border_color(tokens.border_subtle)
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .child(section_header(tokens, "Connections"))
-                            .child(
-                                div()
-                                    .text_size(px(10.5))
-                                    .text_color(tokens.text_muted)
-                                    .child(format!("{}", self.vm.profiles.len())),
-                            ),
-                    )
-                    .child(Input::new(&self.profile_search_input).small()),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .p(px(8.0))
-                    .overflow_hidden()
-                    .child(list_box),
-            )
-            .child(
-                div()
-                    .id("sidebar-cloud-footer")
-                    .flex()
-                    .items_center()
-                    .justify_between()
+                    .gap(px(3.0))
                     .px(px(12.0))
                     .py(px(10.0))
-                    .border_t_1()
-                    .border_color(tokens.border)
+                    .rounded(px(radii::CONTAINER))
+                    .bg(t.surface)
+                    .shadow(t.shadow_low())
                     .cursor_pointer()
-                    .hover(|s| s.bg(tokens.surface_hover))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.vm.route = Some(AppRoute::CloudAccounts);
-                        cx.notify();
-                    }))
                     .child(
                         div()
                             .flex()
                             .items_center()
                             .gap(px(8.0))
-                            .child(lucide(IconName::Cloud, 14.0, tokens.accent))
                             .child(
                                 div()
-                                    .flex()
-                                    .flex_col()
-                                    .child(
-                                        div()
-                                            .text_size(px(12.0))
-                                            .font_weight(FontWeight::MEDIUM)
-                                            .text_color(tokens.text_primary)
-                                            .child("Cloud Accounts"),
-                                    )
-                                    .child(
-                                        div()
-                                            .text_size(px(10.5))
-                                            .text_color(tokens.text_muted)
-                                            .child(format!(
-                                                "{} linked · AWS · GCP · Azure",
-                                                self.vm.cloud.accounts.len()
-                                            )),
-                                    ),
-                            ),
+                                    .size(px(8.0))
+                                    .rounded_full()
+                                    .when(connected, |el| el.bg(t.success))
+                                    .when(!connected, |el| {
+                                        el.border_1().border_color(t.text_secondary)
+                                    }),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .overflow_hidden()
+                                    .whitespace_nowrap()
+                                    .text_ellipsis()
+                                    .text_size(px(type_scale::LABEL))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(t.text_primary)
+                                    .child(p.name.clone()),
+                            )
+                            .child(env_badge(t, p.environment)),
                     )
-                    .child(lucide(IconName::ChevronRight, 13.0, tokens.text_muted)),
-            )
-    }
-
-    // -------------------------------------------------------------------------
-    // Persistent Bottom Status Bar
-    // -------------------------------------------------------------------------
-    pub(super) fn render_status_bar(&self, tokens: &AstryxTokens) -> impl IntoElement {
-        let prof = self.selected_profile();
-        let connected = prof.is_some_and(|p| self.vm.active_profile_ids.contains(&p.id));
-        let tls_label = prof
-            .map(|p| p.tls_policy.mode.status_label())
-            .unwrap_or("No Active Connection");
-        let transport_label = prof
-            .map(|p| p.transport.summary())
-            .unwrap_or_else(|| "—".to_string());
+                    .child(
+                        div()
+                            .pl(px(16.0))
+                            .text_size(px(type_scale::CAPTION))
+                            .text_color(t.text_secondary)
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .text_ellipsis()
+                            .child(format!(
+                                "{} · {}{}",
+                                p.engine.display_name(),
+                                if connected {
+                                    "Connected"
+                                } else {
+                                    "Not connected – click to connect"
+                                },
+                                if p.readonly { " · read-only" } else { "" }
+                            )),
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if this.vm.active_profile_ids.contains(&pid) {
+                            this.vm.route = Some(AppRoute::Workspace);
+                            cx.notify();
+                        } else {
+                            this.connect_profile(prof.clone(), cx);
+                        }
+                    }))
+                    .into_any_element()
+            }
+            None => div()
+                .flex()
+                .flex_col()
+                .gap(px(8.0))
+                .p(px(12.0))
+                .rounded(px(radii::CONTAINER))
+                .bg(t.surface)
+                .shadow(t.shadow_low())
+                .child(
+                    div()
+                        .text_size(px(type_scale::LABEL))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(t.text_primary)
+                        .child("No connection yet"),
+                )
+                .child(
+                    ds_design_system::soft_button(
+                        t,
+                        ds_design_system::ButtonTone::Secondary,
+                        ds_design_system::ButtonSize::Medium,
+                        "Add connection",
+                        false,
+                    )
+                    .id("sidebar-add-conn")
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.open_connection_wizard(None, window, cx);
+                    })),
+                )
+                .into_any_element(),
+        };
 
         div()
+            .w(px(layout::SIDEBAR_DEFAULT_PT))
+            .flex_shrink_0()
+            .h_full()
             .flex()
-            .items_center()
-            .justify_between()
-            .h(px(26.0))
-            .px(px(12.0))
-            .bg(tokens.surface)
-            .border_t_1()
-            .border_color(tokens.border)
+            .flex_col()
+            .gap(px(12.0))
+            .pl(px(10.0))
+            .pr(px(8.0))
+            .pt(px(4.0))
+            .pb(px(10.0))
+            .bg(t.rail)
+            .child(
+                div()
+                    .id("sidebar-new-thread")
+                    .flex()
+                    .items_center()
+                    .gap(px(8.0))
+                    .h(px(34.0))
+                    .px(px(10.0))
+                    .rounded(px(radii::ELEMENT))
+                    .bg(t.surface)
+                    .shadow(t.shadow_low())
+                    .cursor_pointer()
+                    .hover(|s| s.bg(t.surface_hover))
+                    .child(lucide(IconName::SquarePen, 15.0, t.text_primary))
+                    .child(
+                        div()
+                            .flex_1()
+                            .text_size(px(type_scale::LABEL + 0.5))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(t.text_primary)
+                            .child("New thread"),
+                    )
+                    .child(keycap(t, "⌘N"))
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.start_new_thread(window, cx);
+                    })),
+            )
+            .child(nav)
+            .child(threads)
+            .child(conn_card)
             .child(
                 div()
                     .flex()
                     .items_center()
                     .gap(px(10.0))
+                    .px(px(4.0))
+                    .child(monogram(t, "DS", 28.0))
                     .child(
                         div()
-                            .flex()
-                            .items_center()
-                            .gap(px(5.0))
-                            .child(div().size(px(7.0)).rounded_full().bg(if connected {
-                                tokens.success
-                            } else {
-                                tokens.text_muted
-                            }))
-                            .child(
-                                div()
-                                    .text_size(px(11.0))
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .text_color(if connected {
-                                        tokens.text_primary
-                                    } else {
-                                        tokens.text_secondary
-                                    })
-                                    .child(if connected {
-                                        "Connected"
-                                    } else {
-                                        "Disconnected"
-                                    }),
-                            ),
+                            .flex_1()
+                            .text_size(px(type_scale::LABEL))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(t.text_primary)
+                            .child("Local workspace"),
                     )
-                    .when_some(prof, |el, p| {
-                        el.child(env_badge(tokens, p.environment)).child(
+                    .child(
+                        icon_button_base(t, route == AppRoute::Settings)
+                            .id("sidebar-settings")
+                            .child(lucide(IconName::Settings2, 16.0, t.text_secondary))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.vm.route = Some(AppRoute::Settings);
+                                cx.notify();
+                            })),
+                    ),
+            )
+    }
+
+    /// Soft floating notifications for errors and information.
+    pub(super) fn render_toasts(&self, t: &AstryxTokens, cx: &mut Context<Self>) -> AnyElement {
+        let (icon, bg, fg, title, body, is_error) = if let Some((msg, rem)) = &self.vm.banner_error
+        {
+            (
+                IconName::CircleAlert,
+                t.danger_bg,
+                t.danger,
+                msg.clone(),
+                rem.clone(),
+                true,
+            )
+        } else if let Some(info) = &self.vm.banner_info {
+            (
+                IconName::Info,
+                t.popover,
+                t.text_primary,
+                info.clone(),
+                None,
+                false,
+            )
+        } else {
+            return div().into_any_element();
+        };
+        div()
+            .absolute()
+            .bottom(px(20.0))
+            .right(px(20.0))
+            .w(px(380.0))
+            .flex()
+            .items_start()
+            .gap(px(10.0))
+            .px(px(14.0))
+            .py(px(12.0))
+            .rounded(px(radii::PANEL))
+            .bg(bg)
+            .border_1()
+            .border_color(t.border)
+            .shadow(t.shadow_high())
+            .child(lucide(icon, 16.0, fg))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.0))
+                    .child(
+                        div()
+                            .text_size(px(type_scale::LABEL))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(fg)
+                            .child(title),
+                    )
+                    .when_some(body, |el, b| {
+                        el.child(
                             div()
-                                .text_size(px(11.0))
-                                .text_color(tokens.text_secondary)
-                                .child(format!(
-                                    "{} · {} · {}",
-                                    p.engine.display_name(),
-                                    transport_label,
-                                    tls_label
-                                )),
+                                .text_size(px(type_scale::SMALL))
+                                .text_color(fg)
+                                .child(b),
                         )
                     }),
             )
             .child(
-                div()
-                    .font_family("SF Mono")
-                    .text_size(px(10.5))
-                    .text_color(tokens.text_muted)
-                    .child(self.vm.last_query_ms.map_or_else(
-                        || "Idle · Local-First · macOS ARM64".to_string(),
-                        |ms| format!("Last query: {ms} ms"),
-                    )),
+                icon_button_base(t, false)
+                    .id("toast-dismiss")
+                    .child(lucide(IconName::X, 14.0, fg))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if is_error {
+                            this.vm.banner_error = None;
+                        } else {
+                            this.vm.banner_info = None;
+                        }
+                        cx.notify();
+                    })),
             )
+            .into_any_element()
     }
 }

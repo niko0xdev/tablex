@@ -114,4 +114,15 @@ impl StudioShell {
             .overflow_y_scroll()
             .child(inner)
     }
+
+    /// Staged diagnostics presented as a dialog above the current page.
+    pub(super) fn render_diagnostics_dialog(
+        &self,
+        tokens: &AstryxTokens,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let content = self.render_diagnostics(tokens, cx).into_any_element();
+        super::ask::dialog_frame(tokens, "Connection check", 720.0, content, div(), cx)
+            .into_any_element()
+    }
 }
