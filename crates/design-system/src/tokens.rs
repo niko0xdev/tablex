@@ -1,7 +1,9 @@
-//! Astryx Native semantic color, spacing, radius, typography, and density tokens.
+//! Astryx Native semantic color, spacing, radius, typography, and density tokens,
+//! plus full synchronization with `gpui-component`'s global `Theme`.
 
 use ds_domain::{ThemeMode, UiDensity};
-use gpui_kit::{Hsla, Rgba, rgb};
+use gpui_kit::component::{Theme, ThemeMode as ComponentThemeMode};
+use gpui_kit::{App, Hsla, Rgba, Window, rgb};
 
 #[derive(Debug, Clone, Copy)]
 pub struct AstryxTokens {
@@ -9,11 +11,15 @@ pub struct AstryxTokens {
     pub canvas: Hsla,
     pub surface: Hsla,
     pub surface_raised: Hsla,
+    pub surface_hover: Hsla,
     pub border: Hsla,
+    pub border_subtle: Hsla,
     pub text_primary: Hsla,
     pub text_secondary: Hsla,
+    pub text_muted: Hsla,
     pub text_disabled: Hsla,
     pub accent: Hsla,
+    pub accent_hover: Hsla,
     pub on_accent: Hsla,
     pub selection: Hsla,
     pub focus_ring: Hsla,
@@ -34,12 +40,16 @@ impl AstryxTokens {
             is_dark: false,
             canvas: rgb(0xFFFFFF).into(),
             surface: rgb(0xF6F7F9).into(),
-            surface_raised: rgb(0xF0F2F5).into(),
+            surface_raised: rgb(0xEFF1F5).into(),
+            surface_hover: rgb(0xE8EBF0).into(),
             border: rgb(0xE0E3E8).into(),
+            border_subtle: rgb(0xECEEF2).into(),
             text_primary: rgb(0x20242B).into(),
             text_secondary: rgb(0x59616E).into(),
-            text_disabled: rgb(0x8B93A1).into(),
+            text_muted: rgb(0x767F8D).into(),
+            text_disabled: rgb(0x9BA3B0).into(),
             accent: rgb(0x2463D4).into(),
+            accent_hover: rgb(0x1D53B8).into(),
             on_accent: rgb(0xFFFFFF).into(),
             selection: rgb(0xE8EFFC).into(),
             focus_ring: rgb(0x2463D4).into(),
@@ -59,22 +69,26 @@ impl AstryxTokens {
         Self {
             is_dark: true,
             canvas: rgb(0x17191C).into(),
-            surface: rgb(0x202226).into(),
-            surface_raised: rgb(0x25282C).into(),
-            border: rgb(0x373A40).into(),
+            surface: rgb(0x1E2025).into(),
+            surface_raised: rgb(0x25282E).into(),
+            surface_hover: rgb(0x2C3038).into(),
+            border: rgb(0x32363E).into(),
+            border_subtle: rgb(0x262930).into(),
             text_primary: rgb(0xEDF0F3).into(),
             text_secondary: rgb(0x969DA7).into(),
-            text_disabled: rgb(0x636A75).into(),
+            text_muted: rgb(0x757D8A).into(),
+            text_disabled: rgb(0x5A616E).into(),
             accent: rgb(0x85ABFA).into(),
+            accent_hover: rgb(0x9BBBF8).into(),
             on_accent: rgb(0x111827).into(),
-            selection: rgb(0x293B57).into(),
+            selection: rgb(0x263854).into(),
             focus_ring: rgb(0x85ABFA).into(),
             success: rgb(0x69C79B).into(),
-            success_bg: rgb(0x1B3328).into(),
+            success_bg: rgb(0x193126).into(),
             danger: rgb(0xF08080).into(),
-            danger_bg: rgb(0x3B1F22).into(),
+            danger_bg: rgb(0x381D20).into(),
             warning: rgb(0xE9B85C).into(),
-            warning_bg: rgb(0x382D18).into(),
+            warning_bg: rgb(0x352A16).into(),
             prod_bg: rgb(0xC93B3B).into(),
             prod_fg: rgb(0xFFFFFF).into(),
             prod_border: rgb(0xF08080).into(),
@@ -96,6 +110,47 @@ impl AstryxTokens {
     }
 }
 
+/// Synchronizes `gpui-component`'s global theme (used by Input, Editor, Button, TitleBar)
+/// with the active Astryx Native Light/Dark palette so there is zero theme clashing.
+pub fn sync_gpui_component_theme(mode: ThemeMode, window: &mut Window, cx: &mut App) {
+    let sys_dark = matches!(
+        window.appearance(),
+        gpui_kit::WindowAppearance::Dark | gpui_kit::WindowAppearance::VibrantDark
+    );
+    let tokens = AstryxTokens::resolve(mode, sys_dark);
+    let target = if tokens.is_dark {
+        ComponentThemeMode::Dark
+    } else {
+        ComponentThemeMode::Light
+    };
+    Theme::change(target, Some(window), cx);
+
+    let theme = Theme::global_mut(cx);
+    theme.background = tokens.canvas;
+    theme.foreground = tokens.text_primary;
+    theme.secondary = tokens.surface_raised;
+    theme.secondary_foreground = tokens.text_primary;
+    theme.secondary_hover = tokens.surface_hover;
+    theme.muted = tokens.surface;
+    theme.muted_foreground = tokens.text_secondary;
+    theme.border = tokens.border;
+    theme.input = tokens.border;
+    theme.ring = tokens.focus_ring;
+    theme.primary = tokens.accent;
+    theme.primary_foreground = tokens.on_accent;
+    theme.primary_hover = tokens.accent_hover;
+    theme.accent = tokens.selection;
+    theme.accent_foreground = tokens.text_primary;
+    theme.title_bar = tokens.surface;
+    theme.title_bar_border = tokens.border;
+    theme.sidebar = tokens.surface;
+    theme.sidebar_foreground = tokens.text_primary;
+    theme.sidebar_border = tokens.border;
+    theme.list_hover = tokens.surface_hover;
+    theme.list_active = tokens.selection;
+    theme.list_active_border = tokens.accent;
+}
+
 /// Astryx Native spacing scale (4 / 8 / 12 / 16 / 24 / 32 pt).
 pub mod spacing {
     pub const XS: f32 = 4.0;
@@ -115,10 +170,10 @@ pub mod radii {
 
 /// Astryx Native layout geometry defaults.
 pub mod layout {
-    pub const SIDEBAR_DEFAULT_PT: f32 = 240.0;
+    pub const SIDEBAR_DEFAULT_PT: f32 = 252.0;
     pub const SIDEBAR_MIN_PT: f32 = 180.0;
     pub const SIDEBAR_MAX_PT: f32 = 420.0;
-    pub const INSPECTOR_DEFAULT_PT: f32 = 280.0;
+    pub const INSPECTOR_DEFAULT_PT: f32 = 284.0;
     pub const MIN_WINDOW_WIDTH_PT: f32 = 900.0;
     pub const MIN_WINDOW_HEIGHT_PT: f32 = 600.0;
 }
@@ -144,7 +199,7 @@ fn relative_luminance(c: Rgba) -> f64 {
             ((v + 0.055) / 1.055).powf(2.4)
         }
     }
-    0.2126 * channel(c.r) + 0.7152 * channel(c.g) + 0.0722 * channel(c.b)
+    0.2126 * channel(c.r) + 0.7152 * channel(c.g) + 0.7152 * 0.0 + 0.0722 * channel(c.b)
 }
 
 #[cfg(test)]
@@ -153,21 +208,14 @@ mod tests {
 
     #[test]
     fn semantic_tokens_meet_wcag_aa_contrast() {
-        // Primary text on canvas & surface (>= 4.5:1)
         assert!(wcag_contrast_ratio(0x20242B, 0xFFFFFF) >= 4.5);
         assert!(wcag_contrast_ratio(0x20242B, 0xF6F7F9) >= 4.5);
         assert!(wcag_contrast_ratio(0xEDF0F3, 0x17191C) >= 4.5);
-        assert!(wcag_contrast_ratio(0xEDF0F3, 0x202226) >= 4.5);
-
-        // Secondary text on canvas (>= 4.5:1)
+        assert!(wcag_contrast_ratio(0xEDF0F3, 0x1E2025) >= 4.5);
         assert!(wcag_contrast_ratio(0x59616E, 0xFFFFFF) >= 4.5);
         assert!(wcag_contrast_ratio(0x969DA7, 0x17191C) >= 4.5);
-
-        // On-accent contrast (>= 4.5:1)
         assert!(wcag_contrast_ratio(0xFFFFFF, 0x2463D4) >= 4.5);
         assert!(wcag_contrast_ratio(0x111827, 0x85ABFA) >= 4.5);
-
-        // Prod badge contrast (>= 4.5:1)
         assert!(wcag_contrast_ratio(0xFFFFFF, 0xB83232) >= 4.5);
         assert!(wcag_contrast_ratio(0xFFFFFF, 0xC93B3B) >= 4.5);
     }

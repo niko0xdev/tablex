@@ -1,10 +1,10 @@
-//! Reusable Astryx Native GPUI primitives for Database Studio.
+//! Refined Astryx Native GPUI primitives for Database Studio.
 //!
 //! Accessibility rule: never rely on color alone — every status/environment indicator
-//! includes explicit text and high-contrast borders.
+//! includes explicit text, shape/icon, and high-contrast borders.
 
 use ds_domain::{DiagnosticStageResult, Environment, StageOutcome, TypedValue};
-use gpui_kit::{Div, ParentElement as _, Styled as _, div, px};
+use gpui_kit::{Div, FontWeight, ParentElement as _, Styled as _, div, px};
 
 use crate::tokens::{AstryxTokens, radii};
 
@@ -30,13 +30,15 @@ pub fn env_badge(tokens: &AstryxTokens, env: Environment) -> Div {
         ),
     };
     div()
+        .flex_shrink_0()
         .px(px(6.0))
         .py(px(1.5))
         .rounded(px(radii::SM))
         .bg(bg)
         .border_1()
         .border_color(border)
-        .text_xs()
+        .text_size(px(10.0))
+        .font_weight(FontWeight::SEMIBOLD)
         .text_color(fg)
         .child(format!("{prefix}{}", env.label()))
 }
@@ -50,36 +52,53 @@ pub fn status_pill(tokens: &AstryxTokens, label: impl Into<String>, tone: Semant
         SemanticTone::Danger => (tokens.danger_bg, tokens.danger, tokens.danger),
     };
     div()
-        .px(px(8.0))
+        .flex_shrink_0()
+        .px(px(7.0))
         .py(px(2.0))
         .rounded(px(radii::SM))
         .bg(bg)
         .border_1()
         .border_color(border)
-        .text_xs()
+        .text_size(px(10.5))
+        .font_weight(FontWeight::MEDIUM)
         .text_color(fg)
         .child(label.into())
 }
 
 pub fn section_header(tokens: &AstryxTokens, title: impl Into<String>) -> Div {
     div()
-        .text_xs()
-        .text_color(tokens.text_secondary)
-        .py(px(4.0))
+        .text_size(px(10.5))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(tokens.text_muted)
+        .py(px(3.0))
         .child(title.into().to_uppercase())
 }
 
 pub fn keycap(tokens: &AstryxTokens, shortcut: impl Into<String>) -> Div {
     div()
-        .px(px(5.0))
-        .py(px(1.0))
+        .flex_shrink_0()
+        .px(px(6.0))
+        .py(px(2.0))
         .rounded(px(radii::SM))
         .bg(tokens.surface_raised)
         .border_1()
         .border_color(tokens.border)
-        .text_xs()
+        .font_family("SF Mono")
+        .text_size(px(10.5))
         .text_color(tokens.text_secondary)
         .child(shortcut.into())
+}
+
+pub fn card_surface(tokens: &AstryxTokens) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(10.0))
+        .p(px(14.0))
+        .rounded(px(radii::LG))
+        .bg(tokens.surface)
+        .border_1()
+        .border_color(tokens.border)
 }
 
 pub fn state_banner(
@@ -100,16 +119,23 @@ pub fn state_banner(
     let mut box_el = div()
         .flex()
         .flex_col()
-        .gap(px(4.0))
-        .p(px(12.0))
+        .gap(px(3.0))
+        .px(px(12.0))
+        .py(px(10.0))
         .rounded(px(radii::MD))
         .bg(bg)
         .border_1()
         .border_color(border)
-        .child(div().text_sm().text_color(fg).child(title.into()))
         .child(
             div()
-                .text_xs()
+                .text_size(px(12.5))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(fg)
+                .child(title.into()),
+        )
+        .child(
+            div()
+                .text_size(px(12.0))
                 .text_color(tokens.text_primary)
                 .child(body.into()),
         );
@@ -117,7 +143,7 @@ pub fn state_banner(
     if let Some(rem) = remediation {
         box_el = box_el.child(
             div()
-                .text_xs()
+                .text_size(px(11.5))
                 .text_color(tokens.text_secondary)
                 .child(format!("Remediation: {rem}")),
         );
@@ -138,8 +164,9 @@ pub fn diagnostic_stage_row(tokens: &AstryxTokens, stage: &DiagnosticStageResult
     let mut row = div()
         .flex()
         .flex_col()
-        .gap(px(4.0))
-        .p(px(10.0))
+        .gap(px(5.0))
+        .px(px(12.0))
+        .py(px(10.0))
         .rounded(px(radii::MD))
         .bg(tokens.surface)
         .border_1()
@@ -157,21 +184,23 @@ pub fn diagnostic_stage_row(tokens: &AstryxTokens, stage: &DiagnosticStageResult
                         .child(status_pill(tokens, badge, tone))
                         .child(
                             div()
-                                .text_sm()
+                                .text_size(px(12.5))
+                                .font_weight(FontWeight::MEDIUM)
                                 .text_color(tokens.text_primary)
                                 .child(stage.title.clone()),
                         ),
                 )
                 .child(
                     div()
-                        .text_xs()
-                        .text_color(tokens.text_secondary)
+                        .font_family("SF Mono")
+                        .text_size(px(11.0))
+                        .text_color(tokens.text_muted)
                         .child(format!("{} ms", stage.duration_ms)),
                 ),
         )
         .child(
             div()
-                .text_xs()
+                .text_size(px(12.0))
                 .text_color(tokens.text_secondary)
                 .child(stage.summary.clone()),
         );
@@ -179,7 +208,7 @@ pub fn diagnostic_stage_row(tokens: &AstryxTokens, stage: &DiagnosticStageResult
     if let Some(ref rem) = stage.remediation {
         row = row.child(
             div()
-                .text_xs()
+                .text_size(px(11.5))
                 .text_color(tokens.warning)
                 .child(format!("Action: {rem}")),
         );
@@ -193,18 +222,16 @@ pub fn cell_inspector_panel(tokens: &AstryxTokens, column_name: &str, value: &Ty
         .flex_col()
         .gap(px(8.0))
         .p(px(12.0))
-        .bg(tokens.surface)
-        .border_l_1()
-        .border_color(tokens.border)
-        .child(section_header(tokens, "Cell Inspector"))
         .child(
             div()
                 .flex()
                 .items_center()
                 .justify_between()
+                .gap(px(6.0))
                 .child(
                     div()
-                        .text_sm()
+                        .text_size(px(12.5))
+                        .font_weight(FontWeight::SEMIBOLD)
                         .text_color(tokens.text_primary)
                         .child(column_name.to_string()),
                 )
@@ -216,14 +243,15 @@ pub fn cell_inspector_panel(tokens: &AstryxTokens, column_name: &str, value: &Ty
         )
         .child(
             div()
-                .p(px(8.0))
-                .rounded(px(radii::SM))
+                .p(px(10.0))
+                .rounded(px(radii::MD))
                 .bg(tokens.canvas)
                 .border_1()
                 .border_color(tokens.border)
-                .text_xs()
+                .font_family("SF Mono")
+                .text_size(px(11.5))
                 .text_color(if value.is_null() {
-                    tokens.text_secondary
+                    tokens.text_muted
                 } else {
                     tokens.text_primary
                 })
