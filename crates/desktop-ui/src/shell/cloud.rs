@@ -1,356 +1,1425 @@
-//! cloud view and behaviour for the Database Studio shell.
+//! Connections page: saved connection profiles as soft cards, then linked cloud accounts and
+//! the resources discovered through them.
 
+use super::diagnostics::DiagnosticsOrigin;
+use super::settings::{
+    empty_state, field, icon_label_button, page_column, page_header, page_scroll, rows_card,
+    section_title, select_pill,
+};
 use super::*;
+use ds_design_system::{
+    ButtonSize, ButtonTone, icon_button_base, monogram, soft_button, type_scale,
+};
+use ds_domain::{
+    CloudIdentityInfo, DiscoveredResource, DiscoveredResourceKind, ErrorCategory, TransportHop,
+};
+use gpui_kit::{Div, Global};
+use std::collections::{HashMap, HashSet};
+
+/// Page-local state for confirmations and in-flight cloud checks.
+#[derive(Default, Clone)]
+struct ConnectionsUi {
+    confirm_delete: Option<Uuid>,
+    confirm_unlink: Option<Uuid>,
+    verifying: HashSet<Uuid>,
+    /// Accounts whose CLI sign-in has expired: `(message, remediation)`.
+    expired: HashMap<Uuid, (String, Option<String>)>,
+    /// The account the current discovery results came from.
+    discovery_account: Option<Uuid>,
+}
+
+impl Global for ConnectionsUi {}
+
+enum AccountState {
+    Verifying,
+    Expired(String, Option<String>),
+    Verified(CloudIdentityInfo),
+    Unverified,
+}
+
+fn provider_short(p: CloudProvider) -> &'static str {
+    match p {
+        CloudProvider::Aws => "AWS",
+        CloudProvider::Gcp => "GCP",
+        CloudProvider::Azure => "Azure",
+    }
+}
+
+fn provider_monogram(p: CloudProvider) -> &'static str {
+    match p {
+        CloudProvider::Aws => "AWS",
+        CloudProvider::Gcp => "GC",
+        CloudProvider::Azure => "AZ",
+    }
+}
+
+/// Labels and hints for the four account inputs of each provider.
+fn account_field_labels(p: CloudProvider) -> [(&'static str, &'static str); 4] {
+    match p {
+        CloudProvider::Aws => [
+            ("Label", "How this account appears in Database Studio."),
+            (
+                "AWS profile",
+                "A profile from ~/.aws/config, such as default or an SSO profile.",
+            ),
+            ("Account ID", "Optional. Used to tell accounts apart."),
+            ("Region", "For example eu-west-2."),
+        ],
+        CloudProvider::Gcp => [
+            ("Label", "How this account appears in Database Studio."),
+            ("gcloud account", "The account listed by gcloud auth list."),
+            (
+                "Project ID",
+                "The project that holds your Cloud SQL instances.",
+            ),
+            ("Region", "Optional."),
+        ],
+        CloudProvider::Azure => [
+            ("Label", "How this account appears in Database Studio."),
+            ("Azure account", "The account you signed in with az login."),
+            ("Tenant ID", "The Microsoft Entra tenant."),
+            (
+                "Subscription ID",
+                "The subscription that holds your databases.",
+            ),
+        ],
+    }
+}
+
+/// Short, explicit name for where the identity came from. Google Cloud says whether
+/// Application Default Credentials (ADC) are set up, since the Cloud SQL proxy needs them.
+fn auth_source_label(info: &CloudIdentityInfo) -> String {
+    if info.provider == CloudProvider::Gcp {
+        if info.auth_source.contains("(ADC)") {
+            return "gcloud CLI + ADC".to_string();
+        }
+        if info.auth_source.contains("gcloud CLI only") {
+            return "gcloud CLI (ADC not set up)".to_string();
+        }
+    }
+    info.auth_source.clone()
+}
+
+fn expired_remediation(acc: &CloudAccount) -> String {
+    match acc.provider {
+        CloudProvider::Aws => format!(
+            "Run `aws sso login --profile {}` in Terminal, then verify again.",
+            if acc.profile_selector.is_empty() {
+                "default"
+            } else {
+                acc.profile_selector.as_str()
+            }
+        ),
+        CloudProvider::Gcp => "Run `gcloud auth login` in Terminal, then verify again.".into(),
+        CloudProvider::Azure => "Run `az login` in Terminal, then verify again.".into(),
+    }
+}
+
+fn hop_name(h: &TransportHop) -> &'static str {
+    match h {
+        TransportHop::Direct => "Direct",
+        TransportHop::Ssh { .. } => "SSH tunnel",
+        TransportHop::Socks5 { .. } => "SOCKS5 proxy",
+        TransportHop::KubernetesPortForward { .. } => "Kubernetes port-forward",
+        TransportHop::AwsSsm { .. } => "AWS SSM",
+        TransportHop::GcpCloudSqlProxy { .. } => "Cloud SQL Auth Proxy",
+        TransportHop::GcpIapTunnel { .. } => "GCP IAP",
+        TransportHop::AzureBastion { .. } => "Azure Bastion",
+    }
+}
+
+fn tls_short(mode: TlsMode) -> &'static str {
+    match mode {
+        TlsMode::VerifyFull => "TLS verify full",
+        TlsMode::VerifyCa => "TLS verify CA",
+        TlsMode::Require => "TLS without host check",
+        TlsMode::Disable => "No TLS",
+        TlsMode::LoopbackProxy => "Encrypted by proxy",
+    }
+}
+
+/// Route and TLS summary for a profile card, e.g. `SSH tunnel · TLS verify full`.
+fn route_summary(p: &ConnectionProfile) -> String {
+    if p.engine.is_file_based() {
+        return "Local file".to_string();
+    }
+    let hops = if p.transport.hops.is_empty() {
+        "Direct".to_string()
+    } else {
+        p.transport
+            .hops
+            .iter()
+            .map(hop_name)
+            .collect::<Vec<_>>()
+            .join(" → ")
+    };
+    format!("{hops} · {}", tls_short(p.tls_policy.mode))
+}
+
+fn engine_from_hint(hint: Option<&str>) -> Option<EngineKind> {
+    let h = hint?.to_ascii_lowercase();
+    if h.contains("maria") {
+        Some(EngineKind::MariaDb)
+    } else if h.contains("mysql") {
+        Some(EngineKind::Mysql)
+    } else if h.contains("postgres") {
+        Some(EngineKind::Postgres)
+    } else {
+        None
+    }
+}
+
+/// `(resource group, bastion name)` from an Azure resource ID.
+fn azure_bastion_parts(resource_id: &str) -> (String, String) {
+    let parts: Vec<&str> = resource_id.split('/').filter(|s| !s.is_empty()).collect();
+    let rg = parts
+        .iter()
+        .position(|s| s.eq_ignore_ascii_case("resourceGroups"))
+        .and_then(|i| parts.get(i + 1))
+        .map(|s| (*s).to_string())
+        .unwrap_or_default();
+    let name = parts.last().map(|s| (*s).to_string()).unwrap_or_default();
+    (rg, name)
+}
+
+/// Draft for a discovered database. Only fields the discovery actually returned are used.
+fn draft_from_database(
+    r: &DiscoveredResource,
+    account: Option<&CloudAccount>,
+) -> ConnectionWizardDraft {
+    let mut d = ConnectionWizardDraft {
+        cloud_account_id: account.map(|a| a.id),
+        name: r.display_name.clone(),
+        ..ConnectionWizardDraft::default()
+    };
+    if let Some(engine) = engine_from_hint(r.engine_hint.as_deref()) {
+        d.engine = engine;
+    }
+    if let Some(port) = r.port.or(d.engine.default_port()) {
+        d.port = port.to_string();
+    }
+    if let Some(host) = &r.host {
+        d.host = host.clone();
+    }
+    match r.provider {
+        CloudProvider::Aws => {
+            if let Some(region) = &r.region_or_zone {
+                d.aws_region = region.clone();
+            }
+        }
+        CloudProvider::Gcp => {
+            d.transport_kind = TransportKindChoice::GcpCloudSql;
+            d.gcp_connection_name = r.resource_id.clone();
+            d.gcp_private_ip = r.private_only;
+        }
+        CloudProvider::Azure => {}
+    }
+    d
+}
+
+/// Draft that routes through a discovered jump host, opened on the connectivity step.
+fn draft_from_jump(
+    r: &DiscoveredResource,
+    account: Option<&CloudAccount>,
+) -> ConnectionWizardDraft {
+    let mut d = ConnectionWizardDraft {
+        cloud_account_id: account.map(|a| a.id),
+        tab: WizardTab::Connectivity,
+        ..ConnectionWizardDraft::default()
+    };
+    match (r.provider, r.resource_kind) {
+        (CloudProvider::Aws, _) => {
+            d.transport_kind = TransportKindChoice::AwsSsm;
+            d.aws_ssm_target = r.resource_id.clone();
+            if let Some(region) = &r.region_or_zone {
+                d.aws_region = region.clone();
+            }
+            if let Some(acc) = account {
+                d.aws_profile = acc.profile_selector.clone();
+            }
+        }
+        (CloudProvider::Gcp, _) => {
+            d.transport_kind = TransportKindChoice::GcpIapSsh;
+            d.gcp_vm_name = r.resource_id.clone();
+            if let Some(zone) = &r.region_or_zone {
+                d.gcp_zone = zone.clone();
+            }
+            if let Some(project) = account.and_then(|a| a.scope_id.clone()) {
+                d.gcp_project = project;
+            }
+        }
+        (CloudProvider::Azure, _) => {
+            d.transport_kind = TransportKindChoice::AzureBastionSsh;
+            let (rg, name) = azure_bastion_parts(&r.resource_id);
+            d.azure_rg = rg;
+            d.azure_bastion = name;
+        }
+    }
+    d
+}
 
 impl StudioShell {
-    // -------------------------------------------------------------------------
-    // Cloud Accounts (UI04) & Discovery (UI05)
-    // -------------------------------------------------------------------------
     pub(super) fn render_cloud_accounts(
         &self,
         tokens: &AstryxTokens,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let sel = self
-            .vm
-            .cloud
-            .selected_provider
-            .unwrap_or(CloudProvider::Aws);
-        let mut inner = div()
+        let t = tokens;
+        let ui = cx
+            .try_global::<ConnectionsUi>()
+            .cloned()
+            .unwrap_or_default();
+
+        let new_button = icon_label_button(
+            t,
+            ButtonTone::Primary,
+            ButtonSize::Medium,
+            IconName::Plus,
+            "New connection",
+            false,
+        )
+        .id("conn-new")
+        .on_click(cx.listener(|this, _, window, cx| {
+            this.open_wizard_with_draft(ConnectionWizardDraft::default(), window, cx);
+        }))
+        .into_any_element();
+
+        let column = page_column()
+            .child(page_header(
+                t,
+                "Connections",
+                "Databases saved on this Mac and the cloud accounts used to reach them.",
+                Some(new_button),
+            ))
+            .child(self.render_profile_grid(t, &ui, cx))
+            .child(self.render_cloud_section(t, &ui, cx));
+
+        page_scroll("cloud-scroll", column)
+    }
+
+    fn render_profile_grid(
+        &self,
+        t: &AstryxTokens,
+        ui: &ConnectionsUi,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        if self.vm.profiles.is_empty() {
+            return empty_state(
+                t,
+                IconName::Database,
+                "No connections yet",
+                "Add a database to start asking questions about it. Passwords are kept for the session only unless you choose the macOS Keychain.",
+            )
+            .child(
+                icon_label_button(
+                    t,
+                    ButtonTone::Secondary,
+                    ButtonSize::Medium,
+                    IconName::Plus,
+                    "New connection",
+                    false,
+                )
+                .id("conn-new-empty")
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.open_wizard_with_draft(ConnectionWizardDraft::default(), window, cx);
+                })),
+            );
+        }
+        let mut grid = div().grid().grid_cols(2).gap(px(12.0));
+        for p in &self.vm.profiles {
+            grid = grid.child(self.render_profile_card(t, p, ui.confirm_delete == Some(p.id), cx));
+        }
+        grid
+    }
+
+    fn render_profile_card(
+        &self,
+        t: &AstryxTokens,
+        p: &ConnectionProfile,
+        confirming: bool,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let pid = p.id;
+        let connected = self.vm.active_profile_ids.contains(&pid);
+        let target = if p.engine.is_file_based() {
+            format!(
+                "{} · {}",
+                p.engine.display_name(),
+                p.sqlite_path
+                    .as_ref()
+                    .map(|s| s.display().to_string())
+                    .unwrap_or_default()
+            )
+        } else if p.host.contains(':') {
+            format!("{} · [{}]:{}", p.engine.display_name(), p.host, p.port)
+        } else {
+            format!("{} · {}:{}", p.engine.display_name(), p.host, p.port)
+        };
+
+        let prof_connect = p.clone();
+        let prof_open = p.clone();
+        let prof_check = p.clone();
+        let prof_edit = p.clone();
+
+        let status = div()
             .flex()
-            .flex_col()
-            .w_full()
-            .max_w(px(820.0))
-            .gap(px(16.0))
+            .items_center()
+            .gap(px(6.0))
+            .child(
+                div()
+                    .size(px(8.0))
+                    .rounded_full()
+                    .when(connected, |el| el.bg(t.success))
+                    .when(!connected, |el| {
+                        el.border_1().border_color(t.text_secondary)
+                    }),
+            )
+            .child(
+                div()
+                    .text_size(px(type_scale::CAPTION))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(t.text_secondary)
+                    .child(if connected {
+                        "Connected"
+                    } else {
+                        "Not connected"
+                    }),
+            );
+
+        let top = div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(px(8.0))
+            .child(status)
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(2.0))
+                    .child(div().mr(px(4.0)).child(env_badge(t, p.environment)))
+                    .child(
+                        icon_button_base(t, false)
+                            .id(SharedString::from(format!("conn-edit-{pid}")))
+                            .child(lucide(IconName::Pencil, 14.0, t.text_secondary))
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.open_wizard_for_profile(&prof_edit, window, cx);
+                            })),
+                    )
+                    .child(
+                        icon_button_base(t, confirming)
+                            .id(SharedString::from(format!("conn-del-{pid}")))
+                            .child(lucide(IconName::Trash, 14.0, t.text_secondary))
+                            .on_click(cx.listener(move |_, _, _, cx| {
+                                cx.default_global::<ConnectionsUi>().confirm_delete = Some(pid);
+                                cx.notify();
+                            })),
+                    ),
+            );
+
+        let mut details = div().flex().flex_wrap().items_center().gap(px(8.0)).child(
+            div()
+                .text_size(px(type_scale::SMALL))
+                .text_color(t.text_secondary)
+                .child(route_summary(p)),
+        );
+        if p.readonly {
+            details = details.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(4.0))
+                    .h(px(20.0))
+                    .px(px(8.0))
+                    .rounded_full()
+                    .bg(t.surface_raised)
+                    .text_size(px(type_scale::CAPTION))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(t.text_secondary)
+                    .child(lucide(IconName::Lock, 11.0, t.text_secondary))
+                    .child("Read-only"),
+            );
+        }
+
+        let actions = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(px(6.0))
+            .child(
+                icon_label_button(
+                    t,
+                    ButtonTone::Secondary,
+                    ButtonSize::Small,
+                    if connected {
+                        IconName::Unplug
+                    } else {
+                        IconName::Plug
+                    },
+                    if connected { "Disconnect" } else { "Connect" },
+                    false,
+                )
+                .id(SharedString::from(format!("conn-toggle-{pid}")))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if this.vm.active_profile_ids.contains(&pid) {
+                        this.disconnect_profile(pid, cx);
+                    } else {
+                        this.connect_profile(prof_connect.clone(), cx);
+                    }
+                })),
+            )
+            .child(
+                icon_label_button(
+                    t,
+                    ButtonTone::Ghost,
+                    ButtonSize::Small,
+                    IconName::Table2,
+                    "Open in Data & SQL",
+                    false,
+                )
+                .id(SharedString::from(format!("conn-open-{pid}")))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.vm.selected_profile_id = Some(pid);
+                    if this.vm.active_profile_ids.contains(&pid) {
+                        this.vm.route = Some(AppRoute::Workspace);
+                        cx.notify();
+                    } else {
+                        this.connect_profile(prof_open.clone(), cx);
+                    }
+                })),
+            )
+            .child(
+                icon_label_button(
+                    t,
+                    ButtonTone::Ghost,
+                    ButtonSize::Small,
+                    IconName::Stethoscope,
+                    "Check connection",
+                    false,
+                )
+                .id(SharedString::from(format!("conn-check-{pid}")))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    cx.set_global(DiagnosticsOrigin { from_wizard: false });
+                    this.run_diagnostics_for_profile(prof_check.clone(), None, cx);
+                })),
+            );
+
+        let mut card = card_surface(t)
+            .gap(px(10.0))
+            .shadow(t.shadow_low())
+            .child(top)
             .child(
                 div()
                     .flex()
                     .flex_col()
                     .gap(px(2.0))
+                    .min_w_0()
                     .child(
                         div()
-                            .text_size(px(18.0))
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .text_ellipsis()
+                            .text_size(px(type_scale::HEADING_3))
                             .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(tokens.text_primary)
-                            .child("Cloud Accounts & Resource Discovery"),
+                            .text_color(t.text_primary)
+                            .child(p.name.clone()),
                     )
                     .child(
                         div()
-                            .text_size(px(12.0))
-                            .text_color(tokens.text_secondary)
-                            .child("Reuses official AWS, Google Cloud, and Azure identity stores without capturing passwords."),
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .text_ellipsis()
+                            .text_size(px(type_scale::SMALL))
+                            .text_color(t.text_secondary)
+                            .child(target),
                     ),
             )
-            .child(
-                card_surface(tokens)
-                    .child(section_header(tokens, "Link Cloud Profile"))
-                    .child(div().flex().gap(px(8.0)).children(
-                        [CloudProvider::Aws, CloudProvider::Gcp, CloudProvider::Azure]
-                            .into_iter()
-                            .map(|prov| {
-                                let active = sel == prov;
-                                div()
-                                    .id(SharedString::from(format!("cprov-{prov:?}")))
-                                    .px(px(12.0))
-                                    .py(px(5.0))
-                                    .rounded(px(radii::MD))
-                                    .cursor_pointer()
-                                    .bg(if active { tokens.selection } else { tokens.canvas })
-                                    .border_1()
-                                    .border_color(if active { tokens.accent } else { tokens.border })
-                                    .text_size(px(12.0))
-                                    .font_weight(if active {
-                                        FontWeight::MEDIUM
-                                    } else {
-                                        FontWeight::NORMAL
-                                    })
-                                    .text_color(if active {
-                                        tokens.accent
-                                    } else {
-                                        tokens.text_primary
-                                    })
-                                    .child(prov.display_name())
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.vm.cloud.selected_provider = Some(prov);
-                                        cx.notify();
-                                    }))
-                            }),
-                    ))
+            .child(details)
+            .child(actions);
+
+        if confirming {
+            card = card.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(8.0))
+                    .px(px(12.0))
+                    .py(px(10.0))
+                    .rounded(px(radii::ELEMENT))
+                    .bg(t.danger_bg)
                     .child(
                         div()
-                            .flex()
-                            .gap(px(8.0))
-                            .child(div().flex_1().child(Input::new(&self.cloud_name).small()))
-                            .child(div().flex_1().child(Input::new(&self.cloud_selector).small())),
+                            .text_size(px(type_scale::SMALL))
+                            .line_height(px(18.0))
+                            .text_color(t.danger)
+                            .child(format!(
+                                "Delete '{}'? It is disconnected and removed from this Mac. This cannot be undone.",
+                                p.name
+                            )),
                     )
                     .child(
                         div()
                             .flex()
+                            .justify_end()
                             .gap(px(8.0))
-                            .child(div().flex_1().child(Input::new(&self.cloud_scope).small()))
-                            .child(div().flex_1().child(Input::new(&self.cloud_secondary).small()))
                             .child(
-                                Button::new("cloud-add-account")
-                                    .small()
-                                    .primary()
-                                    .label("Add Account")
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        let name = this.cloud_name.read(cx).value().to_string();
-                                        let selector = this.cloud_selector.read(cx).value().to_string();
-                                        let scope = this.cloud_scope.read(cx).value().to_string();
-                                        let sec = this.cloud_secondary.read(cx).value().to_string();
-                                        let acc = CloudAccount {
-                                            id: Uuid::new_v4(),
-                                            provider: sel,
-                                            display_name: if name.trim().is_empty() {
-                                                format!("{} Account", sel.display_name())
-                                            } else {
-                                                name.trim().to_string()
-                                            },
-                                            profile_selector: selector.trim().to_string(),
-                                            scope_id: if scope.trim().is_empty() {
-                                                None
-                                            } else {
-                                                Some(scope.trim().to_string())
-                                            },
-                                            secondary_scope: if sec.trim().is_empty() {
-                                                None
-                                            } else {
-                                                Some(sec.trim().to_string())
-                                            },
-                                            credential_ref: None,
-                                            principal_summary: None,
-                                            last_verified_at: None,
-                                            created_at: Utc::now(),
-                                        };
-                                        let _ = this.services.repo.upsert_cloud_account(&acc);
-                                        this.vm.cloud.accounts = this
-                                            .services
-                                            .repo
-                                            .list_cloud_accounts()
-                                            .unwrap_or_default();
+                                soft_button(t, ButtonTone::Ghost, ButtonSize::Small, "Cancel", false)
+                                    .id(SharedString::from(format!("conn-del-cancel-{pid}")))
+                                    .on_click(cx.listener(|_, _, _, cx| {
+                                        cx.default_global::<ConnectionsUi>().confirm_delete = None;
                                         cx.notify();
                                     })),
+                            )
+                            .child(
+                                soft_button(
+                                    t,
+                                    ButtonTone::Destructive,
+                                    ButtonSize::Small,
+                                    "Delete",
+                                    false,
+                                )
+                                .id(SharedString::from(format!("conn-del-confirm-{pid}")))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    cx.default_global::<ConnectionsUi>().confirm_delete = None;
+                                    this.disconnect_profile(pid, cx);
+                                    let _ = this.services.repo.delete_profile(pid);
+                                    this.vm.profiles =
+                                        this.services.repo.list_profiles().unwrap_or_default();
+                                    if this.vm.selected_profile_id == Some(pid) {
+                                        this.vm.selected_profile_id = None;
+                                    }
+                                    cx.notify();
+                                })),
                             ),
                     ),
             );
-
-        if let Some(ref warn) = self.vm.cloud.permission_warning {
-            inner = inner.child(state_banner(
-                tokens,
-                SemanticTone::Warning,
-                "Discovery Permission Notice",
-                warn.clone(),
-                Some(
-                    "Manual resource entry remains available in the Connection Wizard.".to_string(),
-                ),
-            ));
         }
+        card
+    }
 
-        for acc in &self.vm.cloud.accounts {
-            let acc_verify = acc.clone();
-            let acc_discover = acc.clone();
-            let acc_id = acc.id;
-            let verified = self.vm.cloud.verified_identities.get(&acc_id);
-            inner = inner.child(
+    // -------------------------------------------------------------------------
+    // Cloud accounts and discovery
+    // -------------------------------------------------------------------------
+
+    fn render_cloud_section(
+        &self,
+        t: &AstryxTokens,
+        ui: &ConnectionsUi,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let sel = self
+            .vm
+            .cloud
+            .selected_provider
+            .unwrap_or(CloudProvider::Aws);
+        let labels = account_field_labels(sel);
+
+        let providers = div().flex().gap(px(8.0)).children(
+            [CloudProvider::Aws, CloudProvider::Gcp, CloudProvider::Azure]
+                .into_iter()
+                .map(|prov| {
+                    select_pill(t, provider_short(prov), sel == prov)
+                        .id(SharedString::from(format!("cprov-{prov:?}")))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.vm.cloud.selected_provider = Some(prov);
+                            cx.notify();
+                        }))
+                }),
+        );
+
+        let link_card = card_surface(t)
+            .gap(px(16.0))
+            .child(
                 div()
                     .flex()
                     .items_center()
                     .justify_between()
-                    .p(px(12.0))
-                    .rounded(px(radii::LG))
-                    .bg(tokens.surface)
-                    .border_1()
-                    .border_color(tokens.border)
+                    .gap(px(12.0))
+                    .child(section_header(t, "Link an account"))
+                    .child(providers),
+            )
+            .child(
+                div()
+                    .grid()
+                    .grid_cols(2)
+                    .gap(px(12.0))
+                    .child(field(
+                        t,
+                        labels[0].0,
+                        Some(labels[0].1),
+                        Input::new(&self.cloud_name),
+                    ))
+                    .child(field(
+                        t,
+                        labels[1].0,
+                        Some(labels[1].1),
+                        Input::new(&self.cloud_selector),
+                    ))
+                    .child(field(
+                        t,
+                        labels[2].0,
+                        Some(labels[2].1),
+                        Input::new(&self.cloud_scope),
+                    ))
+                    .child(field(
+                        t,
+                        labels[3].0,
+                        Some(labels[3].1),
+                        Input::new(&self.cloud_secondary),
+                    )),
+            )
+            .child(
+                div().flex().justify_end().child(
+                    icon_label_button(
+                        t,
+                        ButtonTone::Primary,
+                        ButtonSize::Medium,
+                        IconName::Link,
+                        format!("Link {} account", provider_short(sel)),
+                        false,
+                    )
+                    .id("cloud-add-account")
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        let name = this.cloud_name.read(cx).value().to_string();
+                        let selector = this.cloud_selector.read(cx).value().to_string();
+                        let scope = this.cloud_scope.read(cx).value().to_string();
+                        let sec = this.cloud_secondary.read(cx).value().to_string();
+                        let acc = CloudAccount {
+                            id: Uuid::new_v4(),
+                            provider: sel,
+                            display_name: if name.trim().is_empty() {
+                                format!("{} account", sel.display_name())
+                            } else {
+                                name.trim().to_string()
+                            },
+                            profile_selector: selector.trim().to_string(),
+                            scope_id: if scope.trim().is_empty() {
+                                None
+                            } else {
+                                Some(scope.trim().to_string())
+                            },
+                            secondary_scope: if sec.trim().is_empty() {
+                                None
+                            } else {
+                                Some(sec.trim().to_string())
+                            },
+                            credential_ref: None,
+                            principal_summary: None,
+                            last_verified_at: None,
+                            created_at: Utc::now(),
+                        };
+                        match this.services.repo.upsert_cloud_account(&acc) {
+                            Ok(()) => {
+                                for input in [
+                                    &this.cloud_name,
+                                    &this.cloud_selector,
+                                    &this.cloud_scope,
+                                    &this.cloud_secondary,
+                                ] {
+                                    input.update(cx, |i, cx| i.set_value("", window, cx));
+                                }
+                            }
+                            Err(e) => {
+                                this.vm.banner_error = Some((e.message, e.remediation));
+                            }
+                        }
+                        this.vm.cloud.accounts =
+                            this.services.repo.list_cloud_accounts().unwrap_or_default();
+                        cx.notify();
+                    })),
+                ),
+            );
+
+        let mut section = div()
+            .flex()
+            .flex_col()
+            .gap(px(12.0))
+            .child(section_title(
+                t,
+                "Cloud accounts",
+                Some(
+                    "Reuses the sign-in you already have in the AWS, Google Cloud, and Azure CLIs. No cloud passwords or keys are stored.",
+                ),
+                None,
+            ))
+            .child(link_card);
+
+        if self.vm.cloud.accounts.is_empty() {
+            section = section.child(empty_state(
+                t,
+                IconName::Cloud,
+                "No cloud accounts linked",
+                "Link an account to verify who you are signed in as and to discover databases and jump hosts.",
+            ));
+        } else {
+            let mut list = rows_card(t);
+            for (i, acc) in self.vm.cloud.accounts.iter().enumerate() {
+                list = list.child(self.render_account_row(t, ui, i == 0, acc, cx));
+            }
+            section = section.child(list);
+        }
+
+        section.child(self.render_discovery(t, ui, cx))
+    }
+
+    fn account_state(&self, ui: &ConnectionsUi, acc: &CloudAccount) -> AccountState {
+        if ui.verifying.contains(&acc.id) {
+            return AccountState::Verifying;
+        }
+        if let Some((msg, rem)) = ui.expired.get(&acc.id) {
+            return AccountState::Expired(msg.clone(), rem.clone());
+        }
+        match self.vm.cloud.verified_identities.get(&acc.id) {
+            Some(info) if info.expires_at.is_some_and(|at| at <= Utc::now()) => {
+                AccountState::Expired("The sign-in for this account has expired.".into(), None)
+            }
+            Some(info) => AccountState::Verified(info.clone()),
+            None => AccountState::Unverified,
+        }
+    }
+
+    fn render_account_row(
+        &self,
+        t: &AstryxTokens,
+        ui: &ConnectionsUi,
+        first: bool,
+        acc: &CloudAccount,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let acc_id = acc.id;
+        let state = self.account_state(ui, acc);
+        let verifying = matches!(state, AccountState::Verifying);
+
+        let (pill, detail, extra): (AnyElement, String, Option<AnyElement>) = match &state {
+            AccountState::Verifying => (
+                status_pill(t, "◌ Verifying…", SemanticTone::Accent).into_any_element(),
+                format!(
+                    "Asking the {} CLI who is signed in…",
+                    provider_short(acc.provider)
+                ),
+                None,
+            ),
+            AccountState::Expired(msg, rem) => (
+                status_pill(t, "! Sign-in expired", SemanticTone::Warning).into_any_element(),
+                msg.clone(),
+                Some(
+                    div()
+                        .mt(px(6.0))
+                        .px(px(10.0))
+                        .py(px(8.0))
+                        .rounded(px(radii::ELEMENT))
+                        .bg(t.warning_bg)
+                        .text_size(px(type_scale::SMALL))
+                        .text_color(t.warning)
+                        .child(format!(
+                            "What to do: {}",
+                            rem.clone().unwrap_or_else(|| expired_remediation(acc))
+                        ))
+                        .into_any_element(),
+                ),
+            ),
+            AccountState::Verified(info) => {
+                let mut line = format!(
+                    "Signed in as {} · via {}",
+                    info.principal,
+                    auth_source_label(info)
+                );
+                if let Some(scope) = &info.account_or_project {
+                    line.push_str(&format!(" · {scope}"));
+                }
+                if let Some(at) = info.expires_at {
+                    line.push_str(&format!(" · expires {}", at.format("%d/%m/%Y %H:%M UTC")));
+                }
+                let adc_hint = (info.provider == CloudProvider::Gcp
+                    && info.auth_source.contains("gcloud CLI only"))
+                .then(|| {
+                    div()
+                        .mt(px(4.0))
+                        .text_size(px(type_scale::CAPTION))
+                        .text_color(t.text_secondary)
+                        .child("Cloud SQL Auth Proxy routes also need `gcloud auth application-default login`.")
+                        .into_any_element()
+                });
+                (
+                    status_pill(t, "✓ Verified", SemanticTone::Success).into_any_element(),
+                    line,
+                    adc_hint,
+                )
+            }
+            AccountState::Unverified => (
+                status_pill(t, "Not verified", SemanticTone::Neutral).into_any_element(),
+                format!(
+                    "{} · {}",
+                    if acc.profile_selector.is_empty() {
+                        "Default sign-in".to_string()
+                    } else {
+                        acc.profile_selector.clone()
+                    },
+                    "Verify to see who is signed in"
+                ),
+                None,
+            ),
+        };
+
+        let acc_verify = acc.clone();
+        let acc_discover = acc.clone();
+        let verify = icon_label_button(
+            t,
+            ButtonTone::Secondary,
+            ButtonSize::Small,
+            IconName::ShieldCheck,
+            "Verify",
+            verifying,
+        )
+        .id(SharedString::from(format!("cverify-{acc_id}")))
+        .on_click(cx.listener(move |this, _, _, cx| {
+            let ui = cx.default_global::<ConnectionsUi>();
+            if !ui.verifying.insert(acc_id) {
+                return;
+            }
+            ui.expired.remove(&acc_id);
+            cx.notify();
+            let clouds = this.services.clouds.clone();
+            let handle = this.tokio.clone();
+            let a = acc_verify.clone();
+            cx.spawn(async move |this, cx| {
+                let res = handle
+                    .spawn(async move { clouds.resolve_identity(&a).await })
+                    .await;
+                let _ = this.update(cx, |this, cx| {
+                    let ui = cx.default_global::<ConnectionsUi>();
+                    ui.verifying.remove(&acc_id);
+                    match res {
+                        Ok(Ok(info)) => {
+                            this.vm.cloud.verified_identities.insert(acc_id, info);
+                        }
+                        Ok(Err(e)) if e.category == ErrorCategory::AuthExpired => {
+                            this.vm.cloud.verified_identities.remove(&acc_id);
+                            ui.expired.insert(acc_id, (e.message, e.remediation));
+                        }
+                        Ok(Err(e)) => {
+                            this.vm.banner_error = Some((e.message, e.remediation));
+                        }
+                        Err(e) => {
+                            this.vm.banner_error = Some((e.to_string(), None));
+                        }
+                    }
+                    cx.notify();
+                });
+            })
+            .detach();
+        }));
+
+        let discover = icon_label_button(
+            t,
+            ButtonTone::Secondary,
+            ButtonSize::Small,
+            IconName::ScanSearch,
+            "Discover",
+            self.vm.cloud.loading,
+        )
+        .id(SharedString::from(format!("cdisc-{acc_id}")))
+        .on_click(cx.listener(move |this, _, _, cx| {
+            if this.vm.cloud.loading {
+                return;
+            }
+            let clouds = this.services.clouds.clone();
+            let handle = this.tokio.clone();
+            let a = acc_discover.clone();
+            this.vm.cloud.loading = true;
+            this.vm.cloud.discovered_dbs.clear();
+            this.vm.cloud.discovered_jumps.clear();
+            this.vm.cloud.permission_warning = None;
+            cx.default_global::<ConnectionsUi>().discovery_account = Some(acc_id);
+            cx.notify();
+            cx.spawn(async move |this, cx| {
+                let res = handle
+                    .spawn(async move {
+                        let dp = clouds.discovery_provider(a.provider);
+                        let dbs = dp.discover_databases(&a, None).await?;
+                        let jumps = dp.discover_jump_targets(&a, None).await?;
+                        Ok::<_, ds_domain::AppError>((dbs, jumps))
+                    })
+                    .await;
+                let _ = this.update(cx, |this, cx| {
+                    this.vm.cloud.loading = false;
+                    match res {
+                        Ok(Ok((dbs, jumps))) => {
+                            this.vm.cloud.discovered_dbs = dbs.items;
+                            this.vm.cloud.discovered_jumps = jumps.items;
+                            this.vm.cloud.permission_warning =
+                                dbs.permission_warning.or(jumps.permission_warning);
+                        }
+                        Ok(Err(e)) => {
+                            if e.category == ErrorCategory::PermissionDenied {
+                                this.vm.cloud.permission_warning = Some(e.message.clone());
+                            }
+                            this.vm.banner_error = Some((e.message, e.remediation));
+                        }
+                        Err(e) => {
+                            this.vm.banner_error = Some((e.to_string(), None));
+                        }
+                    }
+                    cx.notify();
+                });
+            })
+            .detach();
+        }));
+
+        let unlink = soft_button(t, ButtonTone::Ghost, ButtonSize::Small, "Unlink", false)
+            .id(SharedString::from(format!("cunlink-{acc_id}")))
+            .on_click(cx.listener(move |_, _, _, cx| {
+                cx.default_global::<ConnectionsUi>().confirm_unlink = Some(acc_id);
+                cx.notify();
+            }));
+
+        let mut row = div()
+            .flex()
+            .flex_col()
+            .px(px(16.0))
+            .py(px(12.0))
+            .when(!first, |el| el.border_t_1().border_color(t.border_subtle))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(12.0))
+                    .child(monogram(t, provider_monogram(acc.provider), 32.0))
                     .child(
                         div()
                             .flex()
                             .flex_col()
                             .gap(px(2.0))
+                            .flex_1()
+                            .min_w_0()
                             .child(
                                 div()
                                     .flex()
                                     .items_center()
                                     .gap(px(8.0))
-                                    .child(status_pill(
-                                        tokens,
-                                        acc.provider.display_name(),
-                                        SemanticTone::Accent,
-                                    ))
                                     .child(
                                         div()
-                                            .text_size(px(13.0))
-                                            .font_weight(FontWeight::SEMIBOLD)
-                                            .text_color(tokens.text_primary)
+                                            .text_size(px(type_scale::LABEL))
+                                            .font_weight(FontWeight::MEDIUM)
+                                            .text_color(t.text_primary)
                                             .child(acc.display_name.clone()),
-                                    ),
+                                    )
+                                    .child(pill),
                             )
                             .child(
                                 div()
-                                    .text_size(px(11.5))
-                                    .text_color(tokens.text_secondary)
-                                    .child(verified.map_or_else(
-                                        || {
-                                            format!(
-                                                "Selector: '{}' · Not verified yet",
-                                                acc.profile_selector
-                                            )
-                                        },
-                                        |v| {
-                                            format!(
-                                                "Verified: {} via {}",
-                                                v.principal, v.auth_source
-                                            )
-                                        },
-                                    )),
+                                    .overflow_hidden()
+                                    .whitespace_nowrap()
+                                    .text_ellipsis()
+                                    .text_size(px(type_scale::SMALL))
+                                    .text_color(t.text_secondary)
+                                    .child(detail),
                             ),
                     )
                     .child(
                         div()
                             .flex()
+                            .flex_shrink_0()
                             .gap(px(6.0))
+                            .child(verify)
+                            .child(discover)
+                            .child(unlink),
+                    ),
+            )
+            .when_some(extra, |el, e| el.child(div().pl(px(44.0)).child(e)));
+
+        if ui.confirm_unlink == Some(acc_id) {
+            let users = self
+                .vm
+                .profiles
+                .iter()
+                .filter(|p| p.cloud_account_id == Some(acc_id))
+                .count();
+            row = row.child(
+                div()
+                    .mt(px(10.0))
+                    .flex()
+                    .flex_col()
+                    .gap(px(8.0))
+                    .px(px(14.0))
+                    .py(px(12.0))
+                    .rounded(px(radii::CONTAINER))
+                    .bg(t.warning_bg)
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(8.0))
+                            .text_size(px(type_scale::LABEL))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(t.warning)
+                            .child(lucide(IconName::TriangleAlert, 14.0, t.warning))
+                            .child(format!("Unlink '{}'?", acc.display_name)),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(type_scale::SMALL))
+                            .line_height(px(18.0))
+                            .text_color(t.warning)
+                            .child(if users == 0 {
+                                "No saved connection uses this account. Your sign-in in the CLI is not changed.".to_string()
+                            } else {
+                                format!(
+                                    "{users} saved connection{} use{} this account and will not be able to resolve its cloud identity until you link it again. Your sign-in in the CLI is not changed.",
+                                    if users == 1 { "" } else { "s" },
+                                    if users == 1 { "s" } else { "" }
+                                )
+                            }),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .justify_end()
+                            .gap(px(8.0))
                             .child(
-                                Button::new(SharedString::from(format!("cverify-{acc_id}")))
-                                    .xsmall()
-                                    .outline()
-                                    .label("Verify")
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        let clouds = this.services.clouds.clone();
-                                        let handle = this.tokio.clone();
-                                        let a = acc_verify.clone();
-                                        cx.spawn(async move |this, cx| {
-                                            let res =
-                                                handle
-                                                    .spawn(async move {
-                                                        clouds.resolve_identity(&a).await
-                                                    })
-                                                    .await;
-                                            let _ = this.update(cx, |this, cx| match res {
-                                                Ok(Ok(info)) => {
-                                                    this.vm
-                                                        .cloud
-                                                        .verified_identities
-                                                        .insert(acc_id, info);
-                                                    cx.notify();
-                                                }
-                                                Ok(Err(e)) => {
-                                                    this.vm.banner_error =
-                                                        Some((e.message, e.remediation));
-                                                    cx.notify();
-                                                }
-                                                Err(e) => {
-                                                    this.vm.banner_error =
-                                                        Some((e.to_string(), None));
-                                                    cx.notify();
-                                                }
-                                            });
-                                        })
-                                        .detach();
+                                soft_button(t, ButtonTone::Ghost, ButtonSize::Small, "Cancel", false)
+                                    .id(SharedString::from(format!("cunlink-cancel-{acc_id}")))
+                                    .on_click(cx.listener(|_, _, _, cx| {
+                                        cx.default_global::<ConnectionsUi>().confirm_unlink = None;
+                                        cx.notify();
                                     })),
                             )
                             .child(
-                                Button::new(SharedString::from(format!("cdisc-{acc_id}")))
-                                    .xsmall()
-                                    .primary()
-                                    .label("Discover")
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        let clouds = this.services.clouds.clone();
-                                        let handle = this.tokio.clone();
-                                        let a = acc_discover.clone();
-                                        this.vm.cloud.loading = true;
-                                        cx.notify();
-                                        cx.spawn(async move |this, cx| {
-                                            let res = handle
-                                                .spawn(async move {
-                                                    let dp = clouds.discovery_provider(a.provider);
-                                                    let dbs =
-                                                        dp.discover_databases(&a, None).await?;
-                                                    let jumps =
-                                                        dp.discover_jump_targets(&a, None).await?;
-                                                    Ok::<_, ds_domain::AppError>((dbs, jumps))
-                                                })
-                                                .await;
-                                            let _ = this.update(cx, |this, cx| {
-                                                this.vm.cloud.loading = false;
-                                                match res {
-                                                    Ok(Ok((dbs, jumps))) => {
-                                                        this.vm.cloud.discovered_dbs = dbs.items;
-                                                        this.vm.cloud.discovered_jumps =
-                                                            jumps.items;
-                                                        this.vm.cloud.permission_warning = dbs
-                                                            .permission_warning
-                                                            .or(jumps.permission_warning);
-                                                    }
-                                                    Ok(Err(e)) => {
-                                                        this.vm.banner_error =
-                                                            Some((e.message, e.remediation));
-                                                    }
-                                                    Err(e) => {
-                                                        this.vm.banner_error =
-                                                            Some((e.to_string(), None));
-                                                    }
-                                                }
-                                                cx.notify();
-                                            });
-                                        })
-                                        .detach();
-                                    })),
-                            )
-                            .child(
-                                Button::new(SharedString::from(format!("cunlink-{acc_id}")))
-                                    .xsmall()
-                                    .ghost()
-                                    .label("Unlink")
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        let _ = this.services.repo.delete_cloud_account(acc_id);
-                                        this.vm.cloud.accounts = this
-                                            .services
-                                            .repo
-                                            .list_cloud_accounts()
-                                            .unwrap_or_default();
-                                        cx.notify();
-                                    })),
+                                soft_button(
+                                    t,
+                                    ButtonTone::Destructive,
+                                    ButtonSize::Small,
+                                    "Unlink account",
+                                    false,
+                                )
+                                .id(SharedString::from(format!("cunlink-confirm-{acc_id}")))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    let ui = cx.default_global::<ConnectionsUi>();
+                                    ui.confirm_unlink = None;
+                                    ui.expired.remove(&acc_id);
+                                    if let Err(e) = this.services.repo.delete_cloud_account(acc_id) {
+                                        this.vm.banner_error = Some((e.message, e.remediation));
+                                    }
+                                    this.vm.cloud.verified_identities.remove(&acc_id);
+                                    this.vm.cloud.accounts =
+                                        this.services.repo.list_cloud_accounts().unwrap_or_default();
+                                    cx.notify();
+                                })),
                             ),
                     ),
             );
         }
+        row
+    }
 
-        if !self.vm.cloud.discovered_dbs.is_empty() {
-            let mut disc =
-                card_surface(tokens).child(section_header(tokens, "Discovered Databases"));
-            for db in &self.vm.cloud.discovered_dbs {
-                disc = disc.child(
-                    div()
-                        .px(px(10.0))
-                        .py(px(6.0))
-                        .rounded(px(radii::SM))
-                        .bg(tokens.canvas)
-                        .border_1()
-                        .border_color(tokens.border_subtle)
-                        .font_family("SF Mono")
-                        .text_size(px(11.5))
-                        .text_color(tokens.text_primary)
-                        .child(format!(
-                            "{} · {} · {} · {}",
-                            db.display_name,
-                            db.engine_hint.as_deref().unwrap_or("DB"),
-                            db.host.as_deref().unwrap_or("—"),
-                            if db.private_only { "PRIVATE" } else { "PUBLIC" }
-                        )),
-                );
-            }
-            inner = inner.child(disc);
+    fn render_discovery(
+        &self,
+        t: &AstryxTokens,
+        ui: &ConnectionsUi,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let cloud = &self.vm.cloud;
+        let account = ui
+            .discovery_account
+            .and_then(|id| cloud.accounts.iter().find(|a| a.id == id))
+            .cloned();
+        let nothing = cloud.discovered_dbs.is_empty() && cloud.discovered_jumps.is_empty();
+        if !cloud.loading && nothing && cloud.permission_warning.is_none() && account.is_none() {
+            return div();
         }
 
-        div()
-            .id("cloud-scroll")
-            .flex()
-            .flex_col()
-            .items_center()
-            .size_full()
-            .p(px(28.0))
-            .bg(tokens.canvas)
-            .overflow_y_scroll()
-            .child(inner)
+        let mut section = div().flex().flex_col().gap(px(12.0)).child(section_title(
+            t,
+            "Discovered resources",
+            Some(&match &account {
+                Some(a) => format!(
+                    "Found with {}. Pick one to start a new connection; nothing is saved until you choose Save.",
+                    a.display_name
+                ),
+                None => "Pick one to start a new connection.".to_string(),
+            }),
+            None,
+        ));
+
+        if cloud.loading {
+            section = section.child(state_banner(
+                t,
+                SemanticTone::Accent,
+                "Discovering resources…",
+                "Listing databases and jump hosts with your CLI sign-in. Nothing is changed in your cloud account.",
+                None,
+            ));
+            return section;
+        }
+
+        if let Some(warn) = &cloud.permission_warning {
+            let manual_account = account.clone();
+            section = section.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(8.0))
+                    .child(state_banner(
+                        t,
+                        SemanticTone::Warning,
+                        "Some resources could not be listed",
+                        warn.clone(),
+                        Some("Your sign-in may lack list permissions. You can still enter a resource ID by hand.".to_string()),
+                    ))
+                    .child(
+                        div().child(
+                            icon_label_button(
+                                t,
+                                ButtonTone::Secondary,
+                                ButtonSize::Small,
+                                IconName::SquarePen,
+                                "Enter a resource ID manually",
+                                false,
+                            )
+                            .id("cloud-manual-resource")
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                let provider = manual_account
+                                    .as_ref()
+                                    .map(|a| a.provider)
+                                    .or(this.vm.cloud.selected_provider)
+                                    .unwrap_or(CloudProvider::Aws);
+                                let draft = ConnectionWizardDraft {
+                                    tab: WizardTab::Connectivity,
+                                    cloud_account_id: manual_account.as_ref().map(|a| a.id),
+                                    transport_kind: match provider {
+                                        CloudProvider::Aws => TransportKindChoice::AwsSsm,
+                                        CloudProvider::Gcp => TransportKindChoice::GcpCloudSql,
+                                        CloudProvider::Azure => TransportKindChoice::AzureBastionSsh,
+                                    },
+                                    ..ConnectionWizardDraft::default()
+                                };
+                                this.open_wizard_with_draft(draft, window, cx);
+                            })),
+                        ),
+                    ),
+            );
+        }
+
+        if nothing {
+            if cloud.permission_warning.is_none() {
+                section = section.child(empty_state(
+                    t,
+                    IconName::ScanSearch,
+                    "Nothing found",
+                    "No databases or jump hosts were listed for this account. Check the project, region, or subscription, then discover again.",
+                ));
+            }
+            return section;
+        }
+
+        if !cloud.discovered_dbs.is_empty() {
+            let mut list = rows_card(t);
+            for (i, r) in cloud.discovered_dbs.iter().enumerate() {
+                let draft = draft_from_database(r, account.as_ref());
+                list = list.child(resource_row(
+                    t,
+                    i == 0,
+                    IconName::Database,
+                    r,
+                    format!(
+                        "{} · {} · {}",
+                        r.engine_hint.as_deref().unwrap_or("Database"),
+                        match (&r.host, r.port) {
+                            (Some(h), Some(p)) => format!("{h}:{p}"),
+                            (Some(h), None) => h.clone(),
+                            _ => "No endpoint listed".to_string(),
+                        },
+                        r.region_or_zone.as_deref().unwrap_or("Region not listed")
+                    ),
+                    icon_label_button(
+                        t,
+                        ButtonTone::Secondary,
+                        ButtonSize::Small,
+                        IconName::Plus,
+                        "Use",
+                        false,
+                    )
+                    .id(SharedString::from(format!("cdb-use-{i}")))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.open_wizard_with_draft(draft.clone(), window, cx);
+                    }))
+                    .into_any_element(),
+                ));
+            }
+            section = section.child(section_header(t, "Databases")).child(list);
+        }
+
+        if !cloud.discovered_jumps.is_empty() {
+            let mut list = rows_card(t);
+            for (i, r) in cloud.discovered_jumps.iter().enumerate() {
+                let draft = draft_from_jump(r, account.as_ref());
+                let kind = match r.resource_kind {
+                    DiscoveredResourceKind::SsmManagedNode => "SSM managed node",
+                    DiscoveredResourceKind::BastionOrJumpHost => "Bastion or jump host",
+                    DiscoveredResourceKind::DatabaseInstance
+                    | DiscoveredResourceKind::DatabaseCluster => "Database",
+                };
+                list = list.child(resource_row(
+                    t,
+                    i == 0,
+                    IconName::Route,
+                    r,
+                    format!(
+                        "{kind} · {} · {}",
+                        r.resource_id,
+                        r.region_or_zone.as_deref().unwrap_or("Region not listed")
+                    ),
+                    icon_label_button(
+                        t,
+                        ButtonTone::Secondary,
+                        ButtonSize::Small,
+                        IconName::Route,
+                        "Use as route",
+                        false,
+                    )
+                    .id(SharedString::from(format!("cjump-use-{i}")))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.open_wizard_with_draft(draft.clone(), window, cx);
+                    }))
+                    .into_any_element(),
+                ));
+            }
+            section = section.child(section_header(t, "Jump hosts")).child(list);
+        }
+        section
+    }
+}
+
+/// One discovered resource: icon, name, details, a Private or Public text pill, and an action.
+fn resource_row(
+    t: &AstryxTokens,
+    first: bool,
+    icon: IconName,
+    r: &DiscoveredResource,
+    detail: String,
+    action: AnyElement,
+) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .gap(px(12.0))
+        .px(px(16.0))
+        .py(px(12.0))
+        .when(!first, |el| el.border_t_1().border_color(t.border_subtle))
+        .child(lucide(icon, 16.0, t.text_secondary))
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(2.0))
+                .flex_1()
+                .min_w_0()
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.0))
+                        .child(
+                            div()
+                                .overflow_hidden()
+                                .whitespace_nowrap()
+                                .text_ellipsis()
+                                .text_size(px(type_scale::LABEL))
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(t.text_primary)
+                                .child(r.display_name.clone()),
+                        )
+                        .child(if r.private_only {
+                            status_pill(t, "Private", SemanticTone::Neutral)
+                        } else {
+                            status_pill(t, "Public", SemanticTone::Warning)
+                        }),
+                )
+                .child(
+                    div()
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .text_ellipsis()
+                        .font_family(type_scale::MONO_FAMILY)
+                        .text_size(px(type_scale::CAPTION))
+                        .text_color(t.text_secondary)
+                        .child(detail),
+                )
+                .when_some(r.notes.clone(), |el, n| {
+                    el.child(
+                        div()
+                            .text_size(px(type_scale::CAPTION))
+                            .text_color(t.text_secondary)
+                            .child(n),
+                    )
+                }),
+        )
+        .child(action)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{azure_bastion_parts, draft_from_database, engine_from_hint, route_summary};
+    use crate::state::TransportKindChoice;
+    use ds_domain::{
+        CloudProvider, ConnectionProfile, DiscoveredResource, DiscoveredResourceKind, EngineKind,
+        Environment,
+    };
+
+    #[test]
+    fn engine_hints_map_to_engines() {
+        assert_eq!(
+            engine_from_hint(Some("aurora-postgresql")),
+            Some(EngineKind::Postgres)
+        );
+        assert_eq!(engine_from_hint(Some("MYSQL_8_0")), Some(EngineKind::Mysql));
+        assert_eq!(engine_from_hint(Some("mariadb")), Some(EngineKind::MariaDb));
+        assert_eq!(engine_from_hint(Some("sqlserver-ex")), None);
+        assert_eq!(engine_from_hint(None), None);
+    }
+
+    #[test]
+    fn azure_ids_split_into_group_and_name() {
+        let (rg, name) = azure_bastion_parts(
+            "/subscriptions/0000/resourceGroups/rg-data/providers/Microsoft.Network/bastionHosts/bastion-1",
+        );
+        assert_eq!(rg, "rg-data");
+        assert_eq!(name, "bastion-1");
+    }
+
+    #[test]
+    fn cloud_sql_resources_use_the_proxy_route() {
+        let r = DiscoveredResource {
+            provider: CloudProvider::Gcp,
+            resource_id: "acme:europe-west2:orders".into(),
+            display_name: "orders".into(),
+            resource_kind: DiscoveredResourceKind::DatabaseInstance,
+            engine_hint: Some("POSTGRES_16".into()),
+            host: Some("10.0.0.3".into()),
+            port: None,
+            region_or_zone: Some("europe-west2".into()),
+            private_only: true,
+            notes: None,
+        };
+        let d = draft_from_database(&r, None);
+        assert_eq!(d.engine, EngineKind::Postgres);
+        assert_eq!(d.port, "5432");
+        assert_eq!(d.transport_kind, TransportKindChoice::GcpCloudSql);
+        assert_eq!(d.gcp_connection_name, "acme:europe-west2:orders");
+        assert!(d.gcp_private_ip);
+    }
+
+    #[test]
+    fn route_summary_names_hops_and_tls() {
+        let p = ConnectionProfile::new_network(
+            "billing-prod",
+            EngineKind::Postgres,
+            "db.example.com",
+            5432,
+            "billing",
+            "app",
+            Environment::Production,
+        );
+        assert_eq!(route_summary(&p), "Direct · TLS verify full");
     }
 }

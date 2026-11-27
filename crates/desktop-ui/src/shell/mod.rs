@@ -23,8 +23,7 @@ use ds_domain::{
 use ds_engine::{AppServices, ExportFormat, ExportOptions};
 use gpui_kit::assets::{AllAssets, IconName};
 use gpui_kit::component::{
-    Sizable as _, TitleBar,
-    button::{Button, ButtonVariants as _},
+    TitleBar,
     input::{Editor, EditorState, Input, InputEvent, InputState},
 };
 use gpui_kit::{
@@ -364,17 +363,18 @@ impl StudioShell {
     pub(super) fn open_connection_wizard(
         &mut self,
         engine: Option<EngineKind>,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let mut draft = ConnectionWizardDraft::default();
         if let Some(e) = engine {
             draft.engine = e;
+            if let Some(port) = e.default_port() {
+                draft.port = port.to_string();
+            }
         }
-        self.vm.wizard = draft;
-        self.vm.modal = Some(ModalKind::ConnectionWizard);
         self.vm.show_command_palette = false;
-        cx.notify();
+        self.open_wizard_with_draft(draft, window, cx);
     }
 }
 
