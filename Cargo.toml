@@ -1,0 +1,98 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/domain",
+    "crates/diagnostics",
+    "crates/credential-store",
+    "crates/local-storage",
+    "crates/transport",
+    "crates/db-core",
+    "crates/db-drivers",
+    "crates/cloud",
+    "crates/engine",
+    "crates/design-system",
+    "crates/desktop-ui",
+    "crates/app",
+    "crates/design-gallery",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100.0"
+license = "MIT"
+
+[workspace.lints.rust]
+unsafe_code = "warn"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+
+[workspace.dependencies]
+# Internal crates
+ds-domain = { path = "crates/domain" }
+ds-diagnostics = { path = "crates/diagnostics" }
+ds-credential-store = { path = "crates/credential-store" }
+ds-local-storage = { path = "crates/local-storage" }
+ds-transport = { path = "crates/transport" }
+ds-db-core = { path = "crates/db-core" }
+ds-db-drivers = { path = "crates/db-drivers" }
+ds-cloud = { path = "crates/cloud" }
+ds-engine = { path = "crates/engine" }
+ds-design-system = { path = "crates/design-system" }
+ds-desktop-ui = { path = "crates/desktop-ui" }
+
+# Async & Core
+tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "sync", "time", "net", "process", "io-util", "fs", "signal"] }
+futures = "0.3.34"
+async-trait = "0.1.92"
+thiserror = "2.0.21"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+uuid = { version = "1.29.3", features = ["v4", "serde"] }
+chrono = { version = "0.4.45", features = ["serde"] }
+rust_decimal = { version = "1.43.0", features = ["serde", "db-postgres", "db-tokio-postgres"] }
+directories = "6.0.0"
+
+# Security & Crypto
+zeroize = { version = "1.9.2", features = ["derive"] }
+sha2 = "0.11.2"
+hex = "0.4.3"
+base64 = "0.23.1"
+rustls = { version = "0.23.46", default-features = false, features = ["ring", "logging", "std", "tls12"] }
+rustls-native-certs = "0.8.5"
+rustls-pemfile = "2.2.0"
+webpki-roots = "1.0.12"
+tokio-rustls = { version = "0.26.4", default-features = false, features = ["ring", "logging", "tls12"] }
+security-framework = "3.7.0"
+
+# Databases
+rusqlite = { version = "0.43.0", features = ["bundled", "chrono", "uuid", "serde_json", "functions", "hooks"] }
+tokio-postgres = { version = "0.7.18", features = ["with-chrono-0_4", "with-uuid-1", "with-serde_json-1"] }
+tokio-postgres-rustls = "0.14.0"
+mysql_async = { version = "0.37.1", default-features = false, features = ["default-rustls"] }
+
+# Transport
+tokio-socks = "0.5.3"
+
+# IO
+csv = "1.4.0"
+
+# Observability
+tracing = "0.1.44"
+tracing-subscriber = { version = "0.3.23", features = ["env-filter", "fmt", "json"] }
+tracing-appender = "0.2.5"
+regex = "1.11.1"
+
+# UI
+gpui-kit = { version = "0.11.0", features = ["tree-sitter-sql"] }
+rfd = "0.18.0"
+
+# Testing
+tempfile = "3.20.0"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
+opt-level = "s"

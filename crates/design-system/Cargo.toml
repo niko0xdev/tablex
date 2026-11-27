@@ -1,0 +1,13 @@
+[package]
+name = "ds-design-system"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+ds-domain.workspace = true
+gpui-kit.workspace = true
+
+[lints]
+workspace = true

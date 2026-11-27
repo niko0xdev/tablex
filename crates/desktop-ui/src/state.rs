@@ -1,0 +1,456 @@
+//! Typed UI view-model state for Database Studio workspace, tabs, wizard, cloud accounts, and dialogs.
+
+use ds_domain::{
+    AppSettings, AuthMethod, CloudAccount, CloudIdentityInfo, CloudProvider, ConnectionProfile,
+    DiagnosticReport, DiscoveredResource, EngineKind, Environment, HelperStatus, NamespaceMeta,
+    QueryHistoryEntry, SchemaObject, SortDirection, TabKind, TableMeta, TlsMode, TransportHop,
+    TransportPlan, TypedValue,
+};
+use ds_engine::{BrowsePage, PendingEditQueue, QueryExecutionResult};
+use std::collections::HashMap;
+use std::path::PathBuf;
+use uuid::Uuid;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AppRoute {
+    Workspace,
+    NewConnection,
+    CloudAccounts,
+    Diagnostics,
+    QueryHistory,
+    Settings,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WizardTab {
+    General,
+    Connectivity,
+    Authentication,
+    Advanced,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TransportKindChoice {
+    Direct,
+    Ssh,
+    Socks5,
+    Kubernetes,
+    AwsSsm,
+    GcpCloudSql,
+    GcpIapSsh,
+    AzureBastionSsh,
+}
+
+impl TransportKindChoice {
+    pub fn label(&self) -> &'static str {
+        match self {
+            Self::Direct => "Direct TCP",
+            Self::Ssh => "SSH Tunnel",
+            Self::Socks5 => "SOCKS5 Proxy",
+            Self::Kubernetes => "Kubernetes Port-Forward",
+            Self::AwsSsm => "AWS SSM Port Forward",
+            Self::GcpCloudSql => "GCP Cloud SQL Auth Proxy",
+            Self::GcpIapSsh => "GCP IAP + SSH Relay",
+            Self::AzureBastionSsh => "Azure Bastion + SSH Relay",
+        }
+    }
+
+    pub const ALL: &'static [Self] = &[
+        Self::Direct,
+        Self::Ssh,
+        Self::Socks5,
+        Self::Kubernetes,
+        Self::AwsSsm,
+        Self::GcpCloudSql,
+        Self::GcpIapSsh,
+        Self::AzureBastionSsh,
+    ];
+}
+
+#[derive(Debug, Clone)]
+pub struct ConnectionWizardDraft {
+    pub editing_id: Option<Uuid>,
+    pub tab: WizardTab,
+    pub engine: EngineKind,
+    pub environment: Environment,
+    pub transport_kind: TransportKindChoice,
+    pub auth_method: AuthMethod,
+    pub tls_mode: TlsMode,
+    pub readonly: bool,
+    pub remember_secret: bool,
+    pub history_save_sql: bool,
+    pub cloud_account_id: Option<Uuid>,
+    // Field strings synchronized with InputState entities
+    pub name: String,
+    pub folder: String,
+    pub host: String,
+    pub port: String,
+    pub database: String,
+    pub username: String,
+    pub password: String,
+    pub sqlite_path: String,
+    // Transport specifics
+    pub ssh_host: String,
+    pub ssh_port: String,
+    pub ssh_user: String,
+    pub ssh_key_path: String,
+    pub socks_host: String,
+    pub socks_port: String,
+    pub kube_namespace: String,
+    pub kube_target: String,
+    pub aws_region: String,
+    pub aws_profile: String,
+    pub aws_ssm_target: String,
+    pub gcp_connection_name: String,
+    pub gcp_private_ip: bool,
+    pub gcp_project: String,
+    pub gcp_zone: String,
+    pub gcp_vm_name: String,
+    pub azure_rg: String,
+    pub azure_bastion: String,
+    pub azure_vm_id: String,
+    pub custom_ca_path: String,
+}
+
+impl Default for ConnectionWizardDraft {
+    fn default() -> Self {
+        Self {
+            editing_id: None,
+            tab: WizardTab::General,
+            engine: EngineKind::Postgres,
+            environment: Environment::Dev,
+            transport_kind: TransportKindChoice::Direct,
+            auth_method: AuthMethod::Password,
+            tls_mode: TlsMode::VerifyFull,
+            readonly: false,
+            remember_secret: false,
+            history_save_sql: true,
+            cloud_account_id: None,
+            name: String::new(),
+            folder: "Default".to_string(),
+            host: "127.0.0.1".to_string(),
+            port: "5432".to_string(),
+            database: "postgres".to_string(),
+            username: "postgres".to_string(),
+            password: String::new(),
+            sqlite_path: String::new(),
+            ssh_host: String::new(),
+            ssh_port: "22".to_string(),
+            ssh_user: "ubuntu".to_string(),
+            ssh_key_path: String::new(),
+            socks_host: "127.0.0.1".to_string(),
+            socks_port: "1080".to_string(),
+            kube_namespace: "default".to_string(),
+            kube_target: "svc/postgres".to_string(),
+            aws_region: "us-east-1".to_string(),
+            aws_profile: "default".to_string(),
+            aws_ssm_target: String::new(),
+            gcp_connection_name: String::new(),
+            gcp_private_ip: false,
+            gcp_project: String::new(),
+            gcp_zone: "us-central1-a".to_string(),
+            gcp_vm_name: String::new(),
+            azure_rg: String::new(),
+            azure_bastion: String::new(),
+            azure_vm_id: String::new(),
+            custom_ca_path: String::new(),
+        }
+    }
+}
+
+impl ConnectionWizardDraft {
+    pub fn to_profile(&self) -> ConnectionProfile {
+        let port = self
+            .port
+            .trim()
+            .parse::<u16>()
+            .unwrap_or_else(|_| self.engine.default_port().unwrap_or(5432));
+
+        let mut profile = if self.engine.is_file_based() {
+            ConnectionProfile::new_sqlite(
+                if self.name.trim().is_empty() {
+                    "Local SQLite".to_string()
+                } else {
+                    self.name.trim().to_string()
+                },
+                PathBuf::from(self.sqlite_path.trim()),
+            )
+        } else {
+            ConnectionProfile::new_network(
+                if self.name.trim().is_empty() {
+                    format!("{} ({})", self.engine.display_name(), self.host.trim())
+                } else {
+                    self.name.trim().to_string()
+                },
+                self.engine,
+                self.host.trim(),
+                port,
+                self.database.trim(),
+                self.username.trim(),
+                self.environment,
+            )
+        };
+
+        if let Some(id) = self.editing_id {
+            profile.id = id;
+        }
+        profile.folder = if self.folder.trim().is_empty() {
+            None
+        } else {
+            Some(self.folder.trim().to_string())
+        };
+        profile.auth_method = self.auth_method;
+        profile.remember_secret = self.remember_secret;
+        profile.readonly = self.readonly;
+        profile.history_save_sql = self.history_save_sql;
+        profile.cloud_account_id = self.cloud_account_id;
+        profile.aws_region = if self.aws_region.trim().is_empty() {
+            None
+        } else {
+            Some(self.aws_region.trim().to_string())
+        };
+        profile.tls_policy.mode = if self.transport_kind == TransportKindChoice::GcpCloudSql {
+            TlsMode::LoopbackProxy
+        } else {
+            self.tls_mode
+        };
+        profile.tls_policy.custom_ca_path = if self.custom_ca_path.trim().is_empty() {
+            None
+        } else {
+            Some(PathBuf::from(self.custom_ca_path.trim()))
+        };
+
+        if !self.engine.is_file_based() {
+            let hops = match self.transport_kind {
+                TransportKindChoice::Direct => vec![TransportHop::Direct],
+                TransportKindChoice::Ssh => vec![TransportHop::Ssh {
+                    host: self.ssh_host.trim().to_string(),
+                    port: self.ssh_port.trim().parse().unwrap_or(22),
+                    username: self.ssh_user.trim().to_string(),
+                    identity_file: if self.ssh_key_path.trim().is_empty() {
+                        None
+                    } else {
+                        Some(PathBuf::from(self.ssh_key_path.trim()))
+                    },
+                    use_agent: true,
+                    passphrase_secret_ref: None,
+                    password_secret_ref: None,
+                }],
+                TransportKindChoice::Socks5 => vec![TransportHop::Socks5 {
+                    proxy_host: self.socks_host.trim().to_string(),
+                    proxy_port: self.socks_port.trim().parse().unwrap_or(1080),
+                    username: None,
+                    password_secret_ref: None,
+                    remote_dns: true,
+                }],
+                TransportKindChoice::Kubernetes => vec![TransportHop::KubernetesPortForward {
+                    kubeconfig_path: None,
+                    context: None,
+                    namespace: self.kube_namespace.trim().to_string(),
+                    target: self.kube_target.trim().to_string(),
+                    remote_port: port,
+                }],
+                TransportKindChoice::AwsSsm => vec![TransportHop::AwsSsm {
+                    cloud_account_id: self.cloud_account_id,
+                    aws_profile: if self.aws_profile.trim().is_empty() {
+                        None
+                    } else {
+                        Some(self.aws_profile.trim().to_string())
+                    },
+                    region: self.aws_region.trim().to_string(),
+                    target_instance_id: self.aws_ssm_target.trim().to_string(),
+                }],
+                TransportKindChoice::GcpCloudSql => vec![TransportHop::GcpCloudSqlProxy {
+                    cloud_account_id: self.cloud_account_id,
+                    instance_connection_name: self.gcp_connection_name.trim().to_string(),
+                    private_ip: self.gcp_private_ip,
+                    auto_iam_authn: self.auth_method == AuthMethod::GcpCloudSqlIam,
+                }],
+                TransportKindChoice::GcpIapSsh => vec![
+                    TransportHop::GcpIapTunnel {
+                        cloud_account_id: self.cloud_account_id,
+                        project: self.gcp_project.trim().to_string(),
+                        zone: self.gcp_zone.trim().to_string(),
+                        instance_name: self.gcp_vm_name.trim().to_string(),
+                        remote_port: 22,
+                    },
+                    TransportHop::Ssh {
+                        host: "127.0.0.1".to_string(),
+                        port: 22,
+                        username: self.ssh_user.trim().to_string(),
+                        identity_file: if self.ssh_key_path.trim().is_empty() {
+                            None
+                        } else {
+                            Some(PathBuf::from(self.ssh_key_path.trim()))
+                        },
+                        use_agent: true,
+                        passphrase_secret_ref: None,
+                        password_secret_ref: None,
+                    },
+                ],
+                TransportKindChoice::AzureBastionSsh => vec![
+                    TransportHop::AzureBastion {
+                        cloud_account_id: self.cloud_account_id,
+                        subscription_id: None,
+                        resource_group: self.azure_rg.trim().to_string(),
+                        bastion_name: self.azure_bastion.trim().to_string(),
+                        target_resource_id: self.azure_vm_id.trim().to_string(),
+                        remote_port: 22,
+                    },
+                    TransportHop::Ssh {
+                        host: "127.0.0.1".to_string(),
+                        port: 22,
+                        username: self.ssh_user.trim().to_string(),
+                        identity_file: if self.ssh_key_path.trim().is_empty() {
+                            None
+                        } else {
+                            Some(PathBuf::from(self.ssh_key_path.trim()))
+                        },
+                        use_agent: true,
+                        passphrase_secret_ref: None,
+                        password_secret_ref: None,
+                    },
+                ],
+            };
+            profile.transport = TransportPlan {
+                id: Uuid::new_v4(),
+                hops,
+                original_host: self.host.trim().to_string(),
+                original_port: port,
+                timeout_secs: 20,
+            };
+        }
+
+        profile
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct OpenWorkspaceTab {
+    pub id: Uuid,
+    pub profile_id: Uuid,
+    pub title: String,
+    pub kind: TabKind,
+    pub namespace: Option<String>,
+    pub table: Option<String>,
+    pub dirty: bool,
+    pub browse_page: Option<BrowsePage>,
+    pub table_meta: Option<TableMeta>,
+    pub sort_by: Option<(String, SortDirection)>,
+    pub page_size: usize,
+    pub page_offset: usize,
+    pub selected_cell: Option<(usize, usize)>,
+    pub pending_edits: PendingEditQueue,
+    pub sql_text: String,
+    pub query_result: Option<QueryExecutionResult>,
+    pub running_query: bool,
+    pub show_pending_panel: bool,
+    pub status_message: Option<String>,
+}
+
+impl OpenWorkspaceTab {
+    pub fn new_sql(profile_id: Uuid, idx: usize) -> Self {
+        Self {
+            id: Uuid::new_v4(),
+            profile_id,
+            title: format!("Query {idx}"),
+            kind: TabKind::Sql,
+            namespace: None,
+            table: None,
+            dirty: false,
+            browse_page: None,
+            table_meta: None,
+            sort_by: None,
+            page_size: 100,
+            page_offset: 0,
+            selected_cell: None,
+            pending_edits: PendingEditQueue::new(),
+            sql_text: "SELECT 1 AS status;".to_string(),
+            query_result: None,
+            running_query: false,
+            show_pending_panel: false,
+            status_message: None,
+        }
+    }
+
+    pub fn new_table(profile_id: Uuid, namespace: String, table: String, page_size: usize) -> Self {
+        Self {
+            id: Uuid::new_v4(),
+            profile_id,
+            title: table.clone(),
+            kind: TabKind::Data,
+            namespace: Some(namespace),
+            table: Some(table),
+            dirty: false,
+            browse_page: None,
+            table_meta: None,
+            sort_by: None,
+            page_size,
+            page_offset: 0,
+            selected_cell: None,
+            pending_edits: PendingEditQueue::new(),
+            sql_text: String::new(),
+            query_result: None,
+            running_query: false,
+            show_pending_panel: false,
+            status_message: None,
+        }
+    }
+
+    pub fn selected_cell_value(&self) -> Option<(String, TypedValue)> {
+        let (r, c) = self.selected_cell?;
+        let page = self.browse_page.as_ref()?;
+        let col_name = page.columns.get(c)?.name.clone();
+        let val = page.rows.get(r)?.cells.get(c)?.clone();
+        Some((col_name, val))
+    }
+}
+
+#[derive(Debug, Default)]
+pub struct ExplorerCache {
+    pub namespaces: HashMap<Uuid, Vec<NamespaceMeta>>,
+    pub objects: HashMap<(Uuid, String), Vec<SchemaObject>>,
+}
+
+#[derive(Debug, Default)]
+pub struct CloudViewState {
+    pub accounts: Vec<CloudAccount>,
+    pub selected_provider: Option<CloudProvider>,
+    pub verified_identities: HashMap<Uuid, CloudIdentityInfo>,
+    pub discovered_dbs: Vec<DiscoveredResource>,
+    pub discovered_jumps: Vec<DiscoveredResource>,
+    pub permission_warning: Option<String>,
+    pub status_message: Option<String>,
+    pub loading: bool,
+}
+
+#[derive(Debug, Default)]
+pub struct DiagnosticsViewState {
+    pub running: bool,
+    pub report: Option<DiagnosticReport>,
+    pub exported_path: Option<String>,
+}
+
+#[derive(Debug, Default)]
+pub struct AppViewModel {
+    pub route: Option<AppRoute>,
+    pub settings: AppSettings,
+    pub profiles: Vec<ConnectionProfile>,
+    pub active_profile_ids: Vec<Uuid>,
+    pub selected_profile_id: Option<Uuid>,
+    pub explorer: ExplorerCache,
+    pub tabs: Vec<OpenWorkspaceTab>,
+    pub active_tab_id: Option<Uuid>,
+    pub wizard: ConnectionWizardDraft,
+    pub cloud: CloudViewState,
+    pub diagnostics: DiagnosticsViewState,
+    pub history: Vec<QueryHistoryEntry>,
+    pub helpers: Vec<HelperStatus>,
+    pub show_sidebar: bool,
+    pub show_inspector: bool,
+    pub show_command_palette: bool,
+    pub pending_destructive_confirm: Option<String>,
+    pub banner_error: Option<(String, Option<String>)>,
+    pub banner_info: Option<String>,
+    pub last_query_ms: Option<u64>,
+}

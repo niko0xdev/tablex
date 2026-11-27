@@ -1,0 +1,34 @@
+name: CI (macOS ARM64)
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  verify:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install pinned Rust toolchain
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.100.0
+          components: rustfmt, clippy
+
+      - name: Format check
+        run: cargo fmt --all -- --check
+
+      - name: Clippy (warnings denied)
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Workspace unit & integration tests
+        run: cargo test --workspace --locked
+
+      - name: Build production binary & verify no design-gallery in bundle
+        run: |
+          chmod +x packaging/macos/build_dmg.sh
+          ./packaging/macos/build_dmg.sh
+          test ! -e "dist/Database Studio.app/Contents/MacOS/design-gallery"
+          "dist/Database Studio.app/Contents/MacOS/database-studio" --self-check

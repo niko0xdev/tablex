@@ -1,0 +1,232 @@
+//! Reusable Astryx Native GPUI primitives for Database Studio.
+//!
+//! Accessibility rule: never rely on color alone — every status/environment indicator
+//! includes explicit text and high-contrast borders.
+
+use ds_domain::{DiagnosticStageResult, Environment, StageOutcome, TypedValue};
+use gpui_kit::{Div, ParentElement as _, Styled as _, div, px};
+
+use crate::tokens::{AstryxTokens, radii};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SemanticTone {
+    Neutral,
+    Accent,
+    Success,
+    Warning,
+    Danger,
+}
+
+pub fn env_badge(tokens: &AstryxTokens, env: Environment) -> Div {
+    let (bg, fg, border, prefix) = match env {
+        Environment::Production => (tokens.prod_bg, tokens.prod_fg, tokens.prod_border, "▲ "),
+        Environment::Staging => (tokens.warning_bg, tokens.warning, tokens.warning, "◆ "),
+        Environment::Dev => (tokens.selection, tokens.accent, tokens.accent, "● "),
+        Environment::Local => (
+            tokens.surface_raised,
+            tokens.text_secondary,
+            tokens.border,
+            "○ ",
+        ),
+    };
+    div()
+        .px(px(6.0))
+        .py(px(1.5))
+        .rounded(px(radii::SM))
+        .bg(bg)
+        .border_1()
+        .border_color(border)
+        .text_xs()
+        .text_color(fg)
+        .child(format!("{prefix}{}", env.label()))
+}
+
+pub fn status_pill(tokens: &AstryxTokens, label: impl Into<String>, tone: SemanticTone) -> Div {
+    let (bg, fg, border) = match tone {
+        SemanticTone::Neutral => (tokens.surface_raised, tokens.text_secondary, tokens.border),
+        SemanticTone::Accent => (tokens.selection, tokens.accent, tokens.accent),
+        SemanticTone::Success => (tokens.success_bg, tokens.success, tokens.success),
+        SemanticTone::Warning => (tokens.warning_bg, tokens.warning, tokens.warning),
+        SemanticTone::Danger => (tokens.danger_bg, tokens.danger, tokens.danger),
+    };
+    div()
+        .px(px(8.0))
+        .py(px(2.0))
+        .rounded(px(radii::SM))
+        .bg(bg)
+        .border_1()
+        .border_color(border)
+        .text_xs()
+        .text_color(fg)
+        .child(label.into())
+}
+
+pub fn section_header(tokens: &AstryxTokens, title: impl Into<String>) -> Div {
+    div()
+        .text_xs()
+        .text_color(tokens.text_secondary)
+        .py(px(4.0))
+        .child(title.into().to_uppercase())
+}
+
+pub fn keycap(tokens: &AstryxTokens, shortcut: impl Into<String>) -> Div {
+    div()
+        .px(px(5.0))
+        .py(px(1.0))
+        .rounded(px(radii::SM))
+        .bg(tokens.surface_raised)
+        .border_1()
+        .border_color(tokens.border)
+        .text_xs()
+        .text_color(tokens.text_secondary)
+        .child(shortcut.into())
+}
+
+pub fn state_banner(
+    tokens: &AstryxTokens,
+    tone: SemanticTone,
+    title: impl Into<String>,
+    body: impl Into<String>,
+    remediation: Option<String>,
+) -> Div {
+    let (bg, fg, border) = match tone {
+        SemanticTone::Neutral => (tokens.surface, tokens.text_primary, tokens.border),
+        SemanticTone::Accent => (tokens.selection, tokens.accent, tokens.accent),
+        SemanticTone::Success => (tokens.success_bg, tokens.success, tokens.success),
+        SemanticTone::Warning => (tokens.warning_bg, tokens.warning, tokens.warning),
+        SemanticTone::Danger => (tokens.danger_bg, tokens.danger, tokens.danger),
+    };
+
+    let mut box_el = div()
+        .flex()
+        .flex_col()
+        .gap(px(4.0))
+        .p(px(12.0))
+        .rounded(px(radii::MD))
+        .bg(bg)
+        .border_1()
+        .border_color(border)
+        .child(div().text_sm().text_color(fg).child(title.into()))
+        .child(
+            div()
+                .text_xs()
+                .text_color(tokens.text_primary)
+                .child(body.into()),
+        );
+
+    if let Some(rem) = remediation {
+        box_el = box_el.child(
+            div()
+                .text_xs()
+                .text_color(tokens.text_secondary)
+                .child(format!("Remediation: {rem}")),
+        );
+    }
+    box_el
+}
+
+pub fn diagnostic_stage_row(tokens: &AstryxTokens, stage: &DiagnosticStageResult) -> Div {
+    let (badge, tone) = match stage.outcome {
+        StageOutcome::Pending => ("PENDING", SemanticTone::Neutral),
+        StageOutcome::Running => ("RUNNING", SemanticTone::Accent),
+        StageOutcome::Passed => ("PASS", SemanticTone::Success),
+        StageOutcome::Warning => ("WARN", SemanticTone::Warning),
+        StageOutcome::Failed => ("FAIL", SemanticTone::Danger),
+        StageOutcome::Skipped => ("SKIP", SemanticTone::Neutral),
+    };
+
+    let mut row = div()
+        .flex()
+        .flex_col()
+        .gap(px(4.0))
+        .p(px(10.0))
+        .rounded(px(radii::MD))
+        .bg(tokens.surface)
+        .border_1()
+        .border_color(tokens.border)
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.0))
+                        .child(status_pill(tokens, badge, tone))
+                        .child(
+                            div()
+                                .text_sm()
+                                .text_color(tokens.text_primary)
+                                .child(stage.title.clone()),
+                        ),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(tokens.text_secondary)
+                        .child(format!("{} ms", stage.duration_ms)),
+                ),
+        )
+        .child(
+            div()
+                .text_xs()
+                .text_color(tokens.text_secondary)
+                .child(stage.summary.clone()),
+        );
+
+    if let Some(ref rem) = stage.remediation {
+        row = row.child(
+            div()
+                .text_xs()
+                .text_color(tokens.warning)
+                .child(format!("Action: {rem}")),
+        );
+    }
+    row
+}
+
+pub fn cell_inspector_panel(tokens: &AstryxTokens, column_name: &str, value: &TypedValue) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(8.0))
+        .p(px(12.0))
+        .bg(tokens.surface)
+        .border_l_1()
+        .border_color(tokens.border)
+        .child(section_header(tokens, "Cell Inspector"))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .child(
+                    div()
+                        .text_sm()
+                        .text_color(tokens.text_primary)
+                        .child(column_name.to_string()),
+                )
+                .child(status_pill(
+                    tokens,
+                    value.type_label(),
+                    SemanticTone::Neutral,
+                )),
+        )
+        .child(
+            div()
+                .p(px(8.0))
+                .rounded(px(radii::SM))
+                .bg(tokens.canvas)
+                .border_1()
+                .border_color(tokens.border)
+                .text_xs()
+                .text_color(if value.is_null() {
+                    tokens.text_secondary
+                } else {
+                    tokens.text_primary
+                })
+                .child(value.display_full()),
+        )
+}

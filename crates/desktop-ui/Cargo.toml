@@ -1,0 +1,23 @@
+[package]
+name = "ds-desktop-ui"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+ds-domain.workspace = true
+ds-db-core.workspace = true
+ds-diagnostics.workspace = true
+ds-engine.workspace = true
+ds-cloud.workspace = true
+ds-design-system.workspace = true
+chrono.workspace = true
+gpui-kit.workspace = true
+rfd.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+uuid.workspace = true
+
+[lints]
+workspace = true

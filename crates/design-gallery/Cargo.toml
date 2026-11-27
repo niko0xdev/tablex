@@ -1,0 +1,18 @@
+[package]
+name = "ds-design-gallery"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "design-gallery"
+path = "src/main.rs"
+
+[dependencies]
+ds-domain.workspace = true
+ds-design-system.workspace = true
+gpui-kit.workspace = true
+
+[lints]
+workspace = true

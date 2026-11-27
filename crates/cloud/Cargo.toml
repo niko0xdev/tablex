@@ -1,0 +1,22 @@
+[package]
+name = "ds-cloud"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+ds-domain.workspace = true
+ds-diagnostics.workspace = true
+ds-transport.workspace = true
+ds-db-drivers.workspace = true
+async-trait.workspace = true
+chrono.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+uuid.workspace = true
+
+[lints]
+workspace = true
