@@ -575,10 +575,109 @@ pub struct AppViewModel {
     pub history: Vec<QueryHistoryEntry>,
     pub helpers: Vec<HelperStatus>,
     pub show_sidebar: bool,
+    /// Explicit sidebar choice; `None` follows the window width (hidden when narrow).
+    pub sidebar_override: Option<bool>,
     pub show_inspector: bool,
     pub show_command_palette: bool,
     pub pending_destructive_confirm: Option<String>,
     pub banner_error: Option<(String, Option<String>)>,
     pub banner_info: Option<String>,
     pub last_query_ms: Option<u64>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    fn agent(kind: AgentKind, installed: bool) -> DetectedAgent {
+        DetectedAgent {
+            kind,
+            path: installed.then(|| PathBuf::from(format!("/opt/bin/{}", kind.binary_name()))),
+            version: None,
+        }
+    }
+
+    fn turn_with(steps: Vec<StepRun>) -> ThreadTurn {
+        ThreadTurn {
+            id: Uuid::new_v4(),
+            question: "How many orders?".to_string(),
+            asked_at: chrono::Utc::now(),
+            status: TurnStatus::Ready,
+            plan: None,
+            steps,
+            summary: None,
+            summary_follow_ups: Vec::new(),
+        }
+    }
+
+    fn thread_with(steps: Vec<StepRun>) -> AgentThread {
+        AgentThread {
+            id: Uuid::new_v4(),
+            title: "Orders".to_string(),
+            profile_id: None,
+            agent: AgentKind::ClaudeCode,
+            mode: AgentMode::Plan,
+            created_at: chrono::Utc::now(),
+            turns: vec![turn_with(steps)],
+        }
+    }
+
+    #[test]
+    fn resolved_agent_prefers_the_selected_installed_agent() {
+        let mut ask = AskState {
+            agents: vec![
+                agent(AgentKind::ClaudeCode, true),
+                agent(AgentKind::CodexCli, true),
+                agent(AgentKind::GeminiCli, false),
+            ],
+            ..Default::default()
+        };
+        assert_eq!(
+            ask.resolved_agent().map(|a| a.kind),
+            Some(AgentKind::ClaudeCode)
+        );
+        ask.selected_agent = Some(AgentKind::CodexCli);
+        assert_eq!(
+            ask.resolved_agent().map(|a| a.kind),
+            Some(AgentKind::CodexCli)
+        );
+        // A selected agent that is not installed falls back to the first installed one.
+        ask.selected_agent = Some(AgentKind::GeminiCli);
+        assert_eq!(
+            ask.resolved_agent().map(|a| a.kind),
+            Some(AgentKind::ClaudeCode)
+        );
+        ask.agents = vec![agent(AgentKind::OpenCode, false)];
+        assert!(ask.resolved_agent().is_none());
+    }
+
+    #[test]
+    fn threads_report_review_and_busy_states() {
+        let waiting = StepRun {
+            policy: StepPolicy::NeedsApproval,
+            status: StepStatus::Proposed,
+            show_sql: false,
+        };
+        let blocked = StepRun {
+            policy: StepPolicy::Blocked {
+                reason: "production".to_string(),
+            },
+            status: StepStatus::Proposed,
+            show_sql: true,
+        };
+        let running = StepRun {
+            policy: StepPolicy::AutoRun,
+            status: StepStatus::Running,
+            show_sql: false,
+        };
+        assert!(thread_with(vec![waiting.clone()]).needs_review());
+        assert!(!thread_with(vec![blocked]).needs_review());
+        assert!(thread_with(vec![running]).is_busy());
+        assert!(!thread_with(vec![waiting]).is_busy());
+
+        let mut planning = thread_with(Vec::new());
+        planning.turns[0].status = TurnStatus::Planning;
+        assert!(planning.is_busy());
+    }
 }

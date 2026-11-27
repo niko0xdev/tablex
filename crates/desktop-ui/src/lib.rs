@@ -4,3 +4,6 @@ pub mod shell;
 pub mod state;
 
 pub use shell::{StudioShell, launch_desktop_app};
+
+#[cfg(feature = "preview")]
+pub use shell::preview::capture_previews;

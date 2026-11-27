@@ -23,7 +23,7 @@ use ds_domain::{
 use ds_engine::{AppServices, ExportFormat, ExportOptions};
 use gpui_kit::assets::{AllAssets, IconName};
 use gpui_kit::component::{
-    Disableable as _, Sizable as _, TitleBar,
+    Sizable as _, TitleBar,
     button::{Button, ButtonVariants as _},
     input::{Editor, EditorState, Input, InputEvent, InputState},
 };
@@ -49,6 +49,8 @@ mod editor;
 mod explorer;
 mod ops;
 mod palette;
+#[cfg(feature = "preview")]
+pub mod preview;
 mod schema;
 mod settings;
 
@@ -63,6 +65,7 @@ actions!(
         OpenCommandPalette,
         NewThread,
         SwitchToAsk,
+        DismissOverlay,
         NewConnection,
         NewSqlTab,
         CloseActiveTab,
@@ -345,6 +348,18 @@ impl StudioShell {
 }
 
 impl StudioShell {
+    /// The sidebar follows the window width unless the user toggled it explicitly.
+    pub(super) fn sidebar_visible(&self, window: &Window) -> bool {
+        let narrow = window.viewport_size().width < px(layout::NARROW_BREAKPOINT_PT);
+        self.vm.sidebar_override.unwrap_or(!narrow)
+    }
+
+    pub(super) fn toggle_sidebar(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let visible = self.sidebar_visible(window);
+        self.vm.sidebar_override = Some(!visible);
+        cx.notify();
+    }
+
     /// Opens the connection dialog with a fresh draft (optionally preset to `engine`).
     pub(super) fn open_connection_wizard(
         &mut self,
@@ -402,7 +417,7 @@ impl Render for StudioShell {
             }) => Some(self.render_review_dialog(t, thread_id, turn_id, step, cx)),
             None => None,
         };
-        let show_sidebar = self.vm.show_sidebar;
+        let show_sidebar = self.sidebar_visible(window);
 
         div()
             .relative()
@@ -417,6 +432,17 @@ impl Render for StudioShell {
                 if this.vm.show_command_palette {
                     this.palette_input
                         .update(cx, |inp, cx| inp.set_value("", window, cx));
+                }
+                cx.notify();
+            }))
+            .on_action(cx.listener(|this, _: &DismissOverlay, _, cx| {
+                if this.vm.show_command_palette {
+                    this.vm.show_command_palette = false;
+                } else if this.vm.ask.show_agent_picker || this.vm.ask.show_profile_picker {
+                    this.vm.ask.show_agent_picker = false;
+                    this.vm.ask.show_profile_picker = false;
+                } else {
+                    this.vm.modal = None;
                 }
                 cx.notify();
             }))
@@ -458,9 +484,8 @@ impl Render for StudioShell {
                     cx.notify();
                 }
             }))
-            .on_action(cx.listener(|this, _: &ToggleSidebar, _, cx| {
-                this.vm.show_sidebar = !this.vm.show_sidebar;
-                cx.notify();
+            .on_action(cx.listener(|this, _: &ToggleSidebar, window, cx| {
+                this.toggle_sidebar(window, cx);
             }))
             .on_action(cx.listener(|this, _: &ToggleInspector, _, cx| {
                 this.vm.show_inspector = !this.vm.show_inspector;
@@ -524,6 +549,7 @@ pub fn launch_desktop_app(services: Arc<AppServices>, tokio: TokioHandle) {
             cx.bind_keys([
                 KeyBinding::new("cmd-k", OpenCommandPalette, None),
                 KeyBinding::new("cmd-n", NewThread, None),
+                KeyBinding::new("escape", DismissOverlay, None),
                 KeyBinding::new("cmd-shift-n", NewConnection, None),
                 KeyBinding::new("cmd-0", SwitchToAsk, None),
                 KeyBinding::new("cmd-t", NewSqlTab, None),

@@ -20,5 +20,18 @@ tokio.workspace = true
 tracing.workspace = true
 uuid.workspace = true
 
+[features]
+# Development-only offscreen previews (headless Metal renderer). Never enabled for release.
+preview = ["gpui-kit/test-support"]
+
+[dev-dependencies]
+ds-credential-store.workspace = true
+ds-local-storage.workspace = true
+tempfile.workspace = true
+
+[[example]]
+name = "previews"
+required-features = ["preview"]
+
 [lints]
 workspace = true

@@ -30,9 +30,8 @@ impl StudioShell {
                     icon_button_base(t, false)
                         .id("tb-sidebar")
                         .child(lucide(IconName::PanelLeft, 16.0, t.text_secondary))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.vm.show_sidebar = !this.vm.show_sidebar;
-                            cx.notify();
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.toggle_sidebar(window, cx);
                         })),
                 )
                 .child(

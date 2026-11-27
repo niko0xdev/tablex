@@ -1681,7 +1681,6 @@ fn result_preview(t: &AstryxTokens, res: &ds_engine::QueryExecutionResult) -> im
         .take(RESULT_PREVIEW_COLS)
         .map(|c| c.name.clone())
         .collect();
-    let ncols = cols.len().max(1);
 
     let mut grid = div()
         .flex()
@@ -1692,11 +1691,14 @@ fn result_preview(t: &AstryxTokens, res: &ds_engine::QueryExecutionResult) -> im
         .overflow_hidden()
         .child(
             div()
-                .grid()
-                .grid_cols(ncols as u16)
+                .w_full()
+                .flex()
                 .bg(t.sunken)
                 .children(cols.iter().map(|c| {
                     div()
+                        .flex_1()
+                        .flex_basis(px(0.0))
+                        .min_w_0()
                         .px(px(10.0))
                         .py(px(6.0))
                         .overflow_hidden()
@@ -1711,12 +1713,15 @@ fn result_preview(t: &AstryxTokens, res: &ds_engine::QueryExecutionResult) -> im
     for row in set.rows.iter().take(RESULT_PREVIEW_ROWS) {
         grid = grid.child(
             div()
-                .grid()
-                .grid_cols(ncols as u16)
+                .w_full()
+                .flex()
                 .border_t_1()
                 .border_color(t.border_subtle)
                 .children(row.cells.iter().take(RESULT_PREVIEW_COLS).map(|v| {
                     div()
+                        .flex_1()
+                        .flex_basis(px(0.0))
+                        .min_w_0()
                         .px(px(10.0))
                         .py(px(6.0))
                         .overflow_hidden()

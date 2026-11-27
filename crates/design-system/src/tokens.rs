@@ -359,7 +359,7 @@ pub mod type_scale {
     pub const SMALL: f32 = 12.0;
     pub const CAPTION: f32 = 11.0;
     pub const CODE: f32 = 12.5;
-    pub const MONO_FAMILY: &str = "SF Mono";
+    pub const MONO_FAMILY: &str = "Menlo";
 }
 
 pub mod layout {

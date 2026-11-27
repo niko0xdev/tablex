@@ -1,294 +1,633 @@
-//! editor view and behaviour for the Database Studio shell.
+//! SQL canvas: toolbar, the Tree-sitter editor in a soft frame, the destructive-statement
+//! confirmation, and the results split with metrics, errors, and "Fix with agent".
 
+use super::data::{
+    GRID_RENDER_CAP, action_button, grid_cell, grid_gutter, grid_header_cell, grid_header_row,
+    grid_value, grid_width, is_numeric,
+};
 use super::*;
+use ds_design_system::{ButtonTone, type_scale};
+use ds_domain::QueryStatus;
 
 impl StudioShell {
-    // -------------------------------------------------------------------------
-    // SQL Editor & Streaming Results (UI10)
-    // -------------------------------------------------------------------------
     pub(super) fn render_sql_tab(
         &self,
         tokens: &AstryxTokens,
         tab: &OpenWorkspaceTab,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
+        let t = tokens;
+        let profile = self.vm.profiles.iter().find(|p| p.id == tab.profile_id);
+        let env = profile.map(|p| p.environment);
+        let read_only = profile.is_some_and(|p| p.readonly);
+        let profile_name = profile
+            .map(|p| p.name.clone())
+            .unwrap_or_else(|| "this connection".to_string());
+        let running = tab.running_query;
+        // The cancel request is tracked through the shell's info banner (see `cancel_active_sql`).
+        let cancelling = running
+            && self
+                .vm
+                .banner_info
+                .as_deref()
+                .is_some_and(|b| b.starts_with("Cancell"));
+        let confirm_reason = self.vm.pending_destructive_confirm.clone();
+
+        let (status_label, status_tone) = if cancelling {
+            ("Cancelling\u{2026}".to_string(), SemanticTone::Warning)
+        } else if running {
+            ("Running\u{2026}".to_string(), SemanticTone::Accent)
+        } else if confirm_reason.is_some() {
+            ("Needs confirmation".to_string(), SemanticTone::Warning)
+        } else if let Some(ref res) = tab.query_result {
+            result_status(res)
+        } else {
+            ("Ready".to_string(), SemanticTone::Neutral)
+        };
+
+        // Toolbar (40 pt)
+        let toolbar = div()
+            .flex()
+            .flex_shrink_0()
+            .items_center()
+            .justify_between()
+            .gap(px(8.0))
+            .h(px(40.0))
+            .px(px(12.0))
+            .border_b_1()
+            .border_color(t.border_subtle)
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.0))
+                    .child(
+                        action_button(
+                            t,
+                            ButtonTone::Primary,
+                            Some(IconName::Play),
+                            "Run",
+                            Some("\u{2318}\u{21a9}"),
+                            running,
+                        )
+                        .id("sql-run-stmt")
+                        .when(!running, |el| {
+                            el.on_click(cx.listener(|this, _, _, cx| {
+                                this.execute_active_sql(false, false, cx);
+                            }))
+                        }),
+                    )
+                    .child(
+                        action_button(
+                            t,
+                            ButtonTone::Secondary,
+                            None,
+                            "Run all",
+                            Some("\u{21e7}\u{2318}\u{21a9}"),
+                            running,
+                        )
+                        .id("sql-run-all")
+                        .when(!running, |el| {
+                            el.on_click(cx.listener(|this, _, _, cx| {
+                                this.execute_active_sql(true, false, cx);
+                            }))
+                        }),
+                    )
+                    .when(running, |el| {
+                        el.child(
+                            action_button(
+                                t,
+                                ButtonTone::Ghost,
+                                Some(IconName::CircleStop),
+                                if cancelling {
+                                    "Cancelling\u{2026}"
+                                } else {
+                                    "Cancel"
+                                },
+                                None,
+                                cancelling,
+                            )
+                            .id("sql-cancel")
+                            .when(!cancelling, |el| {
+                                el.on_click(cx.listener(|this, _, _, cx| {
+                                    this.cancel_active_sql(cx);
+                                }))
+                            }),
+                        )
+                    })
+                    .child(
+                        action_button(
+                            t,
+                            ButtonTone::Ghost,
+                            Some(IconName::Save),
+                            "Save draft",
+                            Some("\u{2318}S"),
+                            false,
+                        )
+                        .id("sql-save-draft")
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            let persist = this.vm.settings.persist_sql_drafts;
+                            let draft_tab = this.active_tab_mut().map(|t| {
+                                t.dirty = false;
+                                WorkspaceTab {
+                                    id: t.id,
+                                    profile_id: t.profile_id,
+                                    title: t.title.clone(),
+                                    kind: t.kind,
+                                    namespace: t.namespace.clone(),
+                                    object_name: t.table.clone(),
+                                    sql_draft: t.sql_text.clone(),
+                                    dirty: false,
+                                }
+                            });
+                            if let Some(wt) = draft_tab {
+                                if persist {
+                                    let _ = this.services.repo.save_draft(&wt);
+                                }
+                                this.vm.banner_info = Some(
+                                    "Draft saved locally (database not modified).".to_string(),
+                                );
+                                cx.notify();
+                            }
+                        })),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_shrink_0()
+                    .items_center()
+                    .gap(px(6.0))
+                    .when(read_only, |el| {
+                        el.child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(4.0))
+                                .h(px(20.0))
+                                .px(px(8.0))
+                                .rounded_full()
+                                .bg(t.surface_raised)
+                                .text_size(px(type_scale::CAPTION))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(t.text_secondary)
+                                .child(lucide(IconName::Lock, 11.0, t.text_secondary))
+                                .child("Read-only"),
+                        )
+                    })
+                    .children(env.map(|e| env_badge(t, e)))
+                    .child(status_pill(t, status_label, status_tone)),
+            );
+
         let mut container = div()
             .flex()
             .flex_col()
             .size_full()
             .overflow_hidden()
-            .bg(tokens.canvas)
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .h(px(40.0))
-                    .px(px(12.0))
-                    .bg(tokens.surface)
-                    .border_b_1()
-                    .border_color(tokens.border)
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(6.0))
-                            .child(
-                                Button::new("sql-run-stmt")
-                                    .small()
-                                    .primary()
-                                    .label("Run (⌘↩)")
-                                    .disabled(tab.running_query)
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.execute_active_sql(false, false, cx);
-                                    })),
-                            )
-                            .child(
-                                Button::new("sql-run-all")
-                                    .small()
-                                    .outline()
-                                    .label("Run All (⌘⇧↩)")
-                                    .disabled(tab.running_query)
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.execute_active_sql(true, false, cx);
-                                    })),
-                            )
-                            .child(
-                                Button::new("sql-cancel")
-                                    .small()
-                                    .ghost()
-                                    .label("Cancel")
-                                    .disabled(!tab.running_query)
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.cancel_active_sql(cx);
-                                    })),
-                            )
-                            .child(
-                                Button::new("sql-save-draft")
-                                    .small()
-                                    .ghost()
-                                    .label("Save Draft (⌘S)")
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        let persist = this.vm.settings.persist_sql_drafts;
-                                        let draft_tab = this.active_tab_mut().map(|t| {
-                                            t.dirty = false;
-                                            WorkspaceTab {
-                                                id: t.id,
-                                                profile_id: t.profile_id,
-                                                title: t.title.clone(),
-                                                kind: t.kind,
-                                                namespace: t.namespace.clone(),
-                                                object_name: t.table.clone(),
-                                                sql_draft: t.sql_text.clone(),
-                                                dirty: false,
-                                            }
-                                        });
-                                        if let Some(wt) = draft_tab {
-                                            if persist {
-                                                let _ = this.services.repo.save_draft(&wt);
-                                            }
-                                            this.vm.banner_info = Some(
-                                                "Draft saved locally (database not modified)."
-                                                    .to_string(),
-                                            );
-                                            cx.notify();
-                                        }
-                                    })),
-                            ),
-                    )
-                    .child(status_pill(
-                        tokens,
-                        if tab.running_query {
-                            "RUNNING"
-                        } else {
-                            "READY"
-                        },
-                        if tab.running_query {
-                            SemanticTone::Accent
-                        } else {
-                            SemanticTone::Neutral
-                        },
-                    )),
-            );
+            .bg(t.surface)
+            .child(toolbar);
 
-        if let Some(ref reason) = self.vm.pending_destructive_confirm {
+        // Destructive confirmation card (nothing has run yet).
+        if let Some(reason) = confirm_reason {
             container = container.child(
-                div()
-                    .p(px(10.0))
-                    .bg(tokens.surface)
-                    .border_b_1()
-                    .border_color(tokens.danger)
-                    .child(state_banner(
-                        tokens,
-                        SemanticTone::Danger,
-                        "Confirm Potentially Destructive SQL",
-                        reason.clone(),
-                        Some(
-                            "Click 'Confirm & Execute' only if you intend to modify/drop data."
-                                .to_string(),
-                        ),
-                    ))
-                    .child(
-                        div()
-                            .flex()
-                            .gap(px(8.0))
-                            .pt(px(8.0))
-                            .child(
-                                Button::new("confirm-destructive-run")
-                                    .small()
-                                    .primary()
-                                    .label("Confirm & Execute")
+                div().flex_shrink_0().px(px(12.0)).pt(px(12.0)).child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(8.0))
+                        .p(px(14.0))
+                        .rounded(px(radii::CONTAINER))
+                        .bg(t.danger_bg)
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(8.0))
+                                .child(lucide(IconName::TriangleAlert, 15.0, t.danger))
+                                .child(
+                                    div()
+                                        .text_size(px(type_scale::LABEL))
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(t.danger)
+                                        .child("Confirm before running"),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(type_scale::SMALL))
+                                .text_color(t.danger)
+                                .child(reason),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(type_scale::SMALL))
+                                .line_height(px(18.0))
+                                .text_color(t.danger)
+                                .child(format!(
+                                    "Nothing has run yet. This statement can change or remove data on {profile_name}. Confirm only if that is what you intend."
+                                )),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .gap(px(8.0))
+                                .pt(px(2.0))
+                                .child(
+                                    action_button(
+                                        t,
+                                        ButtonTone::Primary,
+                                        None,
+                                        "Confirm and run",
+                                        None,
+                                        false,
+                                    )
+                                    .id("confirm-destructive-run")
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.execute_active_sql(false, true, cx);
                                     })),
-                            )
-                            .child(
-                                Button::new("cancel-destructive-run")
-                                    .small()
-                                    .outline()
-                                    .label("Cancel")
+                                )
+                                .child(
+                                    action_button(
+                                        t,
+                                        ButtonTone::Secondary,
+                                        None,
+                                        "Cancel",
+                                        None,
+                                        false,
+                                    )
+                                    .id("cancel-destructive-run")
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.vm.pending_destructive_confirm = None;
                                         cx.notify();
                                     })),
-                            ),
-                    ),
+                                ),
+                        ),
+                ),
             );
         }
 
-        // Full-bleed Tree-sitter SQL Editor
+        // Tree-sitter editor in a soft rounded frame.
         container = container.child(
-            div()
-                .h(px(240.0))
-                .p(px(10.0))
-                .border_b_1()
-                .border_color(tokens.border)
-                .child(Editor::new(&self.sql_input).h_full()),
+            div().flex_shrink_0().px(px(12.0)).pt(px(12.0)).child(
+                div()
+                    .h(px(240.0))
+                    .rounded(px(radii::CONTAINER))
+                    .overflow_hidden()
+                    .bg(t.surface)
+                    .border_1()
+                    .border_color(t.border)
+                    .shadow(t.shadow_low())
+                    .child(Editor::new(&self.sql_input).bordered(false).h_full()),
+            ),
         );
 
-        // Results pane
-        let mut results_box = div()
-            .id("sql-results-scroll")
+        // Results split
+        let mut results = div()
             .flex()
             .flex_col()
             .flex_1()
-            .overflow_scroll();
+            .min_h_0()
+            .m(px(12.0))
+            .rounded(px(radii::CONTAINER))
+            .overflow_hidden()
+            .bg(t.surface)
+            .border_1()
+            .border_color(t.border);
 
-        if let Some(ref res) = tab.query_result {
-            results_box = results_box.child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(10.0))
-                    .px(px(12.0))
-                    .py(px(8.0))
-                    .bg(tokens.surface)
-                    .border_b_1()
-                    .border_color(tokens.border)
-                    .child(status_pill(
-                        tokens,
-                        format!("{:?}", res.status),
-                        if res.error.is_some() {
-                            SemanticTone::Danger
-                        } else {
-                            SemanticTone::Success
-                        },
-                    ))
-                    .child(
-                        div()
-                            .font_family("SF Mono")
-                            .text_size(px(11.0))
-                            .text_color(tokens.text_secondary)
-                            .child(format!(
-                                "{} ms · {} rows · affected: {:?}",
-                                res.metrics.elapsed_ms,
-                                res.metrics.rows_received,
-                                res.metrics.affected_rows
-                            )),
-                    ),
-            );
-
-            if let Some(ref err) = res.error {
-                results_box = results_box.child(div().p(px(12.0)).child(state_banner(
-                    tokens,
-                    SemanticTone::Danger,
-                    format!("Query Error ({:?})", err.category),
-                    err.message.clone(),
-                    err.remediation.clone(),
-                )));
-            }
-
-            if let Some(first_set) = res.result_sets.first()
-                && !first_set.columns.is_empty()
-            {
-                let mut hdr = div()
-                    .flex()
-                    .h(px(28.0))
-                    .items_center()
-                    .bg(tokens.surface_raised)
-                    .border_b_1()
-                    .border_color(tokens.border);
-                for c in &first_set.columns {
-                    hdr = hdr.child(
-                        div()
-                            .w(px(160.0))
-                            .flex_shrink_0()
-                            .px(px(10.0))
-                            .border_r_1()
-                            .border_color(tokens.border_subtle)
-                            .text_size(px(11.5))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(tokens.text_primary)
-                            .child(c.name.clone()),
-                    );
-                }
-                results_box = results_box.child(hdr);
-
-                for (r_idx, row) in first_set.rows.iter().take(100).enumerate() {
-                    let mut r_el = div()
+        match tab.query_result {
+            Some(ref res) => {
+                results = results.child(metrics_bar(t, res));
+                if let Some(ref err) = res.error {
+                    let agent_label = self
+                        .vm
+                        .ask
+                        .resolved_agent()
+                        .map(|a| a.kind.label().to_string());
+                    let fix_message = match err.error_code {
+                        Some(ref code) => format!("SQLSTATE {code}: {}", err.message),
+                        None => err.message.clone(),
+                    };
+                    let mut card = div()
                         .flex()
-                        .h(px(26.0))
-                        .items_center()
-                        .bg(if r_idx % 2 == 0 {
-                            tokens.canvas
-                        } else {
-                            tokens.surface
-                        })
-                        .border_b_1()
-                        .border_color(tokens.border_subtle);
-                    for cell in &row.cells {
-                        r_el = r_el.child(
+                        .flex_col()
+                        .gap(px(8.0))
+                        .p(px(14.0))
+                        .rounded(px(radii::CONTAINER))
+                        .bg(t.danger_bg)
+                        .child(
                             div()
-                                .w(px(160.0))
-                                .flex_shrink_0()
-                                .px(px(10.0))
-                                .border_r_1()
-                                .border_color(tokens.border_subtle)
-                                .font_family("SF Mono")
-                                .text_size(px(11.5))
-                                .text_color(if cell.is_null() {
-                                    tokens.text_muted
-                                } else {
-                                    tokens.text_primary
-                                })
-                                .overflow_hidden()
-                                .whitespace_nowrap()
-                                .child(cell.display_truncated(30)),
+                                .flex()
+                                .flex_wrap()
+                                .items_center()
+                                .gap(px(8.0))
+                                .child(lucide(IconName::CircleAlert, 15.0, t.danger))
+                                .child(
+                                    div()
+                                        .text_size(px(type_scale::LABEL))
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(t.danger)
+                                        .child("Query failed"),
+                                )
+                                .child(status_pill(
+                                    t,
+                                    format!("{:?}", err.category),
+                                    SemanticTone::Danger,
+                                ))
+                                .children(err.error_code.clone().map(|code| {
+                                    div()
+                                        .font_family(type_scale::MONO_FAMILY)
+                                        .text_size(px(type_scale::CAPTION))
+                                        .text_color(t.danger)
+                                        .child(format!("SQLSTATE {code}"))
+                                })),
+                        )
+                        .child(
+                            div()
+                                .font_family(type_scale::MONO_FAMILY)
+                                .text_size(px(type_scale::CODE))
+                                .line_height(px(18.0))
+                                .text_color(t.danger)
+                                .child(err.message.clone()),
+                        )
+                        .children(err.detail.clone().map(|d| {
+                            div()
+                                .text_size(px(type_scale::SMALL))
+                                .text_color(t.danger)
+                                .child(d)
+                        }))
+                        .children(err.remediation.clone().map(|r| {
+                            div()
+                                .text_size(px(type_scale::SMALL))
+                                .text_color(t.danger)
+                                .child(format!("What to do: {r}"))
+                        }));
+                    if let Some(label) = agent_label {
+                        card = card.child(
+                            div().flex().pt(px(2.0)).child(
+                                action_button(
+                                    t,
+                                    ButtonTone::Primary,
+                                    Some(IconName::Sparkles),
+                                    format!("Fix with {label}"),
+                                    None,
+                                    false,
+                                )
+                                .id("sql-fix-with-agent")
+                                .on_click(cx.listener(
+                                    move |this, _, window, cx| {
+                                        let sql = this.sql_input.read(cx).value().to_string();
+                                        this.ask_agent_to_fix(sql, fix_message.clone(), window, cx);
+                                    },
+                                )),
+                            ),
                         );
                     }
-                    results_box = results_box.child(r_el);
+                    results = results.child(div().flex_shrink_0().p(px(12.0)).child(card));
+                }
+
+                match res.result_sets.first() {
+                    Some(set) if !set.columns.is_empty() => {
+                        let total_w = grid_width(set.columns.len());
+                        let mut hdr = grid_header_row(t);
+                        for col in &set.columns {
+                            hdr = hdr.child(grid_header_cell(t, &col.name, &col.type_name, None));
+                        }
+                        let mut body = div()
+                            .id("sql-results-y")
+                            .flex()
+                            .flex_col()
+                            .flex_1()
+                            .min_h_0()
+                            .overflow_y_scroll();
+                        if set.rows.is_empty() {
+                            body = body.child(
+                                div()
+                                    .px(px(14.0))
+                                    .py(px(20.0))
+                                    .text_size(px(type_scale::SMALL))
+                                    .text_color(t.text_secondary)
+                                    .child("The query returned 0 rows."),
+                            );
+                        }
+                        let row_h = self.vm.settings.density.row_height_pt();
+                        let hover = t.surface_hover;
+                        for (r_idx, row) in set.rows.iter().take(GRID_RENDER_CAP).enumerate() {
+                            let mut r_el = div()
+                                .flex()
+                                .flex_shrink_0()
+                                .items_center()
+                                .h(px(row_h))
+                                .border_b_1()
+                                .border_color(t.border_subtle)
+                                .hover(move |s| s.bg(hover))
+                                .child(grid_gutter(t, (r_idx + 1).to_string()));
+                            for cell in &row.cells {
+                                r_el = r_el.child(
+                                    grid_cell(t, is_numeric(cell)).child(grid_value(t, cell)),
+                                );
+                            }
+                            body = body.child(r_el);
+                        }
+                        results = results.child(
+                            div()
+                                .id("sql-results-x")
+                                .flex_1()
+                                .min_h_0()
+                                .overflow_x_scroll()
+                                .child(
+                                    div()
+                                        .w(px(total_w))
+                                        .h_full()
+                                        .flex()
+                                        .flex_col()
+                                        .child(hdr)
+                                        .child(body),
+                                ),
+                        );
+                        let mut notes = Vec::new();
+                        if set.rows.len() > GRID_RENDER_CAP {
+                            notes.push(format!(
+                                "Showing the first {GRID_RENDER_CAP} of {} rows received.",
+                                set.rows.len()
+                            ));
+                        }
+                        if res.result_sets.len() > 1 {
+                            notes.push(format!(
+                                "{} result sets returned; showing the first.",
+                                res.result_sets.len()
+                            ));
+                        }
+                        if !notes.is_empty() {
+                            results = results.child(
+                                div()
+                                    .flex_shrink_0()
+                                    .px(px(14.0))
+                                    .py(px(8.0))
+                                    .border_t_1()
+                                    .border_color(t.border_subtle)
+                                    .text_size(px(type_scale::CAPTION))
+                                    .text_color(t.text_secondary)
+                                    .child(notes.join(" ")),
+                            );
+                        }
+                    }
+                    _ if res.error.is_none() => {
+                        let affected = res
+                            .metrics
+                            .affected_rows
+                            .map(|n| format!("{n} row{} affected.", if n == 1 { "" } else { "s" }))
+                            .unwrap_or_else(|| {
+                                "Statement completed with no result set.".to_string()
+                            });
+                        results = results.child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(8.0))
+                                .px(px(14.0))
+                                .py(px(20.0))
+                                .text_size(px(type_scale::SMALL))
+                                .text_color(t.text_secondary)
+                                .child(lucide(IconName::CircleCheck, 14.0, t.success))
+                                .child(affected),
+                        );
+                    }
+                    _ => {}
                 }
             }
-        } else {
-            results_box = results_box.child(
-                div()
-                    .p(px(24.0))
-                    .text_size(px(12.0))
-                    .text_color(tokens.text_muted)
-                    .child("Press ⌘↩ to execute the statement under cursor and stream typed results here."),
-            );
+            None => {
+                let hint = |key: &'static str, text: &'static str| {
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.0))
+                        .child(keycap(t, key))
+                        .child(
+                            div()
+                                .text_size(px(type_scale::SMALL))
+                                .text_color(t.text_secondary)
+                                .child(text),
+                        )
+                };
+                results = results.child(
+                    div()
+                        .flex_1()
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .justify_center()
+                        .gap(px(10.0))
+                        .p(px(24.0))
+                        .child(lucide(
+                            if running {
+                                IconName::LoaderCircle
+                            } else {
+                                IconName::SquareTerminal
+                            },
+                            20.0,
+                            t.text_secondary,
+                        ))
+                        .child(
+                            div()
+                                .text_size(px(type_scale::LABEL))
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(t.text_primary)
+                                .child(if running {
+                                    "Running\u{2026}"
+                                } else {
+                                    "Results appear here"
+                                }),
+                        )
+                        .when(!running, |el| {
+                            el.child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(6.0))
+                                    .child(hint(
+                                        "\u{2318}\u{21a9}",
+                                        "Run the statement under the cursor",
+                                    ))
+                                    .child(hint("\u{21e7}\u{2318}\u{21a9}", "Run every statement"))
+                                    .child(hint(
+                                        "\u{2318}S",
+                                        "Save the draft locally; nothing is committed",
+                                    )),
+                            )
+                        }),
+                );
+            }
         }
 
-        container.child(results_box)
+        container.child(results)
     }
+}
+
+/// Label and tone for a finished query.
+fn result_status(res: &ds_engine::QueryExecutionResult) -> (String, SemanticTone) {
+    if res.error.is_some() || res.status == QueryStatus::Failed {
+        return ("\u{2715} Error".to_string(), SemanticTone::Danger);
+    }
+    match res.status {
+        QueryStatus::Cancelled => ("Cancelled".to_string(), SemanticTone::Neutral),
+        QueryStatus::PartialCapReached => {
+            ("Preview cap reached".to_string(), SemanticTone::Warning)
+        }
+        _ if res.metrics.preview_capped => {
+            ("Preview cap reached".to_string(), SemanticTone::Warning)
+        }
+        QueryStatus::Completed => ("\u{2713} Completed".to_string(), SemanticTone::Success),
+        other => (format!("{other:?}"), SemanticTone::Neutral),
+    }
+}
+
+/// Metrics bar above the results: status, rows, timing, affected rows, and cap notes.
+fn metrics_bar(t: &AstryxTokens, res: &ds_engine::QueryExecutionResult) -> impl IntoElement {
+    let (label, tone) = result_status(res);
+    let mut parts = vec![
+        format!(
+            "{} row{}",
+            res.metrics.rows_received,
+            if res.metrics.rows_received == 1 {
+                ""
+            } else {
+                "s"
+            }
+        ),
+        format!("{} ms", res.metrics.elapsed_ms),
+    ];
+    if let Some(n) = res.metrics.affected_rows {
+        parts.push(format!("{n} affected"));
+    }
+    if res.metrics.preview_capped {
+        parts.push("preview cap reached".to_string());
+    }
+    if !res.metrics.warnings.is_empty() {
+        parts.push(format!(
+            "{} warning{}",
+            res.metrics.warnings.len(),
+            if res.metrics.warnings.len() == 1 {
+                ""
+            } else {
+                "s"
+            }
+        ));
+    }
+    div()
+        .flex()
+        .flex_shrink_0()
+        .items_center()
+        .gap(px(10.0))
+        .h(px(36.0))
+        .px(px(14.0))
+        .border_b_1()
+        .border_color(t.border_subtle)
+        .child(status_pill(t, label, tone))
+        .child(
+            div()
+                .font_family(type_scale::MONO_FAMILY)
+                .text_size(px(type_scale::CAPTION))
+                .text_color(t.text_secondary)
+                .child(parts.join(" \u{00b7} ")),
+        )
 }
