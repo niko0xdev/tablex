@@ -907,62 +907,189 @@ impl StudioShell {
     }
 
     // -------------------------------------------------------------------------
-    // Sleek Unified macOS Titlebar
+    // Grok-style Ultra-Minimal Top TitleBar with Centered Pill Command Bar
     // -------------------------------------------------------------------------
     fn render_top_bar(&self, tokens: &AstryxTokens, cx: &mut Context<Self>) -> impl IntoElement {
-        let route = self.vm.route.unwrap_or(AppRoute::Workspace);
         let selected_prod = self
             .selected_profile()
             .is_some_and(|p| p.environment.is_production());
 
-        let nav_pill = |id: &'static str,
-                        label: &'static str,
+        TitleBar::new().child(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .w_full()
+                .pr(px(12.0))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.0))
+                        .child(div().size(px(8.0)).rounded_full().bg(tokens.accent))
+                        .child(
+                            div()
+                                .text_size(px(12.5))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(tokens.text_primary)
+                                .child("Database Studio"),
+                        )
+                        .child(
+                            div()
+                                .px(px(6.0))
+                                .py(px(1.0))
+                                .rounded_full()
+                                .bg(tokens.accent_secondary_bg)
+                                .border_1()
+                                .border_color(tokens.accent_secondary)
+                                .font_family("SF Mono")
+                                .text_size(px(9.5))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(tokens.accent_secondary)
+                                .child("NEON"),
+                        ),
+                )
+                .child(
+                    div()
+                        .id("spotlight-search-trigger")
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .w(px(340.0))
+                        .px(px(12.0))
+                        .py(px(4.0))
+                        .rounded_full()
+                        .bg(tokens.surface)
+                        .border_1()
+                        .border_color(tokens.border)
+                        .cursor_pointer()
+                        .hover(|s| s.border_color(tokens.accent).bg(tokens.surface_raised))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.vm.show_command_palette = !this.vm.show_command_palette;
+                            cx.notify();
+                        }))
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(8.0))
+                                .child(lucide(IconName::DatabaseSearch, 13.0, tokens.accent))
+                                .child(
+                                    div()
+                                        .text_size(px(11.5))
+                                        .text_color(tokens.text_muted)
+                                        .child("Jump to connection, table, or SQL..."),
+                                ),
+                        )
+                        .child(keycap(tokens, "⌘K")),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.0))
+                        .when(selected_prod, |el| {
+                            el.child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(5.0))
+                                    .px(px(9.0))
+                                    .py(px(3.0))
+                                    .rounded_full()
+                                    .bg(tokens.prod_bg)
+                                    .border_1()
+                                    .border_color(tokens.prod_border)
+                                    .text_size(px(10.5))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(tokens.prod_fg)
+                                    .child(lucide(IconName::ShieldAlert, 12.0, tokens.prod_fg))
+                                    .child("PROD · READ-ONLY"),
+                            )
+                        })
+                        .child(
+                            div()
+                                .id("new-conn-cta")
+                                .flex()
+                                .items_center()
+                                .gap(px(5.0))
+                                .px(px(11.0))
+                                .py(px(4.0))
+                                .rounded_full()
+                                .bg(tokens.accent)
+                                .hover(|s| s.bg(tokens.accent_hover))
+                                .cursor_pointer()
+                                .text_size(px(11.5))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(tokens.on_accent)
+                                .child(lucide(IconName::ServerPlus, 12.5, tokens.on_accent))
+                                .child("Connect")
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.vm.wizard = ConnectionWizardDraft::default();
+                                    this.vm.route = Some(AppRoute::NewConnection);
+                                    cx.notify();
+                                })),
+                        ),
+                ),
+        )
+    }
+
+    // -------------------------------------------------------------------------
+    // Muse-style Floating Vertical Activity Icon Rail (52pt)
+    // -------------------------------------------------------------------------
+    fn render_activity_rail(
+        &self,
+        tokens: &AstryxTokens,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let route = self.vm.route.unwrap_or(AppRoute::Workspace);
+        let next_theme = if tokens.is_dark {
+            ThemeMode::Light
+        } else {
+            ThemeMode::Dark
+        };
+
+        let rail_btn = |id: &'static str,
                         icon: IconName,
                         target: AppRoute,
+                        accent_color: gpui_kit::Hsla,
                         cx: &mut Context<Self>| {
             let active = route == target;
             div()
                 .id(id)
                 .flex()
                 .items_center()
-                .gap(px(5.0))
-                .px(px(9.0))
-                .py(px(4.0))
+                .justify_center()
+                .size(px(36.0))
                 .rounded(px(radii::MD))
                 .cursor_pointer()
                 .bg(if active {
-                    tokens.canvas
+                    tokens.selection
                 } else {
                     gpui_kit::transparent_black()
                 })
                 .border_1()
                 .border_color(if active {
-                    tokens.border
+                    accent_color
                 } else {
                     gpui_kit::transparent_black()
                 })
-                .hover(|s| s.bg(tokens.surface_hover))
-                .text_size(px(12.0))
-                .font_weight(if active {
-                    FontWeight::MEDIUM
-                } else {
-                    FontWeight::NORMAL
-                })
-                .text_color(if active {
-                    tokens.text_primary
-                } else {
-                    tokens.text_secondary
+                .hover(|s| {
+                    if active {
+                        s
+                    } else {
+                        s.bg(tokens.surface_hover)
+                    }
                 })
                 .child(lucide(
                     icon,
-                    13.0,
+                    16.0,
                     if active {
-                        tokens.accent
+                        accent_color
                     } else {
                         tokens.text_muted
                     },
                 ))
-                .child(label)
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.vm.route = Some(target);
                     if target == AppRoute::QueryHistory {
@@ -976,202 +1103,127 @@ impl StudioShell {
                 }))
         };
 
-        let next_theme = if tokens.is_dark {
-            ThemeMode::Light
-        } else {
-            ThemeMode::Dark
-        };
-
-        TitleBar::new().child(
-            div()
-                .flex()
-                .items_center()
-                .justify_between()
-                .w_full()
-                .pr(px(10.0))
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(6.0))
-                        .child(
-                            div()
-                                .id("toggle-sidebar-btn")
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .size(px(26.0))
-                                .rounded(px(radii::SM))
-                                .cursor_pointer()
-                                .hover(|s| s.bg(tokens.surface_hover))
-                                .child(lucide(
-                                    IconName::LayoutPanelLeft,
-                                    14.0,
-                                    tokens.text_secondary,
-                                ))
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.vm.show_sidebar = !this.vm.show_sidebar;
-                                    cx.notify();
-                                })),
-                        )
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap(px(6.0))
-                                .px(px(4.0))
-                                .child(lucide(IconName::Database, 14.0, tokens.accent))
-                                .child(
-                                    div()
-                                        .text_size(px(12.5))
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(tokens.text_primary)
-                                        .child("Database Studio"),
-                                ),
-                        )
-                        .child(div().w(px(1.0)).h(px(16.0)).bg(tokens.border).mx(px(4.0)))
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap(px(2.0))
-                                .p(px(2.0))
-                                .rounded(px(radii::MD))
-                                .bg(tokens.surface_raised)
-                                .child(nav_pill(
-                                    "nav-ws",
-                                    "Workspace",
-                                    IconName::Table2,
-                                    AppRoute::Workspace,
-                                    cx,
-                                ))
-                                .child(nav_pill(
-                                    "nav-cl",
-                                    "Cloud",
-                                    IconName::Cloud,
-                                    AppRoute::CloudAccounts,
-                                    cx,
-                                ))
-                                .child(nav_pill(
-                                    "nav-hi",
-                                    "History",
-                                    IconName::FileCode,
-                                    AppRoute::QueryHistory,
-                                    cx,
-                                ))
-                                .child(nav_pill(
-                                    "nav-dg",
-                                    "Diagnostics",
-                                    IconName::Activity,
-                                    AppRoute::Diagnostics,
-                                    cx,
-                                ))
-                                .child(nav_pill(
-                                    "nav-st",
-                                    "Settings",
-                                    IconName::Settings2,
-                                    AppRoute::Settings,
-                                    cx,
-                                )),
-                        ),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(8.0))
-                        .when(selected_prod, |el| {
-                            el.child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(5.0))
-                                    .px(px(8.0))
-                                    .py(px(3.0))
-                                    .rounded(px(radii::SM))
-                                    .bg(tokens.prod_bg)
-                                    .text_size(px(11.0))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(tokens.prod_fg)
-                                    .child(lucide(IconName::ShieldAlert, 12.0, tokens.prod_fg))
-                                    .child("PROD · READ-ONLY"),
-                            )
-                        })
-                        .child(
-                            div()
-                                .id("spotlight-search-trigger")
-                                .flex()
-                                .items_center()
-                                .gap(px(8.0))
-                                .px(px(10.0))
-                                .py(px(3.5))
-                                .rounded(px(radii::MD))
-                                .bg(tokens.canvas)
-                                .border_1()
-                                .border_color(tokens.border)
-                                .cursor_pointer()
-                                .hover(|s| s.border_color(tokens.accent))
-                                .child(lucide(IconName::DatabaseSearch, 12.5, tokens.text_muted))
-                                .child(
-                                    div()
-                                        .text_size(px(11.5))
-                                        .text_color(tokens.text_muted)
-                                        .child("Command Palette"),
-                                )
-                                .child(keycap(tokens, "⌘K"))
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.vm.show_command_palette = !this.vm.show_command_palette;
-                                    cx.notify();
-                                })),
-                        )
-                        .child(
-                            div()
-                                .id("new-conn-cta")
-                                .flex()
-                                .items_center()
-                                .gap(px(5.0))
-                                .px(px(10.0))
-                                .py(px(4.0))
-                                .rounded(px(radii::MD))
-                                .bg(tokens.accent)
-                                .hover(|s| s.bg(tokens.accent_hover))
-                                .cursor_pointer()
-                                .text_size(px(12.0))
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(tokens.on_accent)
-                                .child(lucide(IconName::ServerPlus, 13.0, tokens.on_accent))
-                                .child("New")
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.vm.wizard = ConnectionWizardDraft::default();
-                                    this.vm.route = Some(AppRoute::NewConnection);
-                                    cx.notify();
-                                })),
-                        )
-                        .child(
-                            div()
-                                .id("theme-quick-toggle")
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .size(px(26.0))
-                                .rounded(px(radii::SM))
-                                .cursor_pointer()
-                                .hover(|s| s.bg(tokens.surface_hover))
-                                .child(lucide(
-                                    if tokens.is_dark {
-                                        IconName::Sun
-                                    } else {
-                                        IconName::Moon
-                                    },
-                                    14.0,
-                                    tokens.text_secondary,
-                                ))
-                                .on_click(cx.listener(move |this, _, window, cx| {
-                                    this.apply_theme(next_theme, window, cx);
-                                })),
-                        ),
-                ),
-        )
+        div()
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_between()
+            .w(px(layout::RAIL_WIDTH_PT))
+            .flex_shrink_0()
+            .h_full()
+            .py(px(10.0))
+            .rounded(px(radii::LG))
+            .bg(tokens.rail)
+            .border_1()
+            .border_color(tokens.border_subtle)
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap(px(8.0))
+                    .child(rail_btn(
+                        "rail-ws",
+                        IconName::Table2,
+                        AppRoute::Workspace,
+                        tokens.accent,
+                        cx,
+                    ))
+                    .child(rail_btn(
+                        "rail-new",
+                        IconName::ServerPlus,
+                        AppRoute::NewConnection,
+                        tokens.success,
+                        cx,
+                    ))
+                    .child(rail_btn(
+                        "rail-cloud",
+                        IconName::Cloud,
+                        AppRoute::CloudAccounts,
+                        tokens.accent_secondary,
+                        cx,
+                    ))
+                    .child(rail_btn(
+                        "rail-hist",
+                        IconName::FileCode,
+                        AppRoute::QueryHistory,
+                        tokens.accent,
+                        cx,
+                    ))
+                    .child(rail_btn(
+                        "rail-diag",
+                        IconName::Activity,
+                        AppRoute::Diagnostics,
+                        tokens.warning,
+                        cx,
+                    )),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap(px(8.0))
+                    .child(
+                        div()
+                            .id("rail-toggle-sidebar")
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .size(px(36.0))
+                            .rounded(px(radii::MD))
+                            .cursor_pointer()
+                            .bg(if self.vm.show_sidebar {
+                                tokens.surface_raised
+                            } else {
+                                gpui_kit::transparent_black()
+                            })
+                            .hover(|s| s.bg(tokens.surface_hover))
+                            .child(lucide(
+                                IconName::LayoutPanelLeft,
+                                15.5,
+                                if self.vm.show_sidebar {
+                                    tokens.accent
+                                } else {
+                                    tokens.text_muted
+                                },
+                            ))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.vm.show_sidebar = !this.vm.show_sidebar;
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        div()
+                            .id("rail-theme-toggle")
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .size(px(36.0))
+                            .rounded(px(radii::MD))
+                            .cursor_pointer()
+                            .hover(|s| s.bg(tokens.surface_hover))
+                            .child(lucide(
+                                if tokens.is_dark {
+                                    IconName::Sun
+                                } else {
+                                    IconName::Moon
+                                },
+                                15.5,
+                                tokens.accent_secondary,
+                            ))
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.apply_theme(next_theme, window, cx);
+                            })),
+                    )
+                    .child(rail_btn(
+                        "rail-settings",
+                        IconName::Settings2,
+                        AppRoute::Settings,
+                        tokens.accent,
+                        cx,
+                    )),
+            )
     }
 
     // -------------------------------------------------------------------------
@@ -1539,8 +1591,10 @@ impl StudioShell {
             .w(px(layout::SIDEBAR_DEFAULT_PT))
             .flex_shrink_0()
             .h_full()
+            .rounded(px(radii::LG))
+            .overflow_hidden()
             .bg(tokens.surface)
-            .border_r_1()
+            .border_1()
             .border_color(tokens.border)
             .child(
                 div()
@@ -1623,48 +1677,55 @@ impl StudioShell {
     }
 
     // -------------------------------------------------------------------------
-    // Polished Welcome Hero (UI01)
+    // Grok-Inspired Centered Neon Welcome Stage (UI01)
     // -------------------------------------------------------------------------
     fn render_welcome(&self, tokens: &AstryxTokens, cx: &mut Context<Self>) -> impl IntoElement {
-        let action_tile =
-            |id: &'static str, icon: IconName, title: &'static str, desc: &'static str| {
-                div()
-                    .id(id)
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .gap(px(8.0))
-                    .p(px(16.0))
-                    .rounded(px(radii::LG))
-                    .bg(tokens.surface)
-                    .border_1()
-                    .border_color(tokens.border)
-                    .cursor_pointer()
-                    .hover(|s| s.bg(tokens.surface_raised).border_color(tokens.accent))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .size(px(32.0))
-                            .rounded(px(radii::MD))
-                            .bg(tokens.selection)
-                            .child(lucide(icon, 16.0, tokens.accent)),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(13.5))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(tokens.text_primary)
-                            .child(title),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(11.5))
-                            .text_color(tokens.text_secondary)
-                            .child(desc),
-                    )
-            };
+        let action_tile = |id: &'static str,
+                           icon: IconName,
+                           title: &'static str,
+                           desc: &'static str,
+                           glow: gpui_kit::Hsla,
+                           badge_bg: gpui_kit::Hsla| {
+            div()
+                .id(id)
+                .flex()
+                .flex_col()
+                .flex_1()
+                .gap(px(10.0))
+                .p(px(18.0))
+                .rounded(px(radii::LG))
+                .bg(tokens.surface_raised)
+                .border_1()
+                .border_color(tokens.border)
+                .border_t_2()
+                .cursor_pointer()
+                .hover(move |s| s.bg(tokens.surface_hover).border_color(glow))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .size(px(34.0))
+                        .rounded(px(radii::MD))
+                        .bg(badge_bg)
+                        .border_1()
+                        .border_color(glow)
+                        .child(lucide(icon, 16.5, glow)),
+                )
+                .child(
+                    div()
+                        .text_size(px(13.5))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(tokens.text_primary)
+                        .child(title),
+                )
+                .child(
+                    div()
+                        .text_size(px(11.5))
+                        .text_color(tokens.text_secondary)
+                        .child(desc),
+                )
+        };
 
         div()
             .id("welcome-scroll")
@@ -1673,63 +1734,118 @@ impl StudioShell {
             .items_center()
             .justify_center()
             .size_full()
-            .p(px(32.0))
-            .bg(tokens.canvas)
+            .p(px(36.0))
+            .bg(tokens.surface)
             .overflow_y_scroll()
             .child(
                 div()
                     .flex()
                     .flex_col()
+                    .items_center()
                     .w_full()
-                    .max_w(px(720.0))
-                    .gap(px(24.0))
+                    .max_w(px(740.0))
+                    .gap(px(26.0))
                     .child(
                         div()
                             .flex()
+                            .flex_col()
                             .items_center()
-                            .gap(px(14.0))
+                            .gap(px(12.0))
                             .child(
                                 div()
                                     .flex()
                                     .items_center()
                                     .justify_center()
-                                    .size(px(44.0))
-                                    .rounded(px(10.0))
+                                    .size(px(54.0))
+                                    .rounded(px(16.0))
                                     .bg(tokens.selection)
-                                    .border_1()
+                                    .border_2()
                                     .border_color(tokens.accent)
-                                    .child(lucide(IconName::Database, 22.0, tokens.accent)),
+                                    .child(lucide(IconName::Zap, 24.0, tokens.accent)),
                             )
                             .child(
                                 div()
+                                    .text_size(px(26.0))
+                                    .font_weight(FontWeight::BOLD)
+                                    .text_color(tokens.text_primary)
+                                    .child("Where are we querying today?"),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(13.0))
+                                    .text_color(tokens.text_secondary)
+                                    .child("Local-first Rust & GPUI workspace · PostgreSQL, MySQL, SQLite · AWS, GCP & Azure tunnels"),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .id("grok-hero-bar")
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .w_full()
+                            .h(px(50.0))
+                            .pl(px(18.0))
+                            .pr(px(8.0))
+                            .rounded_full()
+                            .bg(tokens.canvas)
+                            .border_1()
+                            .border_color(tokens.border)
+                            .cursor_pointer()
+                            .hover(|s| s.border_color(tokens.accent))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.vm.show_command_palette = true;
+                                cx.notify();
+                            }))
+                            .child(
+                                div()
                                     .flex()
-                                    .flex_col()
-                                    .gap(px(2.0))
-                                    .child(
-                                        div()
-                                            .text_size(px(22.0))
-                                            .font_weight(FontWeight::SEMIBOLD)
-                                            .text_color(tokens.text_primary)
-                                            .child("Database Studio"),
-                                    )
+                                    .items_center()
+                                    .gap(px(10.0))
+                                    .child(lucide(IconName::DatabaseSearch, 16.0, tokens.accent))
                                     .child(
                                         div()
                                             .text_size(px(13.0))
-                                            .text_color(tokens.text_secondary)
-                                            .child("Local-first, cloud-native macOS database workspace. Strict TLS, Keychain, zero telemetry."),
+                                            .text_color(tokens.text_muted)
+                                            .child("Search saved profiles, jump to a table, or start a new connection..."),
                                     ),
+                            )
+                            .child(
+                                div()
+                                    .id("grok-hero-cta")
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(6.0))
+                                    .px(px(14.0))
+                                    .py(px(7.0))
+                                    .rounded_full()
+                                    .bg(tokens.accent)
+                                    .hover(|s| s.bg(tokens.accent_hover))
+                                    .text_size(px(12.0))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(tokens.on_accent)
+                                    .child(lucide(IconName::ServerPlus, 13.0, tokens.on_accent))
+                                    .child("New Connection")
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.vm.wizard = ConnectionWizardDraft::default();
+                                        this.vm.route = Some(AppRoute::NewConnection);
+                                        cx.notify();
+                                    })),
                             ),
                     )
                     .child(
                         div()
                             .flex()
+                            .w_full()
                             .gap(px(12.0))
                             .child(
                                 action_tile(
                                     "tile-new-conn",
                                     IconName::ServerPlus,
-                                    "New Connection",
-                                    "PostgreSQL, MySQL, MariaDB, or SQLite over Direct, SSH, SOCKS5, or Cloud tunnels.",
+                                    "PostgreSQL & MySQL",
+                                    "Strict TLS VerifyFull, SSH, SOCKS5, Kubernetes, or Cloud tunnels.",
+                                    tokens.accent,
+                                    tokens.selection,
                                 )
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.vm.wizard = ConnectionWizardDraft::default();
@@ -1741,8 +1857,10 @@ impl StudioShell {
                                 action_tile(
                                     "tile-open-sqlite",
                                     IconName::Folder,
-                                    "Open SQLite File",
-                                    "Create or inspect a local .sqlite3 database instantly with zero setup.",
+                                    "Local SQLite",
+                                    "Open or create .sqlite3 files locally with zero configuration.",
+                                    tokens.accent_secondary,
+                                    tokens.accent_secondary_bg,
                                 )
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     if let Some(path) = rfd::FileDialog::new()
@@ -1766,8 +1884,10 @@ impl StudioShell {
                                 action_tile(
                                     "tile-cloud",
                                     IconName::Cloud,
-                                    "Cloud Accounts",
-                                    "AWS SSM / RDS IAM, GCP Cloud SQL / IAP, and Azure Bastion / Entra ID.",
+                                    "Cloud Identity & Tunnels",
+                                    "AWS SSM / RDS IAM, GCP Cloud SQL / IAP, Azure Bastion / Entra.",
+                                    tokens.success,
+                                    tokens.success_bg,
                                 )
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.vm.route = Some(AppRoute::CloudAccounts);
@@ -1778,33 +1898,16 @@ impl StudioShell {
                     .child(
                         div()
                             .flex()
-                            .items_center()
-                            .gap(px(10.0))
-                            .px(px(14.0))
-                            .py(px(10.0))
-                            .rounded(px(radii::MD))
-                            .bg(tokens.surface)
-                            .border_1()
-                            .border_color(tokens.border_subtle)
-                            .child(lucide(IconName::ShieldCheck, 16.0, tokens.success))
-                            .child(
-                                div()
-                                    .text_size(px(12.0))
-                                    .text_color(tokens.text_secondary)
-                                    .child("Production profiles default to enforced read-only mode, omit SQL from history, and never auto-connect on startup."),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .flex()
                             .flex_wrap()
                             .items_center()
-                            .gap(px(14.0))
-                            .child(div().flex().items_center().gap(px(6.0)).child(keycap(tokens, "⌘K")).child(div().text_size(px(11.5)).text_color(tokens.text_muted).child("Command Palette")))
-                            .child(div().flex().items_center().gap(px(6.0)).child(keycap(tokens, "⌘N")).child(div().text_size(px(11.5)).text_color(tokens.text_muted).child("New Connection")))
-                            .child(div().flex().items_center().gap(px(6.0)).child(keycap(tokens, "⌘T")).child(div().text_size(px(11.5)).text_color(tokens.text_muted).child("SQL Tab")))
-                            .child(div().flex().items_center().gap(px(6.0)).child(keycap(tokens, "⌘↩")).child(div().text_size(px(11.5)).text_color(tokens.text_muted).child("Run Statement")))
-                            .child(div().flex().items_center().gap(px(6.0)).child(keycap(tokens, "⌘S")).child(div().text_size(px(11.5)).text_color(tokens.text_muted).child("Save Draft Only"))),
+                            .justify_center()
+                            .gap(px(16.0))
+                            .pt(px(4.0))
+                            .child(div().flex().items_center().gap(px(6.0)).child(keycap(tokens, "⌘K")).child(div().text_size(px(11.5)).text_color(tokens.text_muted).child("Palette")))
+                            .child(div().flex().items_center().gap(px(6.0)).child(keycap(tokens, "⌘N")).child(div().text_size(px(11.5)).text_color(tokens.text_muted).child("Connect")))
+                            .child(div().flex().items_center().gap(px(6.0)).child(keycap(tokens, "⌘T")).child(div().text_size(px(11.5)).text_color(tokens.text_muted).child("SQL")))
+                            .child(div().flex().items_center().gap(px(6.0)).child(keycap(tokens, "⌘↩")).child(div().text_size(px(11.5)).text_color(tokens.text_muted).child("Run")))
+                            .child(div().flex().items_center().gap(px(6.0)).child(keycap(tokens, "⌘S")).child(div().text_size(px(11.5)).text_color(tokens.text_muted).child("Save Draft"))),
                     ),
             )
     }
@@ -4597,7 +4700,11 @@ impl Render for StudioShell {
                 .flex()
                 .flex_1()
                 .size_full()
+                .p(px(6.0))
+                .gap(px(6.0))
                 .overflow_hidden()
+                .bg(tokens.canvas)
+                .child(self.render_activity_rail(&tokens, cx))
                 .when(self.vm.show_sidebar, |el| {
                     el.child(self.render_sidebar(&tokens, cx))
                 })
@@ -4605,7 +4712,11 @@ impl Render for StudioShell {
                     div()
                         .flex_1()
                         .size_full()
+                        .rounded(px(radii::LG))
                         .overflow_hidden()
+                        .bg(tokens.surface)
+                        .border_1()
+                        .border_color(tokens.border)
                         .child(main_view),
                 ),
         )

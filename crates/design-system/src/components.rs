@@ -1,7 +1,7 @@
-//! Refined Astryx Native GPUI primitives for Database Studio.
+//! Grok × Muse Neon GPUI primitives for Database Studio.
 //!
 //! Accessibility rule: never rely on color alone — every status/environment indicator
-//! includes explicit text, shape/icon, and high-contrast borders.
+//! includes explicit text, shape/symbol, and luminous contrast borders.
 
 use ds_domain::{DiagnosticStageResult, Environment, StageOutcome, TypedValue};
 use gpui_kit::{Div, FontWeight, ParentElement as _, Styled as _, div, px};
@@ -12,6 +12,7 @@ use crate::tokens::{AstryxTokens, radii};
 pub enum SemanticTone {
     Neutral,
     Accent,
+    Violet,
     Success,
     Warning,
     Danger,
@@ -23,21 +24,21 @@ pub fn env_badge(tokens: &AstryxTokens, env: Environment) -> Div {
         Environment::Staging => (tokens.warning_bg, tokens.warning, tokens.warning, "◆ "),
         Environment::Dev => (tokens.selection, tokens.accent, tokens.accent, "● "),
         Environment::Local => (
-            tokens.surface_raised,
-            tokens.text_secondary,
-            tokens.border,
-            "○ ",
+            tokens.accent_secondary_bg,
+            tokens.accent_secondary,
+            tokens.accent_secondary,
+            "◇ ",
         ),
     };
     div()
         .flex_shrink_0()
-        .px(px(6.0))
+        .px(px(7.0))
         .py(px(1.5))
-        .rounded(px(radii::SM))
+        .rounded_full()
         .bg(bg)
         .border_1()
         .border_color(border)
-        .text_size(px(10.0))
+        .text_size(px(9.5))
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(fg)
         .child(format!("{prefix}{}", env.label()))
@@ -47,30 +48,35 @@ pub fn status_pill(tokens: &AstryxTokens, label: impl Into<String>, tone: Semant
     let (bg, fg, border) = match tone {
         SemanticTone::Neutral => (tokens.surface_raised, tokens.text_secondary, tokens.border),
         SemanticTone::Accent => (tokens.selection, tokens.accent, tokens.accent),
+        SemanticTone::Violet => (
+            tokens.accent_secondary_bg,
+            tokens.accent_secondary,
+            tokens.accent_secondary,
+        ),
         SemanticTone::Success => (tokens.success_bg, tokens.success, tokens.success),
         SemanticTone::Warning => (tokens.warning_bg, tokens.warning, tokens.warning),
         SemanticTone::Danger => (tokens.danger_bg, tokens.danger, tokens.danger),
     };
     div()
         .flex_shrink_0()
-        .px(px(7.0))
+        .px(px(8.0))
         .py(px(2.0))
-        .rounded(px(radii::SM))
+        .rounded_full()
         .bg(bg)
         .border_1()
         .border_color(border)
-        .text_size(px(10.5))
-        .font_weight(FontWeight::MEDIUM)
+        .text_size(px(10.0))
+        .font_weight(FontWeight::SEMIBOLD)
         .text_color(fg)
         .child(label.into())
 }
 
 pub fn section_header(tokens: &AstryxTokens, title: impl Into<String>) -> Div {
     div()
-        .text_size(px(10.5))
+        .text_size(px(10.0))
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(tokens.text_muted)
-        .py(px(3.0))
+        .py(px(2.0))
         .child(title.into().to_uppercase())
 }
 
@@ -84,17 +90,18 @@ pub fn keycap(tokens: &AstryxTokens, shortcut: impl Into<String>) -> Div {
         .border_1()
         .border_color(tokens.border)
         .font_family("SF Mono")
-        .text_size(px(10.5))
-        .text_color(tokens.text_secondary)
+        .text_size(px(10.0))
+        .text_color(tokens.accent)
         .child(shortcut.into())
 }
 
+/// Muse-style floating obsidian card with crisp hairline border.
 pub fn card_surface(tokens: &AstryxTokens) -> Div {
     div()
         .flex()
         .flex_col()
-        .gap(px(10.0))
-        .p(px(14.0))
+        .gap(px(12.0))
+        .p(px(16.0))
         .rounded(px(radii::LG))
         .bg(tokens.surface)
         .border_1()
@@ -111,6 +118,11 @@ pub fn state_banner(
     let (bg, fg, border) = match tone {
         SemanticTone::Neutral => (tokens.surface, tokens.text_primary, tokens.border),
         SemanticTone::Accent => (tokens.selection, tokens.accent, tokens.accent),
+        SemanticTone::Violet => (
+            tokens.accent_secondary_bg,
+            tokens.accent_secondary,
+            tokens.accent_secondary,
+        ),
         SemanticTone::Success => (tokens.success_bg, tokens.success, tokens.success),
         SemanticTone::Warning => (tokens.warning_bg, tokens.warning, tokens.warning),
         SemanticTone::Danger => (tokens.danger_bg, tokens.danger, tokens.danger),
@@ -120,9 +132,9 @@ pub fn state_banner(
         .flex()
         .flex_col()
         .gap(px(3.0))
-        .px(px(12.0))
-        .py(px(10.0))
-        .rounded(px(radii::MD))
+        .px(px(14.0))
+        .py(px(11.0))
+        .rounded(px(radii::LG))
         .bg(bg)
         .border_1()
         .border_color(border)
@@ -165,9 +177,9 @@ pub fn diagnostic_stage_row(tokens: &AstryxTokens, stage: &DiagnosticStageResult
         .flex()
         .flex_col()
         .gap(px(5.0))
-        .px(px(12.0))
-        .py(px(10.0))
-        .rounded(px(radii::MD))
+        .px(px(14.0))
+        .py(px(11.0))
+        .rounded(px(radii::LG))
         .bg(tokens.surface)
         .border_1()
         .border_color(tokens.border)
@@ -185,7 +197,7 @@ pub fn diagnostic_stage_row(tokens: &AstryxTokens, stage: &DiagnosticStageResult
                         .child(
                             div()
                                 .text_size(px(12.5))
-                                .font_weight(FontWeight::MEDIUM)
+                                .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(tokens.text_primary)
                                 .child(stage.title.clone()),
                         ),
@@ -194,7 +206,7 @@ pub fn diagnostic_stage_row(tokens: &AstryxTokens, stage: &DiagnosticStageResult
                     div()
                         .font_family("SF Mono")
                         .text_size(px(11.0))
-                        .text_color(tokens.text_muted)
+                        .text_color(tokens.accent)
                         .child(format!("{} ms", stage.duration_ms)),
                 ),
         )
@@ -238,7 +250,7 @@ pub fn cell_inspector_panel(tokens: &AstryxTokens, column_name: &str, value: &Ty
                 .child(status_pill(
                     tokens,
                     value.type_label(),
-                    SemanticTone::Neutral,
+                    SemanticTone::Violet,
                 )),
         )
         .child(

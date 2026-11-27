@@ -57,7 +57,7 @@ pub struct AppSettings {
 impl Default for AppSettings {
     fn default() -> Self {
         Self {
-            theme: ThemeMode::System,
+            theme: ThemeMode::Dark,
             density: UiDensity::Comfortable,
             reduced_motion: false,
             default_page_size: 100,
