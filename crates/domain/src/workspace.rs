@@ -2,6 +2,7 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use crate::ai::AiSettings;
 use crate::query::QueryStatus;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -52,6 +53,9 @@ pub struct AppSettings {
     pub persist_sql_drafts: bool,
     pub safe_csv_formula_guard: bool,
     pub strict_prod_readonly: bool,
+    /// Local agent preferences; absent in settings persisted before the AI integration.
+    #[serde(default)]
+    pub ai: AiSettings,
 }
 
 impl Default for AppSettings {
@@ -69,6 +73,7 @@ impl Default for AppSettings {
             persist_sql_drafts: true,
             safe_csv_formula_guard: true,
             strict_prod_readonly: true,
+            ai: AiSettings::default(),
         }
     }
 }

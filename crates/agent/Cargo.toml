@@ -1,0 +1,24 @@
+[package]
+name = "ds-agent"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Local agent CLI integration: detection, schema-only prompts, plan parsing, step policy, and sandboxed execution."
+
+[dependencies]
+ds-domain.workspace = true
+ds-db-core.workspace = true
+tokio.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+regex.workspace = true
+
+[dev-dependencies]
+ds-local-storage.workspace = true
+tempfile.workspace = true
+
+[lints]
+workspace = true

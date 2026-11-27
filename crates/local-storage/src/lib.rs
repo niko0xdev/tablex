@@ -615,4 +615,38 @@ mod tests {
             Some("SHA256:xyz")
         );
     }
+    #[test]
+    fn legacy_settings_without_ai_section_load_with_defaults() {
+        let dir = TempDir::new().unwrap();
+        let repo = LocalRepository::open_at(dir.path().join("state.sqlite3")).unwrap();
+
+        // Settings JSON exactly as persisted before the AI agent integration existed.
+        let legacy = r#"{"theme":"light","density":"compact","reduced_motion":true,
+            "default_page_size":200,"preview_row_cap":10000,"preview_byte_cap_mb":32,
+            "max_connections_per_profile":4,"max_active_profiles":20,
+            "history_retention_days":30,"persist_sql_drafts":true,
+            "safe_csv_formula_guard":true,"strict_prod_readonly":true}"#;
+        repo.lock()
+            .unwrap()
+            .execute(
+                "INSERT INTO app_settings (key, value_json, updated_at)
+                 VALUES ('app_settings', ?1, ?2)",
+                params![legacy, Utc::now().to_rfc3339()],
+            )
+            .unwrap();
+
+        let loaded = repo.load_settings().unwrap();
+        assert_eq!(loaded.default_page_size, 200);
+        assert!(loaded.reduced_motion);
+        assert_eq!(loaded.ai, ds_domain::AiSettings::default());
+
+        // Round-trip with a customised AI section.
+        let mut updated = loaded;
+        updated.ai.default_agent = Some(ds_domain::AgentKind::GeminiCli);
+        updated.ai.default_mode = ds_domain::AgentMode::Act;
+        updated.ai.share_result_rows = true;
+        updated.ai.timeout_secs = 90;
+        repo.save_settings(&updated).unwrap();
+        assert_eq!(repo.load_settings().unwrap().ai, updated.ai);
+    }
 }
