@@ -37,6 +37,33 @@ Verified on **2026-11-27** on Apple Silicon (`arm64`, Apple M1 Pro, 16 GiB RAM, 
    - State DB created at `~/Library/Application Support/dev.databasestudio.app/state.sqlite3` (`0600`)
    - Detected helpers: `ssh` (OpenSSH 10.2p1), `aws` (2.34.29), `session-manager-plugin` (1.2.814.0), `gcloud` (575.0.0), `az` (2.81.0); honestly reported `cloud-sql-proxy` and `kubectl` missing.
 
+## AI-first Redesign on Astryx Neutral (28/11/2026)
+
+Branch `feat/ai-first-astryx-ui`. Scope: ADR-014 (local agent CLI integration) and ADR-015 (AI-first IA on Astryx Neutral); specification in `design/DESIGN_SPEC.md` v2.0.
+
+| Area | Status | Evidence |
+|---|---|---|
+| `ds-agent` crate (detection, schema-only prompts, sandboxed non-interactive runs, plan parsing, read/write classification, Plan/Act/production policy) | Done | 38 unit and process tests (67-case SQL classification table, stub agents for stdin/argument/output-file runs, timeout, cleared environment, `0700` sandbox) |
+| Live agent → engine flow on real SQLite | Done for Claude Code, Codex CLI, OpenCode; Gemini CLI not signed in on this host | `cargo test -p ds-engine --test live_agent_e2e -- --ignored --nocapture` (and `DS_LIVE_AGENT=codex|opencode|gemini`): each agent planned from the schema only (the prompt is asserted to contain no row values), Database Studio executed the approved read, and the results matched the seeded data (London 300, Manchester 150, Bristol 40; the refunded order excluded). Gemini CLI 0.41.2 exited 41 with "Please set an Auth method", which the app surfaces as a sign-in remediation rather than a fabricated answer. |
+| Astryx Neutral tokens, Light and Dark | Done | `ds-design-system` contrast tests cover every text pair and the SQL syntax palette in both modes; they caught dark muted text at 4.46:1 on popovers, fixed to `#9A9A9A` |
+| AI-first shell: Ask home, threads, plan step cards, Review change dialog, `⌘K` search-or-ask, sidebar, toasts | Done | Offscreen renders below; `ds-desktop-ui` unit tests for agent resolution, thread review/busy state, thread titles, connection-string parsing, and diagnostics question privacy |
+| Data & SQL canvases, Connections, connection dialog, connection check, Activity, Settings › AI & agents | Done | Offscreen renders below |
+| Visual QA | Done (offscreen) | `cargo run -p ds-desktop-ui --features preview --example previews -- <dir>` renders 20 scenarios with GPUI's headless Metal renderer (light, dark, 900 × 600). Selected renders are committed under `design/previews/`. Two defects were found this way and fixed (inline result preview collapsing; `SF Mono` not installed system-wide, now `Menlo`). |
+
+Commands and results on this host (Apple Silicon, macOS, `rustc 1.100.0`):
+
+1. `cargo fmt --all -- --check` → **PASS**
+2. `cargo clippy --workspace --all-targets -- -D warnings` → **PASS**; `cargo clippy -p ds-desktop-ui --features preview --all-targets -- -D warnings` → **PASS**
+3. `cargo test --workspace` → **PASS** (88 passed, 0 failed, 2 ignored live tests)
+4. Live agent flow → **PASS** for Claude Code 2.1.296, Codex CLI 0.167.0, OpenCode 2.4.1 (see table)
+
+Known limitations and follow-ups:
+
+- Threads live for the session only. They are not persisted, because plans contain SQL text and production history policy (ADR-009) omits SQL; persistence needs a redaction design first.
+- Interactive GUI QA in a visible window (VoiceOver, IME, pointer flows) is still manual (AC12); screen capture of a live window was unavailable on this host without Screen Recording permission, so visual checks used the offscreen renderer.
+- Grid edits are refused in `ops.rs` (not only disabled in the UI) for read-only profiles and for production when `strict_prod_readonly` is on; the connection dialog also locks read-only on for production.
+- Deleting a saved connection does not yet remove its Keychain item (unchanged behaviour).
+
 ## Remaining External / Environment-Dependent Gates
 
 - **AC04 / AC05 / AC06 live cloud tests**: Require dedicated least-privilege AWS, GCP, and Azure test environments (no production credentials were used or fabricated).

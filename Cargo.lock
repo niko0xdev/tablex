@@ -1817,6 +1817,7 @@ dependencies = [
  "base64 0.23.1",
  "chrono",
  "csv",
+ "ds-agent",
  "ds-cloud",
  "ds-credential-store",
  "ds-db-core",

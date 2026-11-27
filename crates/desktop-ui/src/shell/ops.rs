@@ -349,6 +349,14 @@ impl StudioShell {
     }
 
     pub(super) fn stage_selected_cell_edit(&mut self, cx: &mut Context<Self>) {
+        if self.active_tab_is_read_only() {
+            self.vm.banner_error = Some((
+                "This connection is read-only, so edits cannot be staged or committed.".to_string(),
+                Some("Use a profile with write access if the change is intended.".to_string()),
+            ));
+            cx.notify();
+            return;
+        }
         let new_text = self.cell_edit_input.read(cx).value().to_string();
         let Some(tab) = self.active_tab_mut() else {
             return;
@@ -426,6 +434,14 @@ impl StudioShell {
     }
 
     pub(super) fn commit_active_pending_edits(&mut self, cx: &mut Context<Self>) {
+        if self.active_tab_is_read_only() {
+            self.vm.banner_error = Some((
+                "This connection is read-only, so edits cannot be staged or committed.".to_string(),
+                Some("Use a profile with write access if the change is intended.".to_string()),
+            ));
+            cx.notify();
+            return;
+        }
         let Some(tab) = self.active_tab().cloned() else {
             return;
         };
@@ -648,5 +664,18 @@ impl StudioShell {
         } else {
             cx.notify();
         }
+    }
+
+    /// True when the active tab's profile is read-only, or production under the strict
+    /// production read-only setting. Edits are refused here as well as disabled in the UI.
+    pub(super) fn active_tab_is_read_only(&self) -> bool {
+        let Some(tab) = self.active_tab() else {
+            return false;
+        };
+        self.vm.profiles.iter().any(|p| {
+            p.id == tab.profile_id
+                && (p.readonly
+                    || (p.environment.is_production() && self.vm.settings.strict_prod_readonly))
+        })
     }
 }
