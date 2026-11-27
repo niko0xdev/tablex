@@ -9,6 +9,7 @@
 //! (`surface`, `text_secondary`, `danger_bg`, …) and never raw hex values.
 
 use ds_domain::{ThemeMode, UiDensity};
+use gpui_kit::component::highlighter::{HighlightTheme, SyntaxColors};
 use gpui_kit::component::{Theme, ThemeMode as ComponentThemeMode};
 use gpui_kit::{App, BoxShadow, Hsla, Rgba, Window, point, px, rgb, rgba};
 
@@ -134,7 +135,7 @@ impl AstryxTokens {
             border_glow: rgb(0x6D9CFE).into(),
             text_primary: rgb(0xF5F5F5).into(),
             text_secondary: rgb(0xA3A3A3).into(),
-            text_muted: rgb(0x969696).into(),
+            text_muted: rgb(0x9A9A9A).into(),
             text_disabled: rgb(0x5C5C5C).into(),
             accent: rgb(0xF1F1F1).into(),
             accent_hover: rgb(0xFFFFFF).into(),
@@ -265,6 +266,55 @@ pub fn sync_gpui_component_theme(mode: ThemeMode, window: &mut Window, cx: &mut 
     theme.popover_foreground = tokens.text_primary;
     theme.radius = px(radii::ELEMENT);
     theme.radius_lg = px(radii::CONTAINER);
+
+    if let Some(highlight) = astryx_highlight_theme(&tokens, &theme.highlight_theme) {
+        theme.highlight_theme = std::sync::Arc::new(highlight);
+    }
+}
+
+fn hex(c: Hsla) -> String {
+    let rgba: Rgba = c.into();
+    format!(
+        "#{:02X}{:02X}{:02X}",
+        (rgba.r * 255.0).round() as u8,
+        (rgba.g * 255.0).round() as u8,
+        (rgba.b * 255.0).round() as u8
+    )
+}
+
+/// Applies the Astryx Neutral SQL syntax palette and editor colours on top of the
+/// component library's default highlight theme. Returns `None` if the palette cannot be
+/// expressed (the default theme then stays in place).
+fn astryx_highlight_theme(tokens: &AstryxTokens, base: &HighlightTheme) -> Option<HighlightTheme> {
+    let style = |c: Hsla| serde_json::json!({ "color": hex(c) });
+    let italic = |c: Hsla| serde_json::json!({ "color": hex(c), "font_style": "italic" });
+    let syntax = serde_json::json!({
+        "keyword": style(tokens.syntax_keyword),
+        "type": style(tokens.syntax_keyword),
+        "string": style(tokens.syntax_string),
+        "number": style(tokens.syntax_number),
+        "constant": style(tokens.syntax_number),
+        "boolean": style(tokens.syntax_number),
+        "function": style(tokens.syntax_function),
+        "comment": italic(tokens.syntax_comment),
+        "comment_doc": italic(tokens.syntax_comment),
+        "operator": style(tokens.syntax_comment),
+        "punctuation": style(tokens.syntax_comment),
+        "punctuation.bracket": style(tokens.syntax_comment),
+        "punctuation.delimiter": style(tokens.syntax_comment),
+        "variable": style(tokens.text_primary),
+        "property": style(tokens.text_primary),
+    });
+    let syntax: SyntaxColors = serde_json::from_value(syntax).ok()?;
+    let mut theme = base.clone();
+    theme.style.syntax = syntax;
+    theme.style.editor_background = Some(tokens.surface);
+    theme.style.editor_foreground = Some(tokens.text_primary);
+    theme.style.editor_active_line = Some(tokens.surface_hover);
+    theme.style.editor_line_number = Some(tokens.text_disabled);
+    theme.style.editor_active_line_number = Some(tokens.text_secondary);
+    theme.style.editor_gutter_background = Some(tokens.surface);
+    Some(theme)
 }
 
 pub mod spacing {
@@ -386,7 +436,7 @@ mod tests {
         for bg in [0x262626, 0x1B1B1B, 0x303030, 0x1F1F1F] {
             aa(0xF5F5F5, bg);
             aa(0xA3A3A3, bg);
-            aa(0x969696, bg);
+            aa(0x9A9A9A, bg);
         }
         aa(0x111111, 0xF1F1F1);
         aa(0x90CA90, 0x2B422B);
@@ -398,6 +448,16 @@ mod tests {
             aa(syn, 0x1F1F1F);
             aa(syn, 0x262626);
         }
+    }
+
+    #[test]
+    fn syntax_palette_applies_to_the_highlight_theme() {
+        let base = HighlightTheme::default_light();
+        let themed = astryx_highlight_theme(&AstryxTokens::light(), &base)
+            .expect("palette deserialises into SyntaxColors");
+        assert_ne!(themed.style.syntax, base.style.syntax);
+        assert_eq!(hex(AstryxTokens::light().syntax_keyword), "#6B187C");
+        assert_eq!(hex(AstryxTokens::dark().syntax_string), "#A4D6A3");
     }
 
     #[test]

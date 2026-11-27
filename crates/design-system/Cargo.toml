@@ -8,6 +8,7 @@ license.workspace = true
 [dependencies]
 ds-domain.workspace = true
 gpui-kit.workspace = true
+serde_json.workspace = true
 
 [lints]
 workspace = true
