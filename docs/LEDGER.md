@@ -37,6 +37,61 @@ Verified on **2026-11-27** on Apple Silicon (`arm64`, Apple M1 Pro, 16 GiB RAM, 
    - State DB created at `~/Library/Application Support/dev.databasestudio.app/state.sqlite3` (`0600`)
    - Detected helpers: `ssh` (OpenSSH 10.2p1), `aws` (2.34.29), `session-manager-plugin` (1.2.814.0), `gcloud` (575.0.0), `az` (2.81.0); honestly reported `cloud-sql-proxy` and `kubectl` missing.
 
+## AI-first Redesign on Astryx Neutral (28/11/2026)
+
+Branch `feat/ai-first-astryx-ui`. Scope: ADR-014 (local agent CLI integration) and ADR-015 (AI-first IA on Astryx Neutral); specification in `design/DESIGN_SPEC.md` v2.0.
+
+| Area | Status | Evidence |
+|---|---|---|
+| `ds-agent` crate (detection, schema-only prompts, sandboxed non-interactive runs, plan parsing, read/write classification, Plan/Act/production policy) | Done | 38 unit and process tests (67-case SQL classification table, stub agents for stdin/argument/output-file runs, timeout, cleared environment, `0700` sandbox) |
+| Live agent → engine flow on real SQLite | Done for Claude Code, Codex CLI, OpenCode; Gemini CLI not signed in on this host | `cargo test -p ds-engine --test live_agent_e2e -- --ignored --nocapture` (and `DS_LIVE_AGENT=codex|opencode|gemini`): each agent planned from the schema only (the prompt is asserted to contain no row values), Database Studio executed the approved read, and the results matched the seeded data (London 300, Manchester 150, Bristol 40; the refunded order excluded). Gemini CLI 0.41.2 exited 41 with "Please set an Auth method", which the app surfaces as a sign-in remediation rather than a fabricated answer. |
+| Astryx Neutral tokens, Light and Dark | Done | `ds-design-system` contrast tests cover every text pair and the SQL syntax palette in both modes; they caught dark muted text at 4.46:1 on popovers, fixed to `#9A9A9A` |
+| AI-first shell: Ask home, threads, plan step cards, Review change dialog, `⌘K` search-or-ask, sidebar, toasts | Done | Offscreen renders below; `ds-desktop-ui` unit tests for agent resolution, thread review/busy state, thread titles, connection-string parsing, and diagnostics question privacy |
+| Data & SQL canvases, Connections, connection dialog, connection check, Activity, Settings › AI & agents | Done | Offscreen renders below |
+| Visual QA | Done (offscreen) | `cargo run -p ds-desktop-ui --features preview --example previews -- <dir>` renders 20 scenarios with GPUI's headless Metal renderer (light, dark, 900 × 600). Selected renders are committed under `design/previews/`. Two defects were found this way and fixed (inline result preview collapsing; `SF Mono` not installed system-wide, now `Menlo`). |
+
+Commands and results on this host (Apple Silicon, macOS, `rustc 1.100.0`):
+
+1. `cargo fmt --all -- --check` → **PASS**
+2. `cargo clippy --workspace --all-targets -- -D warnings` → **PASS**; `cargo clippy -p ds-desktop-ui --features preview --all-targets -- -D warnings` → **PASS**
+3. `cargo test --workspace` → **PASS** (88 passed, 0 failed, 2 ignored live tests)
+4. Live agent flow → **PASS** for Claude Code 2.1.296, Codex CLI 0.167.0, OpenCode 2.4.1 (see table)
+5. `cargo build --release -p database-studio` → **PASS**; stripped binary **36 MB** (the bundle budget in ADR-012 should be re-measured with `packaging/macos/build_dmg.sh`); `database-studio --self-check` → **PASS**
+
+Known limitations and follow-ups:
+
+- Threads live for the session only. They are not persisted, because plans contain SQL text and production history policy (ADR-009) omits SQL; persistence needs a redaction design first.
+- Interactive GUI QA in a visible window (VoiceOver, IME, pointer flows) is still manual (AC12); screen capture of a live window was unavailable on this host without Screen Recording permission, so visual checks used the offscreen renderer.
+- Grid edits are refused in `ops.rs` (not only disabled in the UI) for read-only profiles and for production when `strict_prod_readonly` is on; the connection dialog also locks read-only on for production.
+- Deleting a saved connection now removes the Keychain items it owns (database password and any SSH or SOCKS5 secrets) through `ds_credential_store::delete_profile_secrets`; if Keychain removal fails, the connection is kept and the error is shown (`cargo test -p ds-credential-store`, `cargo test -p ds-engine --test e2e_acceptance`).
+
+### Canvas v2 parity (28/11/2026)
+
+The design canvas was redrawn for every page and dialog in light and dark; the gaps it showed were then implemented on this branch.
+
+| Area | What changed | Evidence |
+|---|---|---|
+| Stoppable planning, agent fallback | Planning shows the real table count and a Stop button that kills the agent's whole process group; a stopped turn reads "Stopped – nothing ran". An agent error offers "Use <other ready agent> instead". | `ds-agent` process tests (child processes killed, a cancelled handle never starts the agent) |
+| Review change | Facts row (kind, estimated rows, undo or policy). Row estimates come only from PostgreSQL `EXPLAIN (FORMAT JSON)` on a single data-changing statement and never run the write; other engines show "Not estimated". Destructive writes need the table name typed. Writes run in one transaction where the engine allows it, every statement of a step runs, and "rolled back" is shown only after a successful rollback. | `ds-agent` review tests; renders 16–20 |
+| Inline "Fix with agent" | The suggestion appears under the editor error as an explanation and a line diff; "Apply to editor" replaces the text only and refuses if the text changed meanwhile. | Render 27 |
+| `⌘K` palette | Tables and Saved SQL groups, keyboard selection, `⌘↵` asks in Act mode (production stays in Plan). | Render 28 |
+| Agent sign-in detection | Ready, Not installed, Not signed in, or Unknown sign-in, from local, non-secret checks only (Gemini CLI settings and environment, Codex CLI `auth.json` existence); Claude Code and OpenCode stay Ready as before. | `ds-agent` detection tests with temporary folders |
+| Activity | History records who ran each query (you or a named agent) and whether it read or wrote (schema version 2, older rows load with both unknown). Filters: All, Reads, Writes, Agent, Failed, Production. | `ds-local-storage` migration test; render 41 |
+| Connections | Connecting shows the real stage ("Opening SSH tunnel… 1 of 3"); an expired cloud sign-in shows the exact CLI command; deleting a connection removes its Keychain items. | Renders 43, 44, 48 |
+| Cloud picker dialog, Structure, pending changes | "Find a database in the cloud" is a dialog; Structure offers question chips and warns that MySQL commits DDL immediately (the editor asks for confirmation too); the pending-changes drawer says ⌘S never commits. | Renders 45–50 |
+
+Gates after merging both branches: `cargo fmt --all -- --check`, both `cargo clippy … -D warnings` runs, and `cargo test --workspace` → **PASS** (134 passed, 0 failed, 2 ignored live tests). The preview example renders 49 scenarios.
+
+Not done, by design or for want of engine support: "Sign in again" shows and copies the CLI command rather than running it; there is no Cancel while connecting (the orchestrator has no safe cancel); multi-hop routes report as one stage; the write transaction and its Cancel use the connection's shared session, so a query started in another tab at the same moment joins it (the same limit as grid edits).
+
+### Design parity check (28/11/2026)
+
+Every v2 canvas artboard and state was rendered locally (a small static renderer for the `.dc.html` files in headless Chrome) and compared side by side with the app's offscreen render of the same state, in light and dark. 68 pairs were brought to match in layout, spacing, radii, colours, type, icons, and copy, including the shared chrome (filled New thread button, white ⌘K pill, 44 pt title bar), Ask home and threads (syntax-coloured step SQL, right-aligned numeric results, compact follow-up composer), the Review change dialog, `⌘K`, the SQL editor, Data & SQL, Structure, Connections, Activity, Settings, and the connection, connection check, and cloud dialogs. A new `ds_design_system::syntax` module colours read-only SQL with the Astryx syntax palette.
+
+Intentional differences: real data replaces the canvas samples (for example "PostgreSQL" instead of "PostgreSQL 16", schema-derived suggestions, true row counts), and copy stays truthful where the canvas implied behaviour the engine does not have (no streamed row counts while running, no line number on errors that carry none, "Nothing runs from here" on blocked reviews).
+
+Gates after merging: `cargo fmt --all -- --check`, both `cargo clippy … -D warnings` runs, and `cargo test --workspace` → **PASS** (147 passed, 0 failed, 2 ignored live tests). The preview example renders 76 scenarios.
+
 ## Remaining External / Environment-Dependent Gates
 
 - **AC04 / AC05 / AC06 live cloud tests**: Require dedicated least-privilege AWS, GCP, and Azure test environments (no production credentials were used or fabricated).

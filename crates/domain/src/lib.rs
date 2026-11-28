@@ -2,6 +2,7 @@
 //!
 //! Architectural invariant: this crate MUST NOT depend on GPUI, cloud SDKs, or SQL drivers.
 
+pub mod ai;
 pub mod cloud;
 pub mod connection;
 pub mod error;
@@ -11,6 +12,7 @@ pub mod query;
 pub mod value;
 pub mod workspace;
 
+pub use ai::*;
 pub use cloud::*;
 pub use connection::*;
 pub use error::*;

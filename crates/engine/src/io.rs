@@ -103,6 +103,7 @@ impl ImportExportService {
             preview_row_cap: usize::MAX,
             preview_byte_cap: usize::MAX,
             timeout_secs: 3600,
+            source: None,
         };
 
         let sess = session.clone();
