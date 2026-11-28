@@ -2,8 +2,78 @@
 
 use super::data::action_button;
 use super::*;
-use ds_design_system::{ButtonTone, type_scale};
+use ds_design_system::{ButtonTone, chip, type_scale};
 use gpui_kit::Div;
+
+/// Second sentence of the DDL warning shown for engines whose DDL commits implicitly.
+const DDL_COMMIT_BODY: &str =
+    "ALTER and CREATE cannot be rolled back with the rest of a transaction.";
+
+/// MySQL and MariaDB end the open transaction before every DDL statement.
+fn ddl_commits_immediately(engine: EngineKind) -> bool {
+    matches!(engine, EngineKind::Mysql | EngineKind::MariaDb)
+}
+
+fn ddl_commit_title(engine: EngineKind) -> String {
+    format!("{} commits DDL immediately.", engine.display_name())
+}
+
+/// First keyword of a statement, skipping leading whitespace and comments.
+fn first_keyword(statement: &str) -> String {
+    let mut s = statement.trim_start();
+    loop {
+        if let Some(rest) = s.strip_prefix("--") {
+            s = rest
+                .split_once('\n')
+                .map(|(_, r)| r)
+                .unwrap_or("")
+                .trim_start();
+        } else if let Some(rest) = s.strip_prefix("/*") {
+            s = rest
+                .split_once("*/")
+                .map(|(_, r)| r)
+                .unwrap_or("")
+                .trim_start();
+        } else if let Some(rest) = s.strip_prefix('#') {
+            s = rest
+                .split_once('\n')
+                .map(|(_, r)| r)
+                .unwrap_or("")
+                .trim_start();
+        } else {
+            break;
+        }
+    }
+    s.split(|c: char| !c.is_ascii_alphabetic())
+        .next()
+        .unwrap_or("")
+        .to_ascii_uppercase()
+}
+
+/// True when any statement in `sql` is DDL (CREATE, ALTER, DROP, TRUNCATE, or RENAME).
+fn contains_ddl(engine: EngineKind, sql: &str) -> bool {
+    ds_db_core::split_statements(engine, sql).iter().any(|st| {
+        matches!(
+            first_keyword(&st.text).as_str(),
+            "CREATE" | "ALTER" | "DROP" | "TRUNCATE" | "RENAME"
+        )
+    })
+}
+
+/// The note added to the run confirmation when DDL is about to run on MySQL or MariaDB.
+pub(super) fn ddl_run_note(engine: EngineKind, sql: &str) -> Option<String> {
+    (ddl_commits_immediately(engine) && contains_ddl(engine, sql))
+        .then(|| format!("{} {DDL_COMMIT_BODY}", ddl_commit_title(engine)))
+}
+
+/// Suggested questions about one table, each started as a new thread.
+fn table_questions(namespace: &str, table: &str) -> [String; 3] {
+    [
+        format!("Who references {namespace}.{table}?"),
+        format!("Find duplicate rows in {namespace}.{table}"),
+        format!("Suggest missing indexes for {namespace}.{table}"),
+    ]
+}
 
 /// Card with a title, an optional count caption, and quiet rows below.
 fn titled_card(t: &AstryxTokens, title: &str, count: Option<usize>) -> Div {
@@ -60,6 +130,75 @@ fn mono(t: &AstryxTokens, text: impl Into<String>, primary: bool) -> Div {
 }
 
 impl StudioShell {
+    /// "Ask about this table": suggestion chips that each start a thread with that question.
+    fn render_ask_about_table(
+        &self,
+        t: &AstryxTokens,
+        pid: Uuid,
+        ns: &str,
+        table: &str,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let agent = self
+            .vm
+            .ask
+            .resolved_agent()
+            .map(|a| a.kind.label())
+            .unwrap_or("The agent");
+        let ai = &self.vm.settings.ai;
+        let privacy = if ai.share_result_rows {
+            format!(
+                "{agent} sees the schema, and up to {} result rows per step when it summarises.",
+                ai.result_row_limit
+            )
+        } else {
+            format!("{agent} sees the schema only. Rows stay on this Mac.")
+        };
+        let chips = div().flex().flex_wrap().gap(px(8.0)).children(
+            table_questions(ns, table)
+                .into_iter()
+                .enumerate()
+                .map(|(i, question)| {
+                    chip(t, question.clone(), false)
+                        .id(SharedString::from(format!("struct-ask-{i}")))
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.vm.selected_profile_id = Some(pid);
+                            this.start_new_thread(window, cx);
+                            this.submit_question(Some(question.clone()), window, cx);
+                        }))
+                }),
+        );
+        card_surface(t)
+            .gap(px(10.0))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(10.0))
+                    .child(lucide(IconName::Sparkles, 16.0, t.text_secondary))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(2.0))
+                            .child(
+                                div()
+                                    .text_size(px(type_scale::LABEL + 0.5))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(t.text_primary)
+                                    .child("Ask about this table"),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(type_scale::CAPTION))
+                                    .text_color(t.text_secondary)
+                                    .child(privacy),
+                            ),
+                    ),
+            )
+            .child(chips)
+    }
+
     pub(super) fn render_structure_tab(
         &self,
         tokens: &AstryxTokens,
@@ -162,7 +301,15 @@ impl StudioShell {
             );
         };
 
-        if let Some(ref warn) = meta.ddl_warning {
+        if ddl_commits_immediately(engine) {
+            content = content.child(state_banner(
+                t,
+                SemanticTone::Warning,
+                format!("△ {}", ddl_commit_title(engine)),
+                DDL_COMMIT_BODY,
+                Some("Commit data changes first, then run each schema change as its own reviewed step.".to_string()),
+            ));
+        } else if let Some(ref warn) = meta.ddl_warning {
             content = content.child(state_banner(
                 t,
                 SemanticTone::Warning,
@@ -171,6 +318,8 @@ impl StudioShell {
                 None,
             ));
         }
+
+        content = content.child(self.render_ask_about_table(t, pid, &ns, &table, cx));
 
         // Columns
         let mut cols_card = titled_card(t, "Columns", Some(meta.columns.len()));
@@ -342,5 +491,44 @@ impl StudioShell {
         );
 
         content
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{contains_ddl, ddl_run_note, first_keyword, table_questions};
+    use ds_domain::EngineKind;
+
+    #[test]
+    fn detects_ddl_after_comments_and_in_any_statement() {
+        assert_eq!(first_keyword("  -- note\n/* x */ alter table t"), "ALTER");
+        assert!(contains_ddl(
+            EngineKind::Mysql,
+            "SELECT 1; CREATE INDEX i ON t (a);"
+        ));
+        assert!(!contains_ddl(EngineKind::Mysql, "SELECT 'CREATE TABLE x'"));
+        assert!(!contains_ddl(
+            EngineKind::Mysql,
+            "UPDATE t SET a = 1 WHERE id = 2"
+        ));
+    }
+
+    #[test]
+    fn only_mysql_and_mariadb_get_the_implicit_commit_note() {
+        let note = ddl_run_note(EngineKind::Mysql, "ALTER TABLE t ADD c int").unwrap();
+        assert_eq!(
+            note,
+            "MySQL commits DDL immediately. ALTER and CREATE cannot be rolled back with the rest of a transaction."
+        );
+        assert!(ddl_run_note(EngineKind::MariaDb, "DROP TABLE t").is_some());
+        assert!(ddl_run_note(EngineKind::Postgres, "ALTER TABLE t ADD c int").is_none());
+        assert!(ddl_run_note(EngineKind::Mysql, "SELECT 1").is_none());
+    }
+
+    #[test]
+    fn table_questions_name_the_qualified_table() {
+        let q = table_questions("shop", "customers");
+        assert_eq!(q[0], "Who references shop.customers?");
+        assert!(q[2].contains("missing indexes"));
     }
 }

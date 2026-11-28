@@ -5,7 +5,9 @@
 //! - No plaintext disk fallback is ever performed when Keychain access fails.
 //! - Ephemeral secrets (when "Remember password" is unchecked) live only in zeroizing memory.
 
-use ds_domain::{AppError, AppResult, ErrorCategory, SecretStore, SecretString};
+use ds_domain::{
+    AppError, AppResult, ConnectionProfile, ErrorCategory, SecretStore, SecretString, TransportHop,
+};
 use std::collections::HashMap;
 use std::sync::RwLock;
 
@@ -163,9 +165,54 @@ impl SecretStore for KeychainSecretStore {
     }
 }
 
+/// Every secret handle a connection profile can own: the database credential (its saved
+/// reference, or the default handle derived from the profile ID) and any SSH or SOCKS5 secrets
+/// along its route. Duplicates are removed; order is stable.
+pub fn profile_secret_handles(profile: &ConnectionProfile) -> Vec<String> {
+    let mut handles = vec![profile.secret_handle()];
+    let default_handle = format!("profile:{}:db_auth", profile.id);
+    if !handles.contains(&default_handle) {
+        handles.push(default_handle);
+    }
+    for hop in &profile.transport.hops {
+        let refs: Vec<&Option<String>> = match hop {
+            TransportHop::Ssh {
+                passphrase_secret_ref,
+                password_secret_ref,
+                ..
+            } => vec![passphrase_secret_ref, password_secret_ref],
+            TransportHop::Socks5 {
+                password_secret_ref,
+                ..
+            } => vec![password_secret_ref],
+            _ => Vec::new(),
+        };
+        for handle in refs.into_iter().flatten() {
+            if !handles.contains(handle) {
+                handles.push(handle.clone());
+            }
+        }
+    }
+    handles
+}
+
+/// Removes every secret a connection profile owns, from the Keychain and the session memory.
+/// Missing items are not an error. Stops at the first failure so the caller can keep the
+/// profile (and retry) instead of leaving an orphaned Keychain item behind.
+pub fn delete_profile_secrets(
+    store: &dyn SecretStore,
+    profile: &ConnectionProfile,
+) -> AppResult<()> {
+    for handle in profile_secret_handles(profile) {
+        store.delete(&handle)?;
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ds_domain::{EngineKind, Environment};
 
     #[test]
     fn memory_secret_store_lifecycle_and_redaction() {
@@ -180,5 +227,65 @@ mod tests {
 
         store.delete("profile:1:db_auth").unwrap();
         assert!(store.get("profile:1:db_auth").unwrap().is_none());
+    }
+
+    #[test]
+    fn deleting_a_profile_removes_its_saved_secrets_only() {
+        let store = MemorySecretStore::new();
+        let mut profile = ConnectionProfile::new_network(
+            "orders-db",
+            EngineKind::Postgres,
+            "db.example.com",
+            5432,
+            "orders",
+            "app",
+            Environment::Staging,
+        );
+        profile.auth_secret_ref = Some(profile.secret_handle());
+        profile.transport.hops = vec![TransportHop::Ssh {
+            host: "bastion.example.com".into(),
+            port: 22,
+            username: "ubuntu".into(),
+            identity_file: None,
+            use_agent: true,
+            passphrase_secret_ref: Some("profile:ssh:passphrase".into()),
+            password_secret_ref: None,
+        }];
+        let other = ConnectionProfile::new_sqlite("local", "/tmp/a.sqlite3".into());
+
+        let secret = SecretString::new("pw");
+        store
+            .put_persistent(&profile.secret_handle(), &secret)
+            .unwrap();
+        store
+            .put_persistent("profile:ssh:passphrase", &secret)
+            .unwrap();
+        store
+            .put_persistent(&other.secret_handle(), &secret)
+            .unwrap();
+
+        assert_eq!(
+            profile_secret_handles(&profile),
+            vec![
+                profile.secret_handle(),
+                "profile:ssh:passphrase".to_string()
+            ]
+        );
+        delete_profile_secrets(&store, &profile).unwrap();
+        assert!(store.get(&profile.secret_handle()).unwrap().is_none());
+        assert!(store.get("profile:ssh:passphrase").unwrap().is_none());
+        assert!(store.get(&other.secret_handle()).unwrap().is_some());
+
+        // Deleting again is not an error: nothing is left to remove.
+        delete_profile_secrets(&store, &profile).unwrap();
+    }
+
+    #[test]
+    fn a_custom_secret_reference_also_clears_the_default_handle() {
+        let mut profile = ConnectionProfile::new_sqlite("local", "/tmp/a.sqlite3".into());
+        profile.auth_secret_ref = Some("custom:handle".into());
+        let handles = profile_secret_handles(&profile);
+        assert_eq!(handles[0], "custom:handle");
+        assert_eq!(handles[1], format!("profile:{}:db_auth", profile.id));
     }
 }

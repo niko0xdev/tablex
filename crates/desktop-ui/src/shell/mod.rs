@@ -41,6 +41,7 @@ mod agent_ops;
 mod ask;
 mod chrome;
 mod cloud;
+mod cloud_picker;
 mod connect;
 mod data;
 mod diagnostics;
@@ -50,6 +51,8 @@ mod ops;
 mod palette;
 #[cfg(feature = "preview")]
 pub mod preview;
+#[cfg(feature = "preview")]
+mod preview_data;
 mod schema;
 mod settings;
 
@@ -415,6 +418,7 @@ impl Render for StudioShell {
                 turn_id,
                 step,
             }) => Some(self.render_review_dialog(t, thread_id, turn_id, step, cx)),
+            Some(ModalKind::CloudPicker) => Some(self.render_cloud_picker(t, cx)),
             None => None,
         };
         let show_sidebar = self.sidebar_visible(window);

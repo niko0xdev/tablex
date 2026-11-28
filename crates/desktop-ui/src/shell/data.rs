@@ -167,6 +167,9 @@ pub(super) fn grid_value(t: &AstryxTokens, v: &TypedValue) -> Div {
 
 /// Soft button with an optional leading icon and a trailing shortcut hint, following the
 /// `soft_button` tones. Callers add `.id()` and, when enabled, `.on_click()`.
+/// Shown beside the commit actions: the draft shortcut never writes to the database.
+const SAVE_IS_NOT_COMMIT: &str = "⌘S saves drafts only – it never commits.";
+
 pub(super) fn action_button(
     t: &AstryxTokens,
     tone: ButtonTone,
@@ -1170,14 +1173,14 @@ impl StudioShell {
                     .child(
                         div()
                             .flex()
-                            .items_center()
-                            .justify_between()
-                            .gap(px(10.0))
+                            .flex_col()
+                            .gap(px(8.0))
                             .child(
                                 div()
                                     .flex()
                                     .items_center()
                                     .gap(px(8.0))
+                                    .min_w_0()
                                     .child(
                                         div()
                                             .text_size(px(type_scale::LABEL))
@@ -1190,15 +1193,26 @@ impl StudioShell {
                                         div()
                                             .text_size(px(type_scale::SMALL))
                                             .text_color(t.text_secondary)
+                                            .min_w_0()
+                                            .overflow_hidden()
+                                            .whitespace_nowrap()
+                                            .text_ellipsis()
                                             .child("Staged locally, not committed. Parameterised SQL below."),
                                     ),
                             )
                             .child(
                                 div()
                                     .flex()
-                                    .flex_shrink_0()
                                     .items_center()
                                     .gap(px(6.0))
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .text_size(px(type_scale::CAPTION))
+                                            .text_color(t.text_secondary)
+                                            .child(SAVE_IS_NOT_COMMIT),
+                                    )
                                     .child(
                                         action_button(t, ButtonTone::Ghost, Some(IconName::Undo2), "Undo last", None, false)
                                             .id("pending-undo")

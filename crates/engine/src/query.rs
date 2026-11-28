@@ -5,7 +5,7 @@ use chrono::Utc;
 use ds_db_core::{split_statements, statement_at_cursor, statement_hash};
 use ds_domain::{
     AppError, AppResult, ColumnMeta, ConnectionProfile, DatabaseSession, ErrorCategory,
-    ExecuteOptions, QueryEvent, QueryHistoryEntry, QueryMetrics, QueryStatus, Row,
+    ExecuteOptions, QueryAccess, QueryEvent, QueryHistoryEntry, QueryMetrics, QueryStatus, Row,
 };
 use ds_local_storage::LocalRepository;
 use std::sync::Arc;
@@ -30,6 +30,19 @@ pub struct QueryExecutionResult {
 
 pub struct QueryService {
     repo: Arc<LocalRepository>,
+}
+
+/// Read when every statement only reads; otherwise Write. Uses the same conservative
+/// classifier as agent plan steps, so anything it cannot prove read-only counts as a write.
+pub fn classify_statements(statements: &[String]) -> QueryAccess {
+    let any_write = statements
+        .iter()
+        .any(|s| ds_agent::classify_sql_access(s) == ds_agent::StepAccess::Write);
+    if any_write || statements.is_empty() {
+        QueryAccess::Write
+    } else {
+        QueryAccess::Read
+    }
 }
 
 impl QueryService {
@@ -191,6 +204,8 @@ impl QueryService {
                 None
             },
             favourite: false,
+            source: options.source,
+            access: Some(classify_statements(&statements)),
         };
         let _ = self.repo.record_history(&entry);
 
@@ -238,5 +253,32 @@ impl QueryService {
             }
         };
         Ok(format!("{prefix} {sql}"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::classify_statements;
+    use ds_domain::QueryAccess;
+
+    fn stmts(list: &[&str]) -> Vec<String> {
+        list.iter().map(|s| (*s).to_string()).collect()
+    }
+
+    #[test]
+    fn history_access_is_read_only_when_every_statement_reads() {
+        assert_eq!(
+            classify_statements(&stmts(&["SELECT 1", "SELECT count(*) FROM orders"])),
+            QueryAccess::Read
+        );
+        assert_eq!(
+            classify_statements(&stmts(&["SELECT 1", "UPDATE orders SET total = 0"])),
+            QueryAccess::Write
+        );
+        assert_eq!(
+            classify_statements(&stmts(&["ALTER TABLE orders ADD COLUMN note text"])),
+            QueryAccess::Write
+        );
+        assert_eq!(classify_statements(&[]), QueryAccess::Write);
     }
 }

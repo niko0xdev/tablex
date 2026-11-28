@@ -18,7 +18,7 @@ use std::sync::Mutex;
 use uuid::Uuid;
 
 pub const DEFAULT_BUNDLE_ID: &str = "dev.databasestudio.app";
-const CURRENT_SCHEMA_VERSION: i64 = 1;
+const CURRENT_SCHEMA_VERSION: i64 = 2;
 
 pub fn default_state_path(bundle_id: &str) -> PathBuf {
     if let Some(home) = directories::UserDirs::new().map(|u| u.home_dir().to_path_buf()) {
@@ -228,8 +228,9 @@ impl LocalRepository {
         conn.execute(
             "INSERT INTO query_history (
                 id, profile_id, profile_name, executed_at, duration_ms,
-                status, rows_count, statement_hash, sql_text, favourite
-             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                status, rows_count, statement_hash, sql_text, favourite,
+                source, access
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
             params![
                 entry.id.to_string(),
                 entry.profile_id.to_string(),
@@ -241,6 +242,16 @@ impl LocalRepository {
                 entry.statement_hash,
                 entry.sql_text,
                 if entry.favourite { 1 } else { 0 },
+                entry
+                    .source
+                    .map(|v| serde_json::to_string(&v))
+                    .transpose()
+                    .map_err(map_serde_err)?,
+                entry
+                    .access
+                    .map(|v| serde_json::to_string(&v))
+                    .transpose()
+                    .map_err(map_serde_err)?,
             ],
         )
         .map_err(map_sql_err)?;
@@ -256,7 +267,8 @@ impl LocalRepository {
         let conn = self.lock()?;
         let mut sql = String::from(
             "SELECT id, profile_id, profile_name, executed_at, duration_ms,
-                    status, rows_count, statement_hash, sql_text, favourite
+                    status, rows_count, statement_hash, sql_text, favourite,
+                    source, access
              FROM query_history WHERE 1=1",
         );
         let mut bound: Vec<String> = Vec::new();
@@ -298,6 +310,13 @@ impl LocalRepository {
                     statement_hash: row.get(7)?,
                     sql_text: row.get(8)?,
                     favourite: row.get::<_, i64>(9)? != 0,
+                    // Unknown or unreadable values load as "not recorded" rather than a guess.
+                    source: row
+                        .get::<_, Option<String>>(10)?
+                        .and_then(|s| serde_json::from_str(&s).ok()),
+                    access: row
+                        .get::<_, Option<String>>(11)?
+                        .and_then(|s| serde_json::from_str(&s).ok()),
                 })
             })
             .map_err(map_sql_err)?;
@@ -520,6 +539,19 @@ fn run_migrations(conn: &mut Connection, db_path: &Path) -> AppResult<()> {
         )
         .map_err(map_sql_err)?;
     }
+    if current < 2 {
+        // Who ran each query and whether it read or wrote. Older rows keep NULL ("not recorded").
+        tx.execute_batch(
+            "ALTER TABLE query_history ADD COLUMN source TEXT;
+             ALTER TABLE query_history ADD COLUMN access TEXT;",
+        )
+        .map_err(map_sql_err)?;
+        tx.execute(
+            "INSERT INTO schema_migrations (version, applied_at) VALUES (?1, ?2)",
+            params![2i64, Utc::now().to_rfc3339()],
+        )
+        .map_err(map_sql_err)?;
+    }
 
     tx.commit().map_err(map_sql_err)?;
     Ok(())
@@ -536,7 +568,7 @@ fn map_serde_err(err: serde_json::Error) -> AppError {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ds_domain::{EngineKind, Environment, TabKind};
+    use ds_domain::{EngineKind, Environment, QueryAccess, QuerySource, TabKind};
     use tempfile::TempDir;
 
     #[test]
@@ -579,9 +611,14 @@ mod tests {
             statement_hash: "abc123".to_string(),
             sql_text: None, // prod policy
             favourite: false,
+            source: Some(QuerySource::Agent(ds_domain::AgentKind::ClaudeCode)),
+            access: Some(QueryAccess::Read),
         };
         repo.record_history(&h).unwrap();
-        assert_eq!(repo.list_history(Some(p.id), None, 50).unwrap().len(), 1);
+        let listed = repo.list_history(Some(p.id), None, 50).unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].source, h.source);
+        assert_eq!(listed[0].access, Some(QueryAccess::Read));
         assert_eq!(repo.purge_all_history().unwrap(), 1);
 
         // Drafts & purge
@@ -648,5 +685,36 @@ mod tests {
         updated.ai.timeout_secs = 90;
         repo.save_settings(&updated).unwrap();
         assert_eq!(repo.load_settings().unwrap().ai, updated.ai);
+    }
+
+    #[test]
+    fn v1_history_rows_load_after_migration_without_source_or_access() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("state.sqlite3");
+        {
+            // A database exactly as schema version 1 left it, with one recorded query.
+            let conn = Connection::open(&path).unwrap();
+            conn.execute_batch(
+                "CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL);
+                 INSERT INTO schema_migrations VALUES (1, '2026-11-01T00:00:00Z');
+                 CREATE TABLE query_history (
+                    id TEXT PRIMARY KEY, profile_id TEXT NOT NULL, profile_name TEXT NOT NULL,
+                    executed_at TEXT NOT NULL, duration_ms INTEGER NOT NULL, status TEXT NOT NULL,
+                    rows_count INTEGER, statement_hash TEXT NOT NULL, sql_text TEXT,
+                    favourite INTEGER NOT NULL DEFAULT 0);
+                 INSERT INTO query_history VALUES (
+                    '00000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-000000000002',
+                    'orders-db', '2026-11-27T14:05:00+00:00', 42, '\"completed\"', 7, 'abc',
+                    'SELECT 1', 0);",
+            )
+            .unwrap();
+        }
+        let repo = LocalRepository::open_at(path.clone()).unwrap();
+        let rows = repo.list_history(None, None, 10).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].sql_text.as_deref(), Some("SELECT 1"));
+        assert_eq!(rows[0].source, None);
+        assert_eq!(rows[0].access, None);
+        assert!(path.with_extension("sqlite3.bak.v1").exists());
     }
 }

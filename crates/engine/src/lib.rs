@@ -16,7 +16,7 @@ pub use query::{QueryExecutionResult, QueryService};
 use ds_cloud::CloudRegistry;
 use ds_credential_store::KeychainSecretStore;
 use ds_db_drivers::DriverRegistry;
-use ds_domain::{AppResult, SecretStore, TransportProvider};
+use ds_domain::{AppResult, ConnectionProfile, SecretStore, TransportProvider};
 use ds_local_storage::{DEFAULT_BUNDLE_ID, LocalRepository};
 use ds_transport::{DefaultToolchainSupervisor, DefaultTransportProvider};
 use std::sync::Arc;
@@ -73,6 +73,16 @@ impl AppServices {
             grid,
             io,
         })
+    }
+
+    /// Deletes a saved connection: disconnects it, removes the secrets it owns from the
+    /// Keychain and session memory, then removes the profile. When a secret cannot be removed
+    /// the profile is kept, so no Keychain item is left without a connection that names it.
+    pub async fn delete_profile(&self, profile: &ConnectionProfile) -> AppResult<()> {
+        let _ = self.orchestrator.disconnect(profile.id).await;
+        self.metadata.invalidate_profile(profile.id).await;
+        ds_credential_store::delete_profile_secrets(self.secrets.as_ref(), profile)?;
+        self.repo.delete_profile(profile.id)
     }
 
     /// Cleanly disconnects all active sessions and terminates all owned helper subprocesses.

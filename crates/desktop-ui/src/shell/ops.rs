@@ -26,67 +26,92 @@ impl StudioShell {
 
     pub(super) fn connect_profile(&mut self, profile: ConnectionProfile, cx: &mut Context<Self>) {
         let pid = profile.id;
+        if self.vm.connecting.contains_key(&pid) {
+            return;
+        }
         self.vm.selected_profile_id = Some(pid);
         self.vm.banner_error = None;
         self.vm.banner_info = Some(format!("Connecting to '{}'...", profile.name));
+        self.vm.connecting.insert(pid, None);
         cx.notify();
 
         let services = self.services.clone();
         let handle = self.tokio.clone();
         cx.spawn(async move |this, cx| {
-            let res = handle
-                .spawn(async move {
-                    let conn = services
-                        .orchestrator
-                        .connect_profile(&profile, None)
-                        .await?;
-                    let namespaces = services
+            // Stage reports arrive on this channel while the tokio task connects.
+            let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+            let task = handle.spawn(async move {
+                let stage_tx = tx.clone();
+                let report = move |p: ds_domain::ConnectProgress| {
+                    let _ = stage_tx.send(p);
+                };
+                let conn = services
+                    .orchestrator
+                    .connect_profile_with_progress(&profile, None, &report)
+                    .await?;
+                // Connected; the schema list is read next. It is not one of the counted stages.
+                let _ = tx.send(ds_domain::ConnectProgress {
+                    index: 0,
+                    total: 0,
+                    label: "Reading the schema list".to_string(),
+                });
+                drop(tx);
+                let namespaces = services
+                    .metadata
+                    .list_namespaces(pid, conn.generation, &conn.session, true)
+                    .await?;
+                let mut first_objs = Vec::new();
+                let first_ns = namespaces
+                    .iter()
+                    .find(|n| !n.is_system)
+                    .or_else(|| namespaces.first())
+                    .map(|n| n.name.clone());
+                if let Some(ref ns) = first_ns {
+                    first_objs = services
                         .metadata
-                        .list_namespaces(pid, conn.generation, &conn.session, true)
-                        .await?;
-                    let mut first_objs = Vec::new();
-                    let first_ns = namespaces
-                        .iter()
-                        .find(|n| !n.is_system)
-                        .or_else(|| namespaces.first())
-                        .map(|n| n.name.clone());
-                    if let Some(ref ns) = first_ns {
-                        first_objs = services
-                            .metadata
-                            .list_objects(pid, conn.generation, ns, &conn.session, true)
-                            .await
-                            .unwrap_or_default();
+                        .list_objects(pid, conn.generation, ns, &conn.session, true)
+                        .await
+                        .unwrap_or_default();
+                }
+                Ok::<_, ds_domain::AppError>((conn, namespaces, first_ns, first_objs))
+            });
+            while let Some(progress) = rx.recv().await {
+                let _ = this.update(cx, |this, cx| {
+                    if let Some(slot) = this.vm.connecting.get_mut(&pid) {
+                        *slot = Some(progress);
+                        cx.notify();
                     }
-                    Ok::<_, ds_domain::AppError>((conn, namespaces, first_ns, first_objs))
-                })
-                .await;
+                });
+            }
+            let res = task.await;
 
-            let _ = this.update(cx, |this, cx| match res {
-                Ok(Ok((conn, namespaces, first_ns, first_objs))) => {
-                    if !this.vm.active_profile_ids.contains(&pid) {
-                        this.vm.active_profile_ids.push(pid);
+            let _ = this.update(cx, |this, cx| {
+                this.vm.connecting.remove(&pid);
+                match res {
+                    Ok(Ok((conn, namespaces, first_ns, first_objs))) => {
+                        if !this.vm.active_profile_ids.contains(&pid) {
+                            this.vm.active_profile_ids.push(pid);
+                        }
+                        this.vm.explorer.namespaces.insert(pid, namespaces);
+                        if let Some(ns) = first_ns {
+                            this.vm.explorer.objects.insert((pid, ns), first_objs);
+                        }
+                        this.vm.banner_info = Some(format!(
+                            "Connected to '{}' ({:?})",
+                            conn.profile.name, conn.readonly_enforcement
+                        ));
+                        this.vm.route = Some(AppRoute::Workspace);
                     }
-                    this.vm.explorer.namespaces.insert(pid, namespaces);
-                    if let Some(ns) = first_ns {
-                        this.vm.explorer.objects.insert((pid, ns), first_objs);
+                    Ok(Err(e)) => {
+                        this.vm.banner_info = None;
+                        this.vm.banner_error = Some((e.message, e.remediation.or(e.detail)));
                     }
-                    this.vm.banner_info = Some(format!(
-                        "Connected to '{}' ({:?})",
-                        conn.profile.name, conn.readonly_enforcement
-                    ));
-                    this.vm.route = Some(AppRoute::Workspace);
-                    cx.notify();
+                    Err(e) => {
+                        this.vm.banner_info = None;
+                        this.vm.banner_error = Some((format!("Connection task failed: {e}"), None));
+                    }
                 }
-                Ok(Err(e)) => {
-                    this.vm.banner_info = None;
-                    this.vm.banner_error = Some((e.message, e.remediation.or(e.detail)));
-                    cx.notify();
-                }
-                Err(e) => {
-                    this.vm.banner_info = None;
-                    this.vm.banner_error = Some((format!("Connection task failed: {e}"), None));
-                    cx.notify();
-                }
+                cx.notify();
             });
         })
         .detach();
@@ -107,6 +132,52 @@ impl StudioShell {
                 this.vm.explorer.namespaces.remove(&pid);
                 this.vm.banner_info =
                     Some("Disconnected cleanly; tunnels & sessions released.".to_string());
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Deletes a saved connection with its Keychain secrets. If a secret cannot be removed the
+    /// profile is kept and the error is shown, so nothing is orphaned in the Keychain.
+    pub(super) fn delete_profile(&mut self, profile: ConnectionProfile, cx: &mut Context<Self>) {
+        let pid = profile.id;
+        let services = self.services.clone();
+        let handle = self.tokio.clone();
+        cx.spawn(async move |this, cx| {
+            let name = profile.name.clone();
+            let res = handle
+                .spawn(async move { services.delete_profile(&profile).await })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                match res {
+                    Ok(Ok(())) => {
+                        this.vm.active_profile_ids.retain(|id| *id != pid);
+                        this.vm.explorer.namespaces.remove(&pid);
+                        this.vm.tabs.retain(|t| t.profile_id != pid);
+                        if this
+                            .vm
+                            .active_tab_id
+                            .is_some_and(|id| !this.vm.tabs.iter().any(|t| t.id == id))
+                        {
+                            this.vm.active_tab_id = this.vm.tabs.last().map(|t| t.id);
+                        }
+                        if this.vm.selected_profile_id == Some(pid) {
+                            this.vm.selected_profile_id = None;
+                        }
+                        this.vm.banner_info = Some(format!("Deleted {name}."));
+                    }
+                    Ok(Err(e)) => {
+                        this.vm.banner_error = Some((
+                            format!("{name} was kept: {}", e.message),
+                            e.remediation.or(e.detail),
+                        ));
+                    }
+                    Err(e) => {
+                        this.vm.banner_error = Some((format!("Delete failed: {e}"), None));
+                    }
+                }
+                this.vm.profiles = this.services.repo.list_profiles().unwrap_or_default();
                 cx.notify();
             });
         })
@@ -247,8 +318,20 @@ impl StudioShell {
             return;
         }
         let sql = self.sql_input.read(cx).value().to_string();
-        if !bypass_confirm && let Some(warn) = analyze_destructive_sql(&sql) {
-            self.vm.pending_destructive_confirm = Some(warn.reason);
+        let engine = self
+            .vm
+            .profiles
+            .iter()
+            .find(|p| p.id == tab.profile_id)
+            .map(|p| p.engine);
+        // MySQL and MariaDB commit DDL implicitly, so DDL there always asks first and says so.
+        let ddl_note = engine.and_then(|e| super::schema::ddl_run_note(e, &sql));
+        let confirm = match (analyze_destructive_sql(&sql).map(|w| w.reason), ddl_note) {
+            (Some(reason), Some(note)) => Some(format!("{reason} {note}")),
+            (reason, note) => reason.or(note),
+        };
+        if !bypass_confirm && let Some(reason) = confirm {
+            self.vm.pending_destructive_confirm = Some(reason);
             cx.notify();
             return;
         }
@@ -280,6 +363,7 @@ impl StudioShell {
                         preview_row_cap: row_cap,
                         preview_byte_cap: byte_cap,
                         timeout_secs: conn.profile.query_timeout_secs,
+                        source: Some(ds_domain::QuerySource::User),
                         ..Default::default()
                     };
                     let result = services
