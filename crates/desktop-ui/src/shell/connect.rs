@@ -940,6 +940,7 @@ impl StudioShell {
                         icon: Some((IconName::ClipboardPaste, t.text_secondary)),
                         shell: cx.weak_entity(),
                         on_enter: Some(paste_on_enter),
+                        plain: false,
                     }))
                     .child(
                         soft_button(

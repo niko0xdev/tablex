@@ -127,7 +127,7 @@ impl StudioShell {
             .filter(|a| a.provider == provider)
             .cloned();
         let state = account.as_ref().map(|a| self.account_state(&ui, a));
-        let expired = matches!(state, Some(AccountState::Expired(_)));
+        let expired = matches!(state, Some(AccountState::Expired));
         let results_are_for_account =
             account.is_some() && ui.discovery_account == account.as_ref().map(|a| a.id);
 
@@ -306,7 +306,7 @@ impl StudioShell {
         }
 
         let verifying = matches!(state, Some(AccountState::Verifying));
-        let expired = matches!(state, Some(AccountState::Expired(_)));
+        let expired = matches!(state, Some(AccountState::Expired));
         let acc_verify = account.cloned();
         let acc_discover = account.cloned();
         let picker_row = div()
@@ -386,7 +386,7 @@ impl StudioShell {
                 )
                 .into_any_element(),
             ),
-            (Some(AccountState::Expired(_)), Some(a)) => {
+            (Some(AccountState::Expired), Some(a)) => {
                 Some(expired_sign_in_banner(t, a, None, "cpick-exp", cx).into_any_element())
             }
             (Some(AccountState::Unverified), _) => Some(

@@ -1,18 +1,14 @@
 //! Connections page: saved connection profiles as soft cards, then linked cloud accounts and
 //! the resources discovered through them.
 
+use super::data::{page_button, tint_pill};
 use super::diagnostics::DiagnosticsOrigin;
-use super::settings::{
-    empty_state, field, icon_label_button, page_column, page_header, page_scroll, rows_card,
-    section_title, select_pill,
-};
+use super::explorer::env_pill;
+use super::settings::{ensure_placeholder, field, icon_label_button, select_pill};
 use super::*;
-use ds_design_system::{
-    ButtonSize, ButtonTone, icon_button_base, monogram, soft_button, type_scale,
-};
+use ds_design_system::{ButtonSize, ButtonTone, sizes, type_scale};
 use ds_domain::{
-    CloudIdentityInfo, ConnectProgress, DiscoveredResource, DiscoveredResourceKind, ErrorCategory,
-    TransportHop,
+    CloudIdentityInfo, ConnectProgress, DiscoveredResource, ErrorCategory, TransportHop,
 };
 use gpui_kit::{Div, Global};
 use std::collections::{HashMap, HashSet};
@@ -21,6 +17,10 @@ use std::collections::{HashMap, HashSet};
 #[derive(Default, Clone)]
 pub(super) struct ConnectionsUi {
     pub(super) confirm_delete: Option<Uuid>,
+    /// The profile whose More menu is open.
+    pub(super) menu_open: Option<Uuid>,
+    /// The "Link an account" form is open.
+    pub(super) link_open: bool,
     confirm_unlink: Option<Uuid>,
     pub(super) verifying: HashSet<Uuid>,
     /// Accounts whose CLI sign-in has expired: `(message, remediation)`.
@@ -44,7 +44,7 @@ impl Global for ConnectionsUi {}
 
 pub(super) enum AccountState {
     Verifying,
-    Expired(String),
+    Expired,
     Verified(CloudIdentityInfo),
     Unverified,
 }
@@ -302,7 +302,7 @@ fn delete_confirm_copy(p: &ConnectionProfile) -> String {
     }
 }
 
-fn hop_name(h: &TransportHop) -> &'static str {
+pub(super) fn hop_name(h: &TransportHop) -> &'static str {
     match h {
         TransportHop::Direct => "Direct",
         TransportHop::Ssh { .. } => "SSH tunnel",
@@ -323,24 +323,6 @@ fn tls_short(mode: TlsMode) -> &'static str {
         TlsMode::Disable => "No TLS",
         TlsMode::LoopbackProxy => "Encrypted by proxy",
     }
-}
-
-/// Route and TLS summary for a profile card, e.g. `SSH tunnel · TLS verify full`.
-fn route_summary(p: &ConnectionProfile) -> String {
-    if p.engine.is_file_based() {
-        return "Local file".to_string();
-    }
-    let hops = if p.transport.hops.is_empty() {
-        "Direct".to_string()
-    } else {
-        p.transport
-            .hops
-            .iter()
-            .map(hop_name)
-            .collect::<Vec<_>>()
-            .join(" → ")
-    };
-    format!("{hops} · {}", tls_short(p.tls_policy.mode))
 }
 
 pub(super) fn engine_from_hint(hint: Option<&str>) -> Option<EngineKind> {
@@ -572,98 +554,270 @@ impl StudioShell {
             .try_global::<ConnectionsUi>()
             .cloned()
             .unwrap_or_default();
+        ensure_placeholder(&self.profile_search_input, "Search connections", cx);
+        let query = self
+            .profile_search_input
+            .read(cx)
+            .value()
+            .trim()
+            .to_ascii_lowercase();
 
-        let new_button = div()
+        let header = div()
             .flex()
-            .gap(px(8.0))
+            .flex_shrink_0()
+            .flex_wrap()
+            .items_center()
+            .gap(px(10.0))
+            .pt(px(16.0))
+            .pr(px(20.0))
+            .pb(px(12.0))
+            .pl(px(24.0))
             .child(
-                icon_label_button(
+                div()
+                    .flex_1()
+                    .min_w(px(160.0))
+                    .text_size(px(type_scale::HEADING_1))
+                    .line_height(px(28.0))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(t.text_primary)
+                    .child("Connections"),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.0))
+                    .w(px(240.0))
+                    .h(px(sizes::ELEMENT_MD))
+                    .px(px(10.0))
+                    .rounded(px(radii::ELEMENT))
+                    .bg(t.surface_raised)
+                    .child(lucide(IconName::Search, 14.0, t.text_muted))
+                    .child(
+                        div().flex_1().min_w_0().child(
+                            Input::new(&self.profile_search_input)
+                                .appearance(false)
+                                .px_0()
+                                .text_size(px(type_scale::BODY)),
+                        ),
+                    ),
+            )
+            .child(
+                page_button(
                     t,
                     ButtonTone::Secondary,
-                    ButtonSize::Medium,
-                    IconName::Cloud,
+                    Some(IconName::Cloud),
                     "Find in the cloud",
+                    sizes::ELEMENT_MD,
                     false,
                 )
+                .text_size(px(type_scale::BODY))
                 .id("conn-find-cloud")
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.open_cloud_picker(cx);
                 })),
             )
             .child(
-                icon_label_button(
+                page_button(
                     t,
                     ButtonTone::Primary,
-                    ButtonSize::Medium,
-                    IconName::Plus,
+                    Some(IconName::Plus),
                     "New connection",
+                    sizes::ELEMENT_MD,
                     false,
                 )
+                .text_size(px(type_scale::BODY))
                 .id("conn-new")
                 .on_click(cx.listener(|this, _, window, cx| {
                     this.open_wizard_with_draft(ConnectionWizardDraft::default(), window, cx);
                 })),
+            );
+
+        let mut body = div()
+            .id("cloud-scroll")
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .gap(px(28.0))
+            .pt(px(4.0))
+            .pr(px(20.0))
+            .pb(px(24.0))
+            .pl(px(24.0))
+            .overflow_y_scroll();
+        if self.vm.profiles.is_empty() {
+            body = body.child(self.render_connections_empty(t, cx));
+            if !self.vm.cloud.accounts.is_empty() || ui.link_open {
+                body = body.child(self.render_cloud_section(t, &ui, cx));
+            }
+        } else {
+            body = body
+                .child(self.render_profile_grid(t, &ui, &query, cx))
+                .child(self.render_cloud_section(t, &ui, cx));
+        }
+
+        div()
+            .flex()
+            .flex_col()
+            .size_full()
+            .bg(t.surface)
+            .child(header)
+            .child(body)
+    }
+
+    /// First run: a large title, a short promise, and three ways to add a database.
+    fn render_connections_empty(&self, t: &AstryxTokens, cx: &mut Context<Self>) -> Div {
+        let card = |id: &'static str, icon: IconName, title: &'static str, body: &'static str| {
+            let hover = t.surface_hover;
+            div()
+                .id(id)
+                .flex()
+                .flex_col()
+                .gap(px(8.0))
+                .p(px(16.0))
+                .rounded(px(radii::CONTAINER))
+                .border_1()
+                .border_color(t.border)
+                .bg(t.surface)
+                .cursor_pointer()
+                .hover(move |s| s.bg(hover))
+                .child(
+                    div()
+                        .size(px(32.0))
+                        .rounded(px(radii::ELEMENT))
+                        .bg(t.surface_raised)
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(lucide(icon, 16.0, t.text_primary)),
+                )
+                .child(
+                    div()
+                        .text_size(px(type_scale::HEADING_3))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(t.text_primary)
+                        .child(title),
+                )
+                .child(
+                    div()
+                        .text_size(px(type_scale::CODE))
+                        .line_height(px(18.0))
+                        .text_color(t.text_secondary)
+                        .child(body),
+                )
+        };
+        div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .items_center()
+            .justify_center()
+            .gap(px(24.0))
+            .pt(px(24.0))
+            .pb(px(48.0))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap(px(10.0))
+                    .max_w(px(520.0))
+                    .child(
+                        div()
+                            .size(px(44.0))
+                            .rounded_full()
+                            .bg(t.surface_raised)
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(lucide(IconName::Database, 20.0, t.text_primary)),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(type_scale::DISPLAY))
+                            .line_height(px(38.0))
+                            .text_color(t.text_primary)
+                            .child("No connections yet"),
+                    )
+                    .child(
+                        div()
+                            .text_center()
+                            .text_size(px(type_scale::BODY))
+                            .text_color(t.text_secondary)
+                            .child("Add a database to start asking questions about it. Passwords go to your Keychain, never to the agent."),
+                    ),
             )
-            .into_any_element();
-
-        let column = page_column()
-            .child(page_header(
-                t,
-                "Connections",
-                "Databases saved on this Mac and the cloud accounts used to reach them.",
-                Some(new_button),
-            ))
-            .child(self.render_profile_grid(t, &ui, cx))
-            .child(self.render_cloud_section(t, &ui, cx));
-
-        page_scroll("cloud-scroll", column)
+            .child(
+                div()
+                    .w_full()
+                    .max_w(px(760.0))
+                    .grid()
+                    .grid_cols(3)
+                    .gap(px(12.0))
+                    .child(
+                        card(
+                            "conn-empty-network",
+                            IconName::Database,
+                            "PostgreSQL or MySQL",
+                            "Paste a connection string or fill in host and port. Works with SSH tunnels.",
+                        )
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.open_wizard_with_draft(ConnectionWizardDraft::default(), window, cx);
+                        })),
+                    )
+                    .child(
+                        card(
+                            "conn-empty-sqlite",
+                            IconName::HardDrive,
+                            "SQLite file",
+                            "Open a .db or .sqlite file on this Mac. Nothing leaves the file.",
+                        )
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.open_connection_wizard(Some(EngineKind::Sqlite), window, cx);
+                        })),
+                    )
+                    .child(
+                        card(
+                            "conn-empty-cloud",
+                            IconName::Cloud,
+                            "Find in the cloud",
+                            "Discover RDS, Cloud SQL, and Azure databases through a signed-in CLI.",
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.open_cloud_picker(cx);
+                        })),
+                    ),
+            )
     }
 
     fn render_profile_grid(
         &self,
         t: &AstryxTokens,
         ui: &ConnectionsUi,
+        query: &str,
         cx: &mut Context<Self>,
     ) -> Div {
-        if self.vm.profiles.is_empty() {
-            return empty_state(
-                t,
-                IconName::Database,
-                "No connections yet",
-                "Add a database to start asking questions about it. Passwords are kept for the session only unless you choose the macOS Keychain.",
-            )
-            .child(
-                icon_label_button(
-                    t,
-                    ButtonTone::Secondary,
-                    ButtonSize::Medium,
-                    IconName::Plus,
-                    "New connection",
-                    false,
-                )
-                .id("conn-new-empty")
-                .on_click(cx.listener(|this, _, window, cx| {
-                    this.open_wizard_with_draft(ConnectionWizardDraft::default(), window, cx);
-                })),
-            )
-            .child(
-                icon_label_button(
-                    t,
-                    ButtonTone::Ghost,
-                    ButtonSize::Medium,
-                    IconName::Cloud,
-                    "Find in the cloud",
-                    false,
-                )
-                .id("conn-find-cloud-empty")
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.open_cloud_picker(cx);
-                })),
-            );
+        let shown: Vec<&ConnectionProfile> = self
+            .vm
+            .profiles
+            .iter()
+            .filter(|p| {
+                query.is_empty()
+                    || p.name.to_ascii_lowercase().contains(query)
+                    || p.host.to_ascii_lowercase().contains(query)
+                    || p.database.to_ascii_lowercase().contains(query)
+            })
+            .collect();
+        if shown.is_empty() {
+            return div()
+                .flex_shrink_0()
+                .text_size(px(type_scale::CODE))
+                .text_color(t.text_secondary)
+                .child(format!("No connections match \u{201c}{query}\u{201d}."));
         }
-        let mut grid = div().grid().grid_cols(2).gap(px(12.0));
-        for p in &self.vm.profiles {
-            grid = grid.child(self.render_profile_card(t, p, ui.confirm_delete == Some(p.id), cx));
+        let mut grid = div().flex_shrink_0().grid().grid_cols(3).gap(px(12.0));
+        for p in shown {
+            grid = grid.child(self.render_profile_card(t, p, ui, cx));
         }
         grid
     }
@@ -672,25 +826,15 @@ impl StudioShell {
         &self,
         t: &AstryxTokens,
         p: &ConnectionProfile,
-        confirming: bool,
+        ui: &ConnectionsUi,
         cx: &mut Context<Self>,
     ) -> Div {
         let pid = p.id;
         let connected = self.vm.active_profile_ids.contains(&pid);
-        let target = if p.engine.is_file_based() {
-            format!(
-                "{} · {}",
-                p.engine.display_name(),
-                p.sqlite_path
-                    .as_ref()
-                    .map(|s| s.display().to_string())
-                    .unwrap_or_default()
-            )
-        } else if p.host.contains(':') {
-            format!("{} · [{}]:{}", p.engine.display_name(), p.host, p.port)
-        } else {
-            format!("{} · {}:{}", p.engine.display_name(), p.host, p.port)
-        };
+        let connecting = self.vm.connecting.get(&pid).cloned();
+        let confirming = ui.confirm_delete == Some(pid);
+        let menu_open = ui.menu_open == Some(pid);
+        let hover = t.surface_hover;
 
         let prof_connect = p.clone();
         let prof_open = p.clone();
@@ -698,112 +842,180 @@ impl StudioShell {
         let prof_edit = p.clone();
         let prof_delete = p.clone();
 
-        let connecting = self.vm.connecting.get(&pid).cloned();
-        let status = match &connecting {
-            Some(progress) => connecting_status(t, progress.as_ref()),
-            None => div()
-                .flex()
-                .items_center()
-                .gap(px(6.0))
-                .child(
-                    div()
-                        .size(px(8.0))
-                        .rounded_full()
-                        .when(connected, |el| el.bg(t.success))
-                        .when(!connected, |el| {
-                            el.border_1().border_color(t.text_secondary)
-                        }),
-                )
-                .child(
-                    div()
-                        .text_size(px(type_scale::CAPTION))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(t.text_secondary)
-                        .child(if connected {
-                            "Connected"
-                        } else {
-                            "Not connected"
-                        }),
-                ),
-        };
-
-        let top = div()
+        // Identity: monogram, name, environment, engine, and the More menu.
+        let identity = div()
             .flex()
-            .items_center()
-            .justify_between()
-            .gap(px(8.0))
-            .child(status)
+            .items_start()
+            .gap(px(10.0))
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .size(px(36.0))
+                    .rounded(px(radii::ELEMENT))
+                    .bg(t.surface_raised)
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_size(px(type_scale::LABEL))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(t.text_primary)
+                    .child(profile_monogram(&p.name)),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_w_0()
+                    .gap(px(2.0))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(8.0))
+                            .min_w_0()
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .overflow_hidden()
+                                    .whitespace_nowrap()
+                                    .text_ellipsis()
+                                    .text_size(px(type_scale::HEADING_3))
+                                    .line_height(px(20.0))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(t.text_primary)
+                                    .child(p.name.clone()),
+                            )
+                            .child(env_pill(t, p.environment)),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(type_scale::SMALL))
+                            .line_height(px(16.0))
+                            .text_color(t.text_secondary)
+                            .child(p.engine.display_name()),
+                    ),
+            )
+            .child(
+                div()
+                    .id(SharedString::from(format!("conn-more-{pid}")))
+                    .flex_shrink_0()
+                    .size(px(28.0))
+                    .rounded(px(radii::ELEMENT))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .cursor_pointer()
+                    .when(menu_open || confirming, |el| el.bg(t.surface_raised))
+                    .hover(move |s| s.bg(hover))
+                    .child(lucide(IconName::Ellipsis, 16.0, t.text_secondary))
+                    .on_click(cx.listener(move |_, _, _, cx| {
+                        let ui = cx.default_global::<ConnectionsUi>();
+                        ui.menu_open = if ui.menu_open == Some(pid) {
+                            None
+                        } else {
+                            Some(pid)
+                        };
+                        ui.confirm_delete = None;
+                        cx.notify();
+                    })),
+            );
+
+        // Where it points: target and route.
+        let target = div()
+            .flex()
+            .flex_col()
+            .gap(px(4.0))
+            .min_w_0()
+            .child(
+                div()
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .text_ellipsis()
+                    .font_family(type_scale::MONO_FAMILY)
+                    .text_size(px(type_scale::CODE))
+                    .line_height(px(18.0))
+                    .text_color(t.text_primary)
+                    .child(profile_target(p)),
+            )
             .child(
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(2.0))
-                    .child(div().mr(px(4.0)).child(env_badge(t, p.environment)))
+                    .gap(px(6.0))
+                    .min_w_0()
+                    .text_size(px(type_scale::SMALL))
+                    .line_height(px(16.0))
+                    .text_color(t.text_secondary)
+                    .child(lucide(route_icon(p), 12.0, t.text_secondary))
                     .child(
-                        icon_button_base(t, false)
-                            .id(SharedString::from(format!("conn-edit-{pid}")))
-                            .child(lucide(IconName::Pencil, 14.0, t.text_secondary))
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                this.open_wizard_for_profile(&prof_edit, window, cx);
-                            })),
-                    )
-                    .child(
-                        icon_button_base(t, confirming)
-                            .id(SharedString::from(format!("conn-del-{pid}")))
-                            .child(lucide(IconName::Trash, 14.0, t.text_secondary))
-                            .on_click(cx.listener(move |_, _, _, cx| {
-                                cx.default_global::<ConnectionsUi>().confirm_delete = Some(pid);
-                                cx.notify();
-                            })),
+                        div()
+                            .min_w_0()
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .text_ellipsis()
+                            .child(route_line(p)),
                     ),
             );
 
-        let mut details = div().flex().flex_wrap().items_center().gap(px(8.0)).child(
-            div()
-                .text_size(px(type_scale::SMALL))
-                .text_color(t.text_secondary)
-                .child(route_summary(p)),
-        );
-        if p.readonly {
-            details = details.child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(4.0))
-                    .h(px(20.0))
-                    .px(px(8.0))
-                    .rounded_full()
-                    .bg(t.surface_raised)
-                    .text_size(px(type_scale::CAPTION))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(t.text_secondary)
-                    .child(lucide(IconName::Lock, 11.0, t.text_secondary))
-                    .child("Read-only"),
-            );
-        }
+        // Status: connected, not connected, or the connect progress; plus read-only.
+        let status = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(px(8.0))
+            .min_h(px(22.0))
+            .map(|el| match &connecting {
+                Some(progress) => el.child(connecting_status(t, progress.as_ref())),
+                None if connected => el.child(
+                    div()
+                        .text_size(px(type_scale::CODE))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(t.success)
+                        .child("\u{25cf} Connected"),
+                ),
+                None => el.child(
+                    div()
+                        .text_size(px(type_scale::CODE))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(t.text_muted)
+                        .child("\u{25cb} Not connected"),
+                ),
+            })
+            .when(p.readonly, |el| {
+                el.child(icon_pill(
+                    IconName::Lock,
+                    "Read-only",
+                    t.surface_raised,
+                    t.text_secondary,
+                    type_scale::CAPTION,
+                    20.0,
+                    8.0,
+                ))
+            });
 
+        let primary_label = if connecting.is_some() {
+            "Connecting\u{2026}"
+        } else if connected {
+            "Disconnect"
+        } else {
+            "Connect"
+        };
         let actions = div()
             .flex()
             .flex_wrap()
             .items_center()
             .gap(px(6.0))
+            .pt(px(10.0))
+            .border_t_1()
+            .border_color(t.border_subtle)
             .child(
-                icon_label_button(
+                page_button(
                     t,
                     ButtonTone::Secondary,
-                    ButtonSize::Small,
-                    if connected {
-                        IconName::Unplug
-                    } else {
-                        IconName::Plug
-                    },
-                    if connecting.is_some() {
-                        "Connecting…"
-                    } else if connected {
-                        "Disconnect"
-                    } else {
-                        "Connect"
-                    },
+                    None,
+                    primary_label,
+                    sizes::ELEMENT_SM,
                     connecting.is_some(),
                 )
                 .id(SharedString::from(format!("conn-toggle-{pid}")))
@@ -819,32 +1031,31 @@ impl StudioShell {
                 })),
             )
             .child(
-                icon_label_button(
+                page_button(
                     t,
                     ButtonTone::Ghost,
-                    ButtonSize::Small,
-                    IconName::Table2,
-                    "Open in Data & SQL",
+                    None,
+                    "Open SQL",
+                    sizes::ELEMENT_SM,
                     false,
                 )
                 .id(SharedString::from(format!("conn-open-{pid}")))
-                .on_click(cx.listener(move |this, _, _, cx| {
+                .on_click(cx.listener(move |this, _, window, cx| {
                     this.vm.selected_profile_id = Some(pid);
                     if this.vm.active_profile_ids.contains(&pid) {
-                        this.vm.route = Some(AppRoute::Workspace);
-                        cx.notify();
+                        this.open_new_sql_tab(pid, window, cx);
                     } else {
                         this.connect_profile(prof_open.clone(), cx);
                     }
                 })),
             )
             .child(
-                icon_label_button(
+                page_button(
                     t,
                     ButtonTone::Ghost,
-                    ButtonSize::Small,
-                    IconName::Stethoscope,
+                    None,
                     "Check connection",
+                    sizes::ELEMENT_SM,
                     false,
                 )
                 .id(SharedString::from(format!("conn-check-{pid}")))
@@ -854,55 +1065,116 @@ impl StudioShell {
                 })),
             );
 
-        let mut card = card_surface(t)
+        let mut card = div()
+            .relative()
+            .min_w_0()
+            .flex()
+            .flex_col()
             .gap(px(10.0))
-            .shadow(t.shadow_low())
-            .child(top)
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(2.0))
-                    .min_w_0()
-                    .child(
-                        div()
-                            .overflow_hidden()
-                            .whitespace_nowrap()
-                            .text_ellipsis()
-                            .text_size(px(type_scale::HEADING_3))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(t.text_primary)
-                            .child(p.name.clone()),
-                    )
-                    .child(
-                        div()
-                            .overflow_hidden()
-                            .whitespace_nowrap()
-                            .text_ellipsis()
-                            .text_size(px(type_scale::SMALL))
-                            .text_color(t.text_secondary)
-                            .child(target),
-                    ),
-            )
-            .child(details)
+            .p(px(14.0))
+            .rounded(px(radii::CONTAINER))
+            .bg(t.surface)
+            .border_1()
+            .border_color(t.border)
+            .child(identity)
+            .child(target)
+            .child(status)
             .child(actions);
 
-        if confirming {
-            card = card.child(
+        let popover = |id: String| {
+            div()
+                .id(SharedString::from(id))
+                .absolute()
+                .top(px(48.0))
+                .right(px(10.0))
+                .flex()
+                .flex_col()
+                .rounded(px(radii::PANEL))
+                .bg(t.popover)
+                .shadow(t.shadow_high())
+                .on_mouse_down_out(cx.listener(|_, _, _, cx| {
+                    let ui = cx.default_global::<ConnectionsUi>();
+                    ui.menu_open = None;
+                    cx.notify();
+                }))
+        };
+        if menu_open && !confirming {
+            let item = |id: String, icon: IconName, label: &'static str, fg: gpui_kit::Hsla| {
                 div()
+                    .id(SharedString::from(id))
                     .flex()
-                    .flex_col()
+                    .items_center()
                     .gap(px(8.0))
-                    .px(px(12.0))
-                    .py(px(10.0))
+                    .h(px(32.0))
+                    .px(px(10.0))
                     .rounded(px(radii::ELEMENT))
-                    .bg(t.danger_bg)
+                    .cursor_pointer()
+                    .hover(move |s| s.bg(hover))
+                    .text_size(px(type_scale::LABEL))
+                    .text_color(fg)
+                    .child(lucide(icon, 14.0, fg))
+                    .child(label)
+            };
+            card = card.child(gpui_kit::deferred(
+                popover(format!("conn-menu-{pid}"))
+                    .w(px(200.0))
+                    .p(px(6.0))
+                    .child(
+                        item(
+                            format!("conn-edit-{pid}"),
+                            IconName::Pencil,
+                            "Edit connection",
+                            t.text_primary,
+                        )
+                        .on_click(cx.listener(
+                            move |this, _, window, cx| {
+                                cx.default_global::<ConnectionsUi>().menu_open = None;
+                                this.open_wizard_for_profile(&prof_edit, window, cx);
+                            },
+                        )),
+                    )
+                    .child(
+                        item(
+                            format!("conn-del-{pid}"),
+                            IconName::Trash,
+                            "Delete\u{2026}",
+                            t.danger,
+                        )
+                        .on_click(cx.listener(move |_, _, _, cx| {
+                            let ui = cx.default_global::<ConnectionsUi>();
+                            ui.menu_open = None;
+                            ui.confirm_delete = Some(pid);
+                            cx.notify();
+                        })),
+                    ),
+            ));
+        }
+        if confirming {
+            card = card.child(gpui_kit::deferred(
+                popover(format!("conn-del-pop-{pid}"))
+                    .w(px(300.0))
+                    .gap(px(12.0))
+                    .p(px(16.0))
                     .child(
                         div()
-                            .text_size(px(type_scale::SMALL))
-                            .line_height(px(18.0))
-                            .text_color(t.danger)
-                            .child(delete_confirm_copy(p)),
+                            .flex()
+                            .flex_col()
+                            .gap(px(4.0))
+                            .child(
+                                div()
+                                    .text_size(px(type_scale::HEADING_3))
+                                    .line_height(px(20.0))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(t.text_primary)
+                                    .child(format!("Delete {}?", p.name)),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(type_scale::CODE))
+                                    .line_height(px(18.0))
+                                    .text_color(t.text_secondary)
+                                    .child(delete_confirm_copy(p)),
+                            ),
                     )
                     .child(
                         div()
@@ -910,11 +1182,12 @@ impl StudioShell {
                             .justify_end()
                             .gap(px(8.0))
                             .child(
-                                soft_button(
+                                page_button(
                                     t,
-                                    ButtonTone::Ghost,
-                                    ButtonSize::Small,
+                                    ButtonTone::Secondary,
+                                    None,
                                     "Cancel",
+                                    sizes::ELEMENT_MD,
                                     false,
                                 )
                                 .id(SharedString::from(format!("conn-del-cancel-{pid}")))
@@ -926,13 +1199,16 @@ impl StudioShell {
                                 )),
                             )
                             .child(
-                                soft_button(
+                                page_button(
                                     t,
-                                    ButtonTone::Destructive,
-                                    ButtonSize::Small,
+                                    ButtonTone::Primary,
+                                    Some(IconName::Trash),
                                     "Delete",
+                                    sizes::ELEMENT_MD,
                                     false,
                                 )
+                                .bg(t.danger)
+                                .text_color(t.on_accent)
                                 .id(SharedString::from(format!("conn-del-confirm-{pid}")))
                                 .on_click(cx.listener(
                                     move |this, _, _, cx| {
@@ -942,13 +1218,13 @@ impl StudioShell {
                                 )),
                             ),
                     ),
-            );
+            ));
         }
         card
     }
 
     // -------------------------------------------------------------------------
-    // Cloud accounts and discovery
+    // Cloud accounts
     // -------------------------------------------------------------------------
 
     fn render_cloud_section(
@@ -957,13 +1233,102 @@ impl StudioShell {
         ui: &ConnectionsUi,
         cx: &mut Context<Self>,
     ) -> Div {
+        let mut section = div().flex().flex_shrink_0().flex_col().gap(px(10.0)).child(
+            div()
+                .flex()
+                .items_end()
+                .gap(px(12.0))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .min_w_0()
+                        .gap(px(2.0))
+                        .child(
+                            div()
+                                .text_size(px(type_scale::HEADING_2))
+                                .line_height(px(24.0))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(t.text_primary)
+                                .child("Cloud accounts"),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(type_scale::CODE))
+                                .line_height(px(18.0))
+                                .text_color(t.text_secondary)
+                                .child("Used to discover databases and to sign in to cloud proxies. Each account signs in through its own CLI; no keys are stored here."),
+                        ),
+                )
+                .child(
+                    page_button(
+                        t,
+                        ButtonTone::Ghost,
+                        Some(if ui.link_open {
+                            IconName::X
+                        } else {
+                            IconName::Link
+                        }),
+                        if ui.link_open {
+                            "Close"
+                        } else {
+                            "Link account"
+                        },
+                        sizes::ELEMENT_SM,
+                        false,
+                    )
+                    .id("cloud-link-toggle")
+                    .on_click(cx.listener(|_, _, _, cx| {
+                        let ui = cx.default_global::<ConnectionsUi>();
+                        ui.link_open = !ui.link_open;
+                        cx.notify();
+                    })),
+                ),
+        );
+
+        if ui.link_open {
+            section = section.child(self.render_link_account(t, cx));
+        }
+
+        if self.vm.cloud.accounts.is_empty() {
+            if !ui.link_open {
+                section = section.child(
+                    div()
+                        .px(px(14.0))
+                        .py(px(12.0))
+                        .rounded(px(radii::CONTAINER))
+                        .border_1()
+                        .border_color(t.border)
+                        .text_size(px(type_scale::CODE))
+                        .text_color(t.text_secondary)
+                        .child("No cloud accounts linked. Link one to discover databases and jump hosts through its CLI."),
+                );
+            }
+        } else {
+            let mut list = div()
+                .flex()
+                .flex_col()
+                .rounded(px(radii::CONTAINER))
+                .border_1()
+                .border_color(t.border)
+                .overflow_hidden();
+            for (i, acc) in self.vm.cloud.accounts.iter().enumerate() {
+                list = list.child(self.render_account_row(t, ui, i == 0, acc, cx));
+            }
+            section = section.child(list);
+        }
+        section
+    }
+
+    /// The link form, opened from "Link account": provider, then the four CLI fields.
+    fn render_link_account(&self, t: &AstryxTokens, cx: &mut Context<Self>) -> Div {
         let sel = self
             .vm
             .cloud
             .selected_provider
             .unwrap_or(CloudProvider::Aws);
         let labels = account_field_labels(sel);
-
         let providers = div().flex().gap(px(8.0)).children(
             [CloudProvider::Aws, CloudProvider::Gcp, CloudProvider::Azure]
                 .into_iter()
@@ -976,16 +1341,27 @@ impl StudioShell {
                         }))
                 }),
         );
-
-        let link_card = card_surface(t)
+        div()
+            .flex()
+            .flex_col()
             .gap(px(16.0))
+            .p(px(16.0))
+            .rounded(px(radii::CONTAINER))
+            .border_1()
+            .border_color(t.border)
             .child(
                 div()
                     .flex()
                     .items_center()
                     .justify_between()
                     .gap(px(12.0))
-                    .child(section_header(t, "Link an account"))
+                    .child(
+                        div()
+                            .text_size(px(type_scale::HEADING_3))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(t.text_primary)
+                            .child("Link an account"),
+                    )
                     .child(providers),
             )
             .child(
@@ -1020,12 +1396,12 @@ impl StudioShell {
             )
             .child(
                 div().flex().justify_end().child(
-                    icon_label_button(
+                    page_button(
                         t,
                         ButtonTone::Primary,
-                        ButtonSize::Medium,
-                        IconName::Link,
+                        Some(IconName::Link),
                         format!("Link {} account", provider_short(sel)),
+                        sizes::ELEMENT_MD,
                         false,
                     )
                     .id("cloud-add-account")
@@ -1034,6 +1410,7 @@ impl StudioShell {
                         let selector = this.cloud_selector.read(cx).value().to_string();
                         let scope = this.cloud_scope.read(cx).value().to_string();
                         let sec = this.cloud_secondary.read(cx).value().to_string();
+                        let opt = |s: &str| (!s.trim().is_empty()).then(|| s.trim().to_string());
                         let acc = CloudAccount {
                             id: Uuid::new_v4(),
                             provider: sel,
@@ -1043,16 +1420,8 @@ impl StudioShell {
                                 name.trim().to_string()
                             },
                             profile_selector: selector.trim().to_string(),
-                            scope_id: if scope.trim().is_empty() {
-                                None
-                            } else {
-                                Some(scope.trim().to_string())
-                            },
-                            secondary_scope: if sec.trim().is_empty() {
-                                None
-                            } else {
-                                Some(sec.trim().to_string())
-                            },
+                            scope_id: opt(&scope),
+                            secondary_scope: opt(&sec),
                             credential_ref: None,
                             principal_summary: None,
                             last_verified_at: None,
@@ -1068,6 +1437,7 @@ impl StudioShell {
                                 ] {
                                     input.update(cx, |i, cx| i.set_value("", window, cx));
                                 }
+                                cx.default_global::<ConnectionsUi>().link_open = false;
                             }
                             Err(e) => {
                                 this.vm.banner_error = Some((e.message, e.remediation));
@@ -1078,50 +1448,19 @@ impl StudioShell {
                         cx.notify();
                     })),
                 ),
-            );
-
-        let mut section = div()
-            .flex()
-            .flex_col()
-            .gap(px(12.0))
-            .child(section_title(
-                t,
-                "Cloud accounts",
-                Some(
-                    "Reuses the sign-in you already have in the AWS, Google Cloud, and Azure CLIs. No cloud passwords or keys are stored.",
-                ),
-                None,
-            ))
-            .child(link_card);
-
-        if self.vm.cloud.accounts.is_empty() {
-            section = section.child(empty_state(
-                t,
-                IconName::Cloud,
-                "No cloud accounts linked",
-                "Link an account to verify who you are signed in as and to discover databases and jump hosts.",
-            ));
-        } else {
-            let mut list = rows_card(t);
-            for (i, acc) in self.vm.cloud.accounts.iter().enumerate() {
-                list = list.child(self.render_account_row(t, ui, i == 0, acc, cx));
-            }
-            section = section.child(list);
-        }
-
-        section.child(self.render_discovery(t, ui, cx))
+            )
     }
 
     pub(super) fn account_state(&self, ui: &ConnectionsUi, acc: &CloudAccount) -> AccountState {
         if ui.verifying.contains(&acc.id) {
             return AccountState::Verifying;
         }
-        if let Some((msg, _)) = ui.expired.get(&acc.id) {
-            return AccountState::Expired(msg.clone());
+        if ui.expired.contains_key(&acc.id) {
+            return AccountState::Expired;
         }
         match self.vm.cloud.verified_identities.get(&acc.id) {
             Some(info) if info.expires_at.is_some_and(|at| at <= Utc::now()) => {
-                AccountState::Expired("The sign-in for this account has expired.".into())
+                AccountState::Expired
             }
             Some(info) => AccountState::Verified(info.clone()),
             None => AccountState::Unverified,
@@ -1139,158 +1478,216 @@ impl StudioShell {
         let acc_id = acc.id;
         let state = self.account_state(ui, acc);
         let verifying = matches!(state, AccountState::Verifying);
+        let expired = matches!(state, AccountState::Expired);
+        let info = match &state {
+            AccountState::Verified(info) => Some(info.clone()),
+            _ => None,
+        };
 
-        let (pill, detail, extra): (AnyElement, String, Option<AnyElement>) = match &state {
-            AccountState::Verifying => (
-                status_pill(t, "◌ Verifying…", SemanticTone::Accent).into_any_element(),
-                format!(
-                    "Asking the {} CLI who is signed in…",
-                    provider_short(acc.provider)
-                ),
-                None,
+        let pill = match &state {
+            AccountState::Verifying => tint_pill(
+                "\u{25cc} Verifying\u{2026}",
+                t.info_bg,
+                t.info,
+                type_scale::SMALL,
+                22.0,
+                9.0,
             ),
-            AccountState::Expired(msg) => (
-                status_pill(t, "△ Session expired", SemanticTone::Warning).into_any_element(),
-                msg.clone(),
-                Some(
-                    div()
-                        .mt(px(6.0))
-                        .child(expired_sign_in_banner(t, acc, None, "cexp", cx))
-                        .into_any_element(),
-                ),
+            AccountState::Expired => icon_pill(
+                IconName::TriangleAlert,
+                "Session expired",
+                t.warning_bg,
+                t.warning,
+                type_scale::SMALL,
+                22.0,
+                9.0,
             ),
-            AccountState::Verified(info) => {
-                let mut line = format!(
-                    "Signed in as {} · via {}",
-                    info.principal,
-                    auth_source_label(info)
-                );
-                if let Some(scope) = &info.account_or_project {
-                    line.push_str(&format!(" · {scope}"));
-                }
-                if let Some(at) = info.expires_at {
-                    line.push_str(&format!(" · expires {}", at.format("%d/%m/%Y %H:%M UTC")));
-                }
-                let adc_hint = (info.provider == CloudProvider::Gcp
-                    && info.auth_source.contains("gcloud CLI only"))
-                .then(|| {
-                    div()
-                        .mt(px(4.0))
-                        .text_size(px(type_scale::CAPTION))
-                        .text_color(t.text_secondary)
-                        .child("Cloud SQL Auth Proxy routes also need `gcloud auth application-default login`.")
-                        .into_any_element()
-                });
-                (
-                    status_pill(t, "✓ Verified", SemanticTone::Success).into_any_element(),
-                    line,
-                    adc_hint,
-                )
-            }
-            AccountState::Unverified => (
-                status_pill(t, "Not verified", SemanticTone::Neutral).into_any_element(),
-                format!(
-                    "{} · {}",
-                    if acc.profile_selector.is_empty() {
-                        "Default sign-in".to_string()
-                    } else {
-                        acc.profile_selector.clone()
-                    },
-                    "Verify to see who is signed in"
-                ),
-                None,
+            AccountState::Verified(_) => tint_pill(
+                "\u{2713} Verified",
+                t.success_bg,
+                t.success,
+                type_scale::SMALL,
+                22.0,
+                9.0,
+            ),
+            AccountState::Unverified => tint_pill(
+                "\u{25cb} Not verified",
+                t.surface_raised,
+                t.text_secondary,
+                type_scale::SMALL,
+                22.0,
+                9.0,
             ),
         };
+        let method = info
+            .as_ref()
+            .map(auth_source_label)
+            .unwrap_or_else(|| cli_name(acc.provider).to_string());
+        let (principal, principal_fg) = match (&info, &state) {
+            (Some(i), _) => (short_principal(&i.principal), t.text_primary),
+            (None, AccountState::Verifying) => {
+                ("Asking the CLI\u{2026}".to_string(), t.text_secondary)
+            }
+            (None, _) => ("Not checked yet".to_string(), t.text_muted),
+        };
+        let mut place = Vec::new();
+        if let Some(region) = acc.secondary_scope.as_deref().filter(|r| !r.is_empty()) {
+            place.push(format!("Region {region}"));
+        }
+        if info.as_ref().is_some_and(|i| {
+            i.provider == CloudProvider::Gcp && i.auth_source.contains("gcloud CLI only")
+        }) {
+            place.push("not Application Default Credentials".to_string());
+        }
 
         let acc_verify = acc.clone();
         let acc_discover = acc.clone();
-        let verify = icon_label_button(
-            t,
-            ButtonTone::Secondary,
-            ButtonSize::Small,
-            IconName::ShieldCheck,
-            "Verify",
-            verifying,
-        )
-        .id(SharedString::from(format!("cverify-{acc_id}")))
-        .on_click(cx.listener(move |this, _, _, cx| {
-            this.verify_cloud_account(acc_verify.clone(), cx);
-        }));
-
-        let discover = icon_label_button(
-            t,
-            ButtonTone::Secondary,
-            ButtonSize::Small,
-            IconName::ScanSearch,
-            "Discover",
-            self.vm.cloud.loading,
-        )
-        .id(SharedString::from(format!("cdisc-{acc_id}")))
-        .on_click(cx.listener(move |this, _, _, cx| {
-            this.discover_cloud_account(acc_discover.clone(), cx);
-        }));
-
-        let unlink = soft_button(t, ButtonTone::Ghost, ButtonSize::Small, "Unlink", false)
-            .id(SharedString::from(format!("cunlink-{acc_id}")))
-            .on_click(cx.listener(move |_, _, _, cx| {
-                cx.default_global::<ConnectionsUi>().confirm_unlink = Some(acc_id);
-                cx.notify();
-            }));
-
-        let mut row = div()
+        let row = div()
             .flex()
-            .flex_col()
-            .px(px(16.0))
+            .flex_wrap()
+            .items_center()
+            .gap(px(12.0))
+            .px(px(14.0))
             .py(px(12.0))
-            .when(!first, |el| el.border_t_1().border_color(t.border_subtle))
             .child(
                 div()
+                    .flex_shrink_0()
+                    .size(px(36.0))
+                    .rounded(px(radii::ELEMENT))
+                    .bg(t.surface_raised)
                     .flex()
                     .items_center()
-                    .gap(px(12.0))
-                    .child(monogram(t, provider_monogram(acc.provider), 32.0))
+                    .justify_center()
+                    .text_size(px(type_scale::SMALL))
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(t.text_primary)
+                    .child(provider_monogram(acc.provider)),
+            )
+            .child(
+                div()
+                    .w(px(150.0))
+                    .flex()
+                    .flex_col()
                     .child(
                         div()
-                            .flex()
-                            .flex_col()
-                            .gap(px(2.0))
-                            .flex_1()
-                            .min_w_0()
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(8.0))
-                                    .child(
-                                        div()
-                                            .text_size(px(type_scale::LABEL))
-                                            .font_weight(FontWeight::MEDIUM)
-                                            .text_color(t.text_primary)
-                                            .child(acc.display_name.clone()),
-                                    )
-                                    .child(pill),
-                            )
-                            .child(
-                                div()
-                                    .overflow_hidden()
-                                    .whitespace_nowrap()
-                                    .text_ellipsis()
-                                    .text_size(px(type_scale::SMALL))
-                                    .text_color(t.text_secondary)
-                                    .child(detail),
-                            ),
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .text_ellipsis()
+                            .text_size(px(type_scale::BODY))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(t.text_primary)
+                            .child(acc.display_name.clone()),
                     )
                     .child(
                         div()
-                            .flex()
-                            .flex_shrink_0()
-                            .gap(px(6.0))
-                            .child(verify)
-                            .child(discover)
-                            .child(unlink),
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .text_ellipsis()
+                            .font_family(type_scale::MONO_FAMILY)
+                            .text_size(px(type_scale::CODE))
+                            .line_height(px(18.0))
+                            .text_color(t.text_secondary)
+                            .child(account_handle(acc)),
                     ),
             )
-            .when_some(extra, |el, e| el.child(div().pl(px(44.0)).child(e)));
+            .child(
+                tint_pill(method, t.surface_raised, t.text_secondary, 11.5, 22.0, 9.0)
+                    .font_weight(FontWeight::MEDIUM),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(200.0))
+                    .flex()
+                    .flex_col()
+                    .child(
+                        div()
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .text_ellipsis()
+                            .font_family(type_scale::MONO_FAMILY)
+                            .text_size(px(type_scale::CODE))
+                            .line_height(px(18.0))
+                            .text_color(principal_fg)
+                            .child(principal),
+                    )
+                    .when(!place.is_empty(), |el| {
+                        el.child(
+                            div()
+                                .text_size(px(type_scale::SMALL))
+                                .line_height(px(16.0))
+                                .text_color(t.text_muted)
+                                .child(place.join(" \u{00b7} ")),
+                        )
+                    }),
+            )
+            .child(pill)
+            .child(
+                div()
+                    .flex()
+                    .flex_shrink_0()
+                    .gap(px(4.0))
+                    .child(
+                        page_button(
+                            t,
+                            ButtonTone::Secondary,
+                            None,
+                            "Verify",
+                            sizes::ELEMENT_SM,
+                            verifying,
+                        )
+                        .id(SharedString::from(format!("cverify-{acc_id}")))
+                        .when(!verifying, |el| {
+                            el.on_click(cx.listener(move |this, _, _, cx| {
+                                this.verify_cloud_account(acc_verify.clone(), cx);
+                            }))
+                        }),
+                    )
+                    .child(
+                        page_button(
+                            t,
+                            ButtonTone::Ghost,
+                            None,
+                            "Discover",
+                            sizes::ELEMENT_SM,
+                            expired || self.vm.cloud.loading,
+                        )
+                        .id(SharedString::from(format!("cdisc-{acc_id}")))
+                        .when(!expired, |el| {
+                            el.on_click(cx.listener(move |this, _, _, cx| {
+                                let ui = cx.default_global::<ConnectionsUi>();
+                                ui.picker_account = Some(acc_discover.id);
+                                this.discover_cloud_account(acc_discover.clone(), cx);
+                                this.open_cloud_picker(cx);
+                            }))
+                        }),
+                    )
+                    .child(
+                        page_button(
+                            t,
+                            ButtonTone::Ghost,
+                            None,
+                            "Unlink",
+                            sizes::ELEMENT_SM,
+                            false,
+                        )
+                        .text_color(t.text_secondary)
+                        .id(SharedString::from(format!("cunlink-{acc_id}")))
+                        .on_click(cx.listener(move |_, _, _, cx| {
+                            cx.default_global::<ConnectionsUi>().confirm_unlink = Some(acc_id);
+                            cx.notify();
+                        })),
+                    ),
+            );
+
+        let mut wrap = div()
+            .flex()
+            .flex_col()
+            .when(!first, |el| el.border_t_1().border_color(t.border_subtle))
+            .child(row);
+        if expired {
+            wrap = wrap.child(self.render_expired_notice(t, acc, cx));
+        }
 
         if ui.confirm_unlink == Some(acc_id) {
             let users = self
@@ -1299,9 +1696,12 @@ impl StudioShell {
                 .iter()
                 .filter(|p| p.cloud_account_id == Some(acc_id))
                 .count();
-            row = row.child(
+            wrap = wrap.child(
                 div()
-                    .mt(px(10.0))
+                    .mt(px(0.0))
+                    .mr(px(14.0))
+                    .mb(px(12.0))
+                    .ml(px(62.0))
                     .flex()
                     .flex_col()
                     .gap(px(8.0))
@@ -1311,20 +1711,16 @@ impl StudioShell {
                     .bg(t.warning_bg)
                     .child(
                         div()
-                            .flex()
-                            .items_center()
-                            .gap(px(8.0))
-                            .text_size(px(type_scale::LABEL))
+                            .text_size(px(type_scale::BODY))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(t.warning)
-                            .child(lucide(IconName::TriangleAlert, 14.0, t.warning))
-                            .child(format!("Unlink '{}'?", acc.display_name)),
+                            .child(format!("Unlink {}?", acc.display_name)),
                     )
                     .child(
                         div()
-                            .text_size(px(type_scale::SMALL))
+                            .text_size(px(type_scale::CODE))
                             .line_height(px(18.0))
-                            .text_color(t.warning)
+                            .text_color(t.text_primary)
                             .child(if users == 0 {
                                 "No saved connection uses this account. Your sign-in in the CLI is not changed.".to_string()
                             } else {
@@ -1341,7 +1737,7 @@ impl StudioShell {
                             .justify_end()
                             .gap(px(8.0))
                             .child(
-                                soft_button(t, ButtonTone::Ghost, ButtonSize::Small, "Cancel", false)
+                                page_button(t, ButtonTone::Secondary, None, "Cancel", sizes::ELEMENT_MD, false)
                                     .id(SharedString::from(format!("cunlink-cancel-{acc_id}")))
                                     .on_click(cx.listener(|_, _, _, cx| {
                                         cx.default_global::<ConnectionsUi>().confirm_unlink = None;
@@ -1349,11 +1745,12 @@ impl StudioShell {
                                     })),
                             )
                             .child(
-                                soft_button(
+                                page_button(
                                     t,
-                                    ButtonTone::Destructive,
-                                    ButtonSize::Small,
+                                    ButtonTone::Primary,
+                                    None,
                                     "Unlink account",
+                                    sizes::ELEMENT_MD,
                                     false,
                                 )
                                 .id(SharedString::from(format!("cunlink-confirm-{acc_id}")))
@@ -1373,176 +1770,241 @@ impl StudioShell {
                     ),
             );
         }
-        row
+        wrap
     }
 
-    fn render_discovery(
+    /// Expired sign-in under an account row: what ended, what is paused, and the exact
+    /// command to run in Terminal (copied, never run by the app).
+    fn render_expired_notice(
         &self,
         t: &AstryxTokens,
-        ui: &ConnectionsUi,
+        acc: &CloudAccount,
         cx: &mut Context<Self>,
     ) -> Div {
-        let cloud = &self.vm.cloud;
-        let account = ui
-            .discovery_account
-            .and_then(|id| cloud.accounts.iter().find(|a| a.id == id))
-            .cloned();
-        let nothing = cloud.discovered_dbs.is_empty() && cloud.discovered_jumps.is_empty();
-        if !cloud.loading && nothing && cloud.permission_warning.is_none() && account.is_none() {
-            return div();
-        }
-
-        let mut section = div().flex().flex_col().gap(px(12.0)).child(section_title(
-            t,
-            "Discovered resources",
-            Some(&match &account {
-                Some(a) => format!(
-                    "Found with {}. Pick one to start a new connection; nothing is saved until you choose Save.",
-                    a.display_name
-                ),
-                None => "Pick one to start a new connection.".to_string(),
-            }),
-            None,
-        ));
-
-        if cloud.loading {
-            section = section.child(state_banner(
-                t,
-                SemanticTone::Accent,
-                "Discovering resources…",
-                "Listing databases and jump hosts with your CLI sign-in. Nothing is changed in your cloud account.",
-                None,
-            ));
-            return section;
-        }
-
-        if let Some(warn) = &cloud.permission_warning {
-            let manual_account = account.clone();
-            section = section.child(
+        let command = sign_in_command(acc);
+        let copy_command = command.clone();
+        let hover = t.surface_hover;
+        div()
+            .mr(px(14.0))
+            .mb(px(12.0))
+            .ml(px(62.0))
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(px(14.0))
+            .px(px(14.0))
+            .py(px(12.0))
+            .rounded(px(radii::CONTAINER))
+            .bg(t.warning_bg)
+            .child(
                 div()
+                    .flex_1()
+                    .min_w(px(260.0))
                     .flex()
                     .flex_col()
-                    .gap(px(8.0))
-                    .child(state_banner(
-                        t,
-                        SemanticTone::Warning,
-                        "Some resources could not be listed",
-                        warn.clone(),
-                        Some("Your sign-in may lack list permissions. You can still enter a resource ID by hand.".to_string()),
-                    ))
+                    .gap(px(6.0))
                     .child(
-                        div().child(
-                            icon_label_button(
-                                t,
-                                ButtonTone::Secondary,
-                                ButtonSize::Small,
-                                IconName::SquarePen,
-                                "Enter a resource ID manually",
-                                false,
+                        div()
+                            .text_size(px(type_scale::BODY))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(t.warning)
+                            .child("Session expired"),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(type_scale::CODE))
+                            .line_height(px(18.0))
+                            .text_color(t.text_primary)
+                            .child(format!(
+                                "{} has ended. Verify and Discover are paused until you sign in again. Run this in Terminal, then choose Verify:",
+                                expired_subject(acc)
+                            )),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(6.0))
+                            .h(px(30.0))
+                            .pl(px(10.0))
+                            .pr(px(4.0))
+                            .rounded(px(radii::ELEMENT))
+                            .bg(t.surface)
+                            .self_start()
+                            .child(
+                                div()
+                                    .font_family(type_scale::MONO_FAMILY)
+                                    .text_size(px(type_scale::CODE))
+                                    .text_color(t.text_primary)
+                                    .whitespace_nowrap()
+                                    .child(command),
                             )
-                            .id("cloud-manual-resource")
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                let provider = manual_account
-                                    .as_ref()
-                                    .map(|a| a.provider)
-                                    .or(this.vm.cloud.selected_provider)
-                                    .unwrap_or(CloudProvider::Aws);
-                                let draft = manual_resource_draft(provider, manual_account.as_ref());
-                                this.open_wizard_with_draft(draft, window, cx);
-                            })),
-                        ),
+                            .child(
+                                div()
+                                    .id(SharedString::from(format!("cexp-copy-{}", acc.id)))
+                                    .size(px(24.0))
+                                    .rounded(px(radii::INNER))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .cursor_pointer()
+                                    .hover(move |s| s.bg(hover))
+                                    .child(lucide(IconName::Copy, 13.0, t.text_secondary))
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(
+                                            copy_command.clone(),
+                                        ));
+                                        this.vm.banner_info = Some(
+                                            "Sign-in command copied. Run it in Terminal, then choose Verify."
+                                                .to_string(),
+                                        );
+                                        cx.notify();
+                                    })),
+                            ),
                     ),
-            );
-        }
-
-        if nothing {
-            if cloud.permission_warning.is_none() {
-                section = section.child(empty_state(
+            )
+            .child(
+                page_button(
                     t,
-                    IconName::ScanSearch,
-                    "Nothing found",
-                    "No databases or jump hosts were listed for this account. Check the project, region, or subscription, then discover again.",
-                ));
-            }
-            return section;
-        }
-
-        if !cloud.discovered_dbs.is_empty() {
-            let mut list = rows_card(t);
-            for (i, r) in cloud.discovered_dbs.iter().enumerate() {
-                let draft = draft_from_database(r, account.as_ref());
-                list = list.child(resource_row(
-                    t,
-                    i == 0,
-                    IconName::Database,
-                    r,
-                    format!(
-                        "{} · {} · {}",
-                        r.engine_hint.as_deref().unwrap_or("Database"),
-                        match (&r.host, r.port) {
-                            (Some(h), Some(p)) => format!("{h}:{p}"),
-                            (Some(h), None) => h.clone(),
-                            _ => "No endpoint listed".to_string(),
-                        },
-                        r.region_or_zone.as_deref().unwrap_or("Region not listed")
-                    ),
-                    icon_label_button(
-                        t,
-                        ButtonTone::Secondary,
-                        ButtonSize::Small,
-                        IconName::Plus,
-                        "Use",
-                        false,
-                    )
-                    .id(SharedString::from(format!("cdb-use-{i}")))
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.open_wizard_with_draft(draft.clone(), window, cx);
-                    }))
-                    .into_any_element(),
-                ));
-            }
-            section = section.child(section_header(t, "Databases")).child(list);
-        }
-
-        if !cloud.discovered_jumps.is_empty() {
-            let mut list = rows_card(t);
-            for (i, r) in cloud.discovered_jumps.iter().enumerate() {
-                let draft = draft_from_jump(r, account.as_ref());
-                let kind = match r.resource_kind {
-                    DiscoveredResourceKind::SsmManagedNode => "SSM managed node",
-                    DiscoveredResourceKind::BastionOrJumpHost => "Bastion or jump host",
-                    DiscoveredResourceKind::DatabaseInstance
-                    | DiscoveredResourceKind::DatabaseCluster => "Database",
-                };
-                list = list.child(resource_row(
-                    t,
-                    i == 0,
-                    IconName::Route,
-                    r,
-                    format!(
-                        "{kind} · {} · {}",
-                        r.resource_id,
-                        r.region_or_zone.as_deref().unwrap_or("Region not listed")
-                    ),
-                    icon_label_button(
-                        t,
-                        ButtonTone::Secondary,
-                        ButtonSize::Small,
-                        IconName::Route,
-                        "Use as route",
-                        false,
-                    )
-                    .id(SharedString::from(format!("cjump-use-{i}")))
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.open_wizard_with_draft(draft.clone(), window, cx);
-                    }))
-                    .into_any_element(),
-                ));
-            }
-            section = section.child(section_header(t, "Jump hosts")).child(list);
-        }
-        section
+                    ButtonTone::Primary,
+                    None,
+                    "Sign in again",
+                    sizes::ELEMENT_MD,
+                    true,
+                )
+                .id(SharedString::from(format!("cexp-signin-{}", acc.id))),
+            )
     }
+}
+
+/// Two-letter monogram from a profile name: `orders-db` -> `OD`.
+fn profile_monogram(name: &str) -> String {
+    let mut parts = name
+        .split(|c: char| c == '-' || c == '_' || c == ' ' || c == '.')
+        .filter(|s| !s.is_empty());
+    let first = parts.next().and_then(|s| s.chars().next());
+    let second = parts
+        .next()
+        .and_then(|s| s.chars().next())
+        .or_else(|| name.chars().nth(1));
+    first
+        .into_iter()
+        .chain(second)
+        .collect::<String>()
+        .to_uppercase()
+}
+
+/// Where a profile points: `host:port/database`, or the file path with `~` for home.
+fn profile_target(p: &ConnectionProfile) -> String {
+    if p.engine.is_file_based() {
+        let path = p
+            .sqlite_path
+            .as_ref()
+            .map(|s| s.display().to_string())
+            .unwrap_or_default();
+        return match std::env::var("HOME") {
+            Ok(home) if !home.is_empty() && path.starts_with(&home) => {
+                format!("~{}", &path[home.len()..])
+            }
+            _ => path,
+        };
+    }
+    let host = if p.host.contains(':') {
+        format!("[{}]", p.host)
+    } else {
+        p.host.clone()
+    };
+    if p.database.is_empty() {
+        format!("{host}:{}", p.port)
+    } else {
+        format!("{host}:{}/{}", p.port, p.database)
+    }
+}
+
+/// Route line under the target: `SSH tunnel via bastion`, `Cloud SQL Auth Proxy`,
+/// `Direct · TLS verify full`, or `Local file on this Mac`.
+fn route_line(p: &ConnectionProfile) -> String {
+    if p.engine.is_file_based() {
+        return "Local file on this Mac".to_string();
+    }
+    match p.transport.hops.first() {
+        None | Some(TransportHop::Direct) => {
+            format!("Direct \u{00b7} {}", tls_short(p.tls_policy.mode))
+        }
+        Some(TransportHop::Ssh { host, .. }) => format!("SSH tunnel via {host}"),
+        Some(h) => hop_name(h).to_string(),
+    }
+}
+
+fn route_icon(p: &ConnectionProfile) -> IconName {
+    if p.engine.is_file_based() {
+        IconName::HardDrive
+    } else if p.transport.hops.is_empty() {
+        IconName::Lock
+    } else {
+        IconName::Route
+    }
+}
+
+/// The CLI an account signs in through.
+fn cli_name(p: CloudProvider) -> &'static str {
+    match p {
+        CloudProvider::Aws => "aws CLI",
+        CloudProvider::Gcp => "gcloud CLI",
+        CloudProvider::Azure => "az CLI",
+    }
+}
+
+/// The account's handle under its name: the AWS profile, GCP project, or Azure subscription.
+fn account_handle(acc: &CloudAccount) -> String {
+    let pick = |v: Option<&String>| v.filter(|s| !s.is_empty()).cloned();
+    match acc.provider {
+        CloudProvider::Aws => Some(acc.profile_selector.clone())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "default".to_string()),
+        CloudProvider::Gcp | CloudProvider::Azure => pick(acc.scope_id.as_ref())
+            .or_else(|| Some(acc.profile_selector.clone()).filter(|s| !s.is_empty()))
+            .unwrap_or_default(),
+    }
+}
+
+/// Shortens an AWS assumed-role ARN to `assumed-role/Role`; other principals are unchanged.
+fn short_principal(principal: &str) -> String {
+    if let Some(at) = principal.find("assumed-role/") {
+        let rest = &principal[at..];
+        let mut parts = rest.splitn(3, '/');
+        if let (Some(a), Some(role)) = (parts.next(), parts.next()) {
+            return format!("{a}/{role}");
+        }
+    }
+    principal.to_string()
+}
+
+/// Tinted pill with a leading icon, e.g. a lock before "Read-only".
+fn icon_pill(
+    icon: IconName,
+    label: &'static str,
+    bg: gpui_kit::Hsla,
+    fg: gpui_kit::Hsla,
+    size: f32,
+    line: f32,
+    pad: f32,
+) -> Div {
+    div()
+        .flex_shrink_0()
+        .flex()
+        .items_center()
+        .gap(px(4.0))
+        .h(px(line))
+        .px(px(pad))
+        .rounded_full()
+        .bg(bg)
+        .text_size(px(size))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(fg)
+        .whitespace_nowrap()
+        .child(lucide(icon, size - 1.0, fg))
+        .child(label)
 }
 
 /// One discovered resource: icon, name, details, a Private or Public text pill, and an action.
@@ -1616,7 +2078,8 @@ pub(super) fn resource_row(
 mod tests {
     use super::{
         azure_bastion_parts, connecting_text, delete_confirm_copy, draft_from_database,
-        engine_from_hint, route_summary, sign_in_command,
+        engine_from_hint, profile_monogram, profile_target, route_line, short_principal,
+        sign_in_command,
     };
     use crate::state::TransportKindChoice;
     use ds_domain::{
@@ -1678,7 +2141,22 @@ mod tests {
             "app",
             Environment::Production,
         );
-        assert_eq!(route_summary(&p), "Direct · TLS verify full");
+        assert_eq!(route_line(&p), "Direct · TLS verify full");
+        assert_eq!(profile_target(&p), "db.example.com:5432/billing");
+    }
+
+    #[test]
+    fn monograms_and_principals_read_short() {
+        assert_eq!(profile_monogram("orders-db"), "OD");
+        assert_eq!(profile_monogram("analytics"), "AN");
+        assert_eq!(
+            short_principal("arn:aws:sts::000000000000:assumed-role/ReadOnly/analyst"),
+            "assumed-role/ReadOnly"
+        );
+        assert_eq!(
+            short_principal("analyst@example.com"),
+            "analyst@example.com"
+        );
     }
 
     #[test]
