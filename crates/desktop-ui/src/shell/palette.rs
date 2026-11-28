@@ -48,7 +48,7 @@ impl PaletteCommand {
 
     fn label(self) -> &'static str {
         match self {
-            Self::NewThread => "New thread",
+            Self::NewThread => "New chat",
             Self::NewConnection => "New connection",
             Self::OpenSqlEditor => "Open SQL editor",
             Self::DataAndSql => "Go to Data & SQL",
@@ -59,15 +59,16 @@ impl PaletteCommand {
         }
     }
 
-    fn glyph(self) -> &'static str {
+    fn icon(self) -> IconName {
         match self {
-            Self::NewThread | Self::NewConnection => "+",
-            Self::OpenSqlEditor => "›_",
-            Self::DataAndSql => "▦",
-            Self::Connections => "◎",
-            Self::Activity => "◷",
-            Self::Settings => "⚙",
-            Self::ToggleTheme => "◐",
+            Self::NewThread => IconName::MessageSquarePlus,
+            Self::NewConnection => IconName::Plus,
+            Self::OpenSqlEditor => IconName::SquareTerminal,
+            Self::DataAndSql => IconName::Table2,
+            Self::Connections => IconName::Database,
+            Self::Activity => IconName::Activity,
+            Self::Settings => IconName::Settings2,
+            Self::ToggleTheme => IconName::SunMoon,
         }
     }
 
@@ -108,9 +109,8 @@ enum PaletteAction {
 #[derive(Clone)]
 struct PaletteEntry {
     group: &'static str,
-    /// Short text glyph shown in the row's tile (✦ thread, ▦ table, ›_ SQL); connections show
-    /// their engine mark instead.
-    glyph: &'static str,
+    /// Lucide icon shown in the row's tile; connections show their engine mark instead.
+    icon: IconName,
     label: String,
     hint: Option<String>,
     /// Render the hint in the monospace face (table locations, file names).
@@ -195,7 +195,7 @@ impl StudioShell {
         if !query.is_empty() {
             out.push(PaletteEntry {
                 group: "",
-                glyph: "",
+                icon: IconName::Database,
                 label: raw_query.trim().to_string(),
                 hint: None,
                 mono_hint: false,
@@ -225,11 +225,11 @@ impl StudioShell {
             };
             out.push(PaletteEntry {
                 group: if query.is_empty() {
-                    "Recent threads"
+                    "Recent chats"
                 } else {
-                    "Threads"
+                    "Chats"
                 },
-                glyph: "✦",
+                icon: IconName::MessageSquare,
                 label: th.title.clone(),
                 hint: Some(hint),
                 mono_hint: false,
@@ -258,7 +258,7 @@ impl StudioShell {
                     };
                     out.push(PaletteEntry {
                         group: "Tables",
-                        glyph: "▦",
+                        icon: IconName::Table2,
                         label: o.name.clone(),
                         hint: Some(format!("{}{rows}", o.namespace)),
                         mono_hint: true,
@@ -290,7 +290,7 @@ impl StudioShell {
                     .unwrap_or_else(|| "a removed connection".to_string());
                 out.push(PaletteEntry {
                     group: "Saved SQL",
-                    glyph: "›_",
+                    icon: IconName::SquareTerminal,
                     label: d.title.clone(),
                     hint: Some(format!("Draft · {conn}")),
                     mono_hint: false,
@@ -319,7 +319,7 @@ impl StudioShell {
             }
             out.push(PaletteEntry {
                 group: "Commands",
-                glyph: c.glyph(),
+                icon: c.icon(),
                 label: label.to_string(),
                 hint: c.shortcut().map(str::to_string),
                 mono_hint: false,
@@ -344,7 +344,7 @@ impl StudioShell {
             };
             out.push(PaletteEntry {
                 group: "Connections",
-                glyph: "",
+                icon: IconName::Database,
                 label: p.name.clone(),
                 hint: Some(hint),
                 mono_hint: false,
@@ -544,8 +544,8 @@ impl StudioShell {
             };
             let row = if let PaletteAction::Ask(_) = &entry.action {
                 let place = match profile {
-                    Some(p) => format!("New thread on {} · {} mode", p.name, mode.label()),
-                    None => format!("New thread · {} mode", mode.label()),
+                    Some(p) => format!("New chat on {} · {} mode", p.name, mode.label()),
+                    None => format!("New chat · {} mode", mode.label()),
                 };
                 div()
                     .id(SharedString::from(format!("pal-row-{i}")))
@@ -628,10 +628,7 @@ impl StudioShell {
                             .flex()
                             .items_center()
                             .justify_center()
-                            .text_size(px(type_scale::CAPTION))
-                            .font_weight(FontWeight::BOLD)
-                            .text_color(t.text_secondary)
-                            .child(entry.glyph)
+                            .child(lucide(entry.icon, 14.0, t.text_secondary))
                             .into_any_element(),
                     })
                     .child(
@@ -671,7 +668,7 @@ impl StudioShell {
                     .text_size(px(type_scale::LABEL))
                     .text_color(t.text_muted)
                     .child(
-                        "No commands, connections, or threads match. Press ↵ to ask the agent instead.",
+                        "No commands, connections, or chats match. Press ↵ to ask the agent instead.",
                     ),
             );
         }

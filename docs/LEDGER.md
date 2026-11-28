@@ -92,6 +92,18 @@ Intentional differences: real data replaces the canvas samples (for example "Pos
 
 Gates after merging: `cargo fmt --all -- --check`, both `cargo clippy … -D warnings` runs, and `cargo test --workspace` → **PASS** (147 passed, 0 failed, 2 ignored live tests). The preview example renders 76 scenarios.
 
+### Connection rail, chats per connection, Context panel (28/11/2026)
+
+| Area | What changed | Evidence |
+|---|---|---|
+| Connection rail | A Slack / Lens style rail lists every saved connection as its engine tile (selection bar and ring, connected dot, tooltip with name, environment, engine, and state), then Add connection and the app menus (Chats, Data & SQL, Connections, Activity, Settings). | Renders 02, 04, 31 |
+| Chat sidebar | Appears on the Chats page only, with no collapse control; every other page uses the full width. Shows the connection selected in the rail: its name, environment, and status with Connect, New chat, and only that connection's chats, newest first. Choosing a connection opens its latest chat. | Renders 02, 04, 10, 31 |
+| Model per agent | Settings › AI & agents has a Model field for each agent (empty means the agent's default), saved with the other settings in the local SQLite store (`app_settings`). Names are checked (letters, digits, `._:/@+-[]`, at most 128 characters, never a leading dash) and passed with the agent's own flag (`--model`, or `-m` for Codex CLI). Each chat records the model of its latest run and shows it in its header and Context panel. | `ds-domain` and `ds-agent` tests; render 12 |
+| Chat scrolling | The chat scrolls to the newest message when a question is asked or another chat opens, and follows plans, results, and summaries while the reader is within 96 pt of the bottom. | Render 04 |
+| Context panel | Connection (target, status, read-only), agent and mode, tables the chat's queries touch, the schema size the agent planned from, and each query with its state; a query opens in the SQL editor, and Expand opens all of them as one script. Hidden below 1,180 pt or on request. | Renders 04, 22 |
+| Lucide icons | Environment badges, step and history statuses, diagnostic stages, the `⌘K` palette, and the production pill use Lucide icons with their text instead of text symbols. | Renders 04, 11, 77 |
+| Pi and Goose | Pi runs in print mode with no tools, extensions, skills, MCP, context files, or saved session; Goose runs `run --no-session --quiet --instructions -` with `GOOSE_MODE=approve`, so no tool runs unattended. Sign-in: Pi `auth.json` existence or a provider key variable; Goose `GOOSE_PROVIDER` in its environment or `config.yaml`. | `ds-agent` invocation and detection tests |
+
 ## Remaining External / Environment-Dependent Gates
 
 - **AC04 / AC05 / AC06 live cloud tests**: Require dedicated least-privilege AWS, GCP, and Azure test environments (no production credentials were used or fabricated).

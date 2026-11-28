@@ -9,7 +9,7 @@
 
 ## 1. Direction
 
-Database Studio is an **AI-first** SQL client. The first thing you see is a question box, not a connection tree. A local agent CLI that you already use (Claude Code, Codex CLI, OpenCode, or Gemini CLI) turns a plain-language question into a **plan of SQL steps**; Database Studio shows the plan, and runs only the steps you approve. The classic tools (data grid, SQL editor, structure view) are still there as **canvases** you open from an answer or from the sidebar.
+Database Studio is an **AI-first** SQL client. The first thing you see is a question box, not a connection tree. A local agent CLI that you already use (Claude Code, Codex CLI, OpenCode, Gemini CLI, Pi, or Goose) turns a plain-language question into a **plan of SQL steps**; Database Studio shows the plan, and runs only the steps you approve. The classic tools (data grid, SQL editor, structure view) are still there as **canvases** you open from an answer or from the sidebar.
 
 The look follows Astryx Neutral: soft, monochrome-first, calm. Primary actions are near-black in light mode and near-white in dark mode; colour is reserved for meaning (environment, status, risk). Surfaces float on a warm neutral ground with generous radii and low, diffuse shadows, similar in feel to Grok and Meta's AI apps.
 
@@ -26,20 +26,23 @@ The look follows Astryx Neutral: soft, monochrome-first, calm. Primary actions a
 ## 2. Information architecture
 
 ```
-Title bar  [sidebar] [new thread]      ( Search, jump, or ask the agent  ⌘K )      [■ Production] [theme]
-Sidebar    New thread ⌘N
-           Ask · Data & SQL · Connections · Activity
-           Threads (one per conversation; "Review" pill when a write waits)
-           Connection card (status, name, environment, engine)
-           Local workspace · Settings
-Main panel one floating panel per page
+Title bar  [new chat]                  ( Search, jump, or ask the agent  ⌘K )      [Production] [theme]
+Rail       One engine tile per saved connection (selection bar + ring, status dot, tooltip)
+           + Add connection
+           Chats · Data & SQL · Connections · Activity · Settings
+Sidebar    Chats page only (no collapse control); other pages use the full width
+           Selected connection: name, environment, status (Connect)
+           New chat ⌘N
+           Chats of that connection, newest first ("Review" pill when a write waits)
+Main panel one floating panel per page; a chat shows a Context panel on the right
+           (connection, agent, tables, queries, Expand in SQL editor)
 Dialogs    New/Edit connection · Connection check · Review change · ⌘K palette
 ```
 
 | Page | Purpose | Key states |
 |---|---|---|
 | **Ask – home** | Greeting, composer, schema-aware suggestions | First run (no connections), not connected (connect cards; production says "Review & connect"), connected (suggestions), production banner |
-| **Ask – thread** | Question bubbles, agent plan cards, results, follow-ups | Planning, plan ready, step running, step done (result preview), step failed (Run again), blocked, summarising (opt-in), agent error with remediation |
+| **Ask – chat** | Question bubbles, agent plan cards, results, follow-ups; follows the newest message while the reader is near the bottom; Context panel with Expand in SQL editor | Planning, plan ready, step running, step done (result preview), step failed (Run again), blocked, summarising (opt-in), agent error with remediation |
 | **Data & SQL** | Explorer column + tabbed canvases (data grid, SQL editor, structure) | Loading, empty, large OFFSET warning, read-only lock, no-PK edit blocked, pending changes, conflict, editor error with "Fix with agent" |
 | **Connections** | Profiles grid, cloud accounts, resource picker | Empty, connecting, connected, verify/expired SSO, permission denied with manual fallback |
 | **Activity** | Query history | Empty, populated, production SQL omitted |

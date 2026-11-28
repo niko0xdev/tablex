@@ -504,6 +504,8 @@ pub struct AgentThread {
     pub title: String,
     pub profile_id: Option<Uuid>,
     pub agent: AgentKind,
+    /// Model of the latest planning run, as chosen in Settings; `None` is the agent's default.
+    pub model: Option<String>,
     pub mode: AgentMode,
     pub created_at: chrono::DateTime<chrono::Utc>,
     pub turns: Vec<ThreadTurn>,
@@ -548,6 +550,8 @@ pub struct AskState {
     pub review: Option<ReviewState>,
     /// How each reviewed write ended, by (turn id, step index).
     pub write_outcomes: HashMap<(Uuid, usize), WriteOutcome>,
+    /// The user closed the chat's Context panel.
+    pub hide_context: bool,
 }
 
 impl AskState {
@@ -731,9 +735,6 @@ pub struct AppViewModel {
     pub diagnostics: DiagnosticsViewState,
     pub history: Vec<QueryHistoryEntry>,
     pub helpers: Vec<HelperStatus>,
-    pub show_sidebar: bool,
-    /// Explicit sidebar choice; `None` follows the window width (hidden when narrow).
-    pub sidebar_override: Option<bool>,
     pub show_inspector: bool,
     pub show_command_palette: bool,
     pub pending_destructive_confirm: Option<String>,
@@ -783,6 +784,7 @@ mod tests {
             title: "Orders".to_string(),
             profile_id: None,
             agent: AgentKind::ClaudeCode,
+            model: None,
             mode: AgentMode::Plan,
             created_at: chrono::Utc::now(),
             turns: vec![turn_with(steps)],

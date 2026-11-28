@@ -77,8 +77,9 @@ pub(super) fn env_pill(t: &AstryxTokens, env: Environment) -> gpui_kit::Div {
         Environment::Dev => (t.success_bg, t.success),
         Environment::Local => (t.surface_raised, t.text_secondary),
     };
-    super::data::tint_pill(
-        format!("{} {}", env_symbol(env), env.label()),
+    super::data::tint_pill_icon(
+        env_icon(env),
+        env.label(),
         bg,
         fg,
         type_scale::CAPTION,

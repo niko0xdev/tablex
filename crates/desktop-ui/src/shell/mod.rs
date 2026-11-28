@@ -1,9 +1,11 @@
 //! Native macOS GPUI shell for Database Studio, AI-first on the Astryx design system.
 //!
 //! Structure:
-//! - A unified title bar (sidebar toggle, new thread, `⌘K` search-or-ask, theme switch).
-//! - A soft sidebar: New thread, navigation (Ask, Data & SQL, Connections, Activity),
-//!   the thread list, and the active connection card.
+//! - A unified title bar (new chat, `⌘K` search-or-ask, theme switch).
+//! - A connection rail (Slack / Lens style): one engine tile per saved connection, Add
+//!   connection, then the app menus (Chats, Data & SQL, Connections, Activity, Settings).
+//! - A chat sidebar for the connection selected in the rail: its header, New chat, and that
+//!   connection's chat sessions.
 //! - One floating main panel per page; connection setup, diagnostics, write review, and the
 //!   command palette open as dialogs above it.
 
@@ -12,7 +14,8 @@ use ds_cloud::run_staged_diagnostics;
 use ds_db_core::{analyze_destructive_sql, synthesize_table_ddl};
 use ds_design_system::{
     AstryxTokens, SemanticTone, card_surface, cell_inspector_panel, diagnostic_stage_row,
-    env_badge, env_symbol, layout, radii, section_header, state_banner, sync_gpui_component_theme,
+    env_badge, env_icon, env_symbol, layout, radii, section_header, state_banner,
+    sync_gpui_component_theme,
 };
 use ds_domain::{
     AuthMethod, CloudAccount, CloudProvider, ConnectionProfile, EditOp, EngineKind, Environment,
@@ -27,7 +30,7 @@ use gpui_kit::component::{
 };
 use gpui_kit::{
     AnyElement, AppContext as _, Context, Entity, FontWeight, InteractiveElement as _, IntoElement,
-    KeyBinding, Menu, MenuItem, ParentElement as _, Render, SharedString,
+    KeyBinding, Menu, MenuItem, ParentElement as _, Render, ScrollHandle, SharedString,
     StatefulInteractiveElement as _, Styled as _, Subscription, Window, WindowBounds,
     WindowOptions, actions, div, prelude::FluentBuilder as _, px, size, svg,
 };
@@ -73,7 +76,6 @@ actions!(
         RunCurrentStatement,
         RunAllStatements,
         SaveSqlDraft,
-        ToggleSidebar,
         ToggleInspector,
         SwitchToWorkspace,
         SwitchToCloud,
@@ -118,6 +120,13 @@ pub struct StudioShell {
     cloud_selector: Entity<InputState>,
     cloud_scope: Entity<InputState>,
     cloud_secondary: Entity<InputState>,
+    /// Scroll position of the open chat, so new messages can be followed.
+    thread_scroll: ScrollHandle,
+    /// What the chat looked like at the last render: (chat id, question count, content
+    /// fingerprint). A change scrolls to the newest message (see `follow_thread`).
+    thread_scroll_seen: (Option<Uuid>, usize, u64),
+    /// The window is wide enough for the chat's Context panel beside the messages.
+    context_fits: bool,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -240,7 +249,6 @@ impl StudioShell {
             settings,
             profiles,
             history,
-            show_sidebar: true,
             show_inspector: true,
             ..Default::default()
         };
@@ -274,6 +282,9 @@ impl StudioShell {
             cloud_selector,
             cloud_scope,
             cloud_secondary,
+            thread_scroll: ScrollHandle::new(),
+            thread_scroll_seen: (None, 0, 0),
+            context_fits: true,
             _subscriptions: subs,
         };
 
@@ -352,18 +363,6 @@ impl StudioShell {
 }
 
 impl StudioShell {
-    /// The sidebar follows the window width unless the user toggled it explicitly.
-    pub(super) fn sidebar_visible(&self, window: &Window) -> bool {
-        let narrow = window.viewport_size().width < px(layout::NARROW_BREAKPOINT_PT);
-        self.vm.sidebar_override.unwrap_or(!narrow)
-    }
-
-    pub(super) fn toggle_sidebar(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let visible = self.sidebar_visible(window);
-        self.vm.sidebar_override = Some(!visible);
-        cx.notify();
-    }
-
     /// Opens the connection dialog with a fresh draft (optionally preset to `engine`).
     pub(super) fn open_connection_wizard(
         &mut self,
@@ -392,6 +391,10 @@ impl Render for StudioShell {
         let tokens = self.tokens(window);
         let t = &tokens;
         let route = self.vm.route.unwrap_or(AppRoute::Ask);
+        if route == AppRoute::Ask {
+            self.follow_thread();
+        }
+        self.context_fits = window.viewport_size().width >= px(layout::CONTEXT_PANEL_MIN_WINDOW_PT);
         // The composer input is shared by the home composer and the follow-up pill.
         let placeholder = self.composer_placeholder();
         if self.ask_placeholder != placeholder {
@@ -430,7 +433,8 @@ impl Render for StudioShell {
             Some(ModalKind::CloudPicker) => Some(self.render_cloud_picker(t, cx)),
             None => None,
         };
-        let show_sidebar = self.sidebar_visible(window);
+        // The chat list belongs to Chats only; every other page uses the full width.
+        let show_sidebar = route == AppRoute::Ask;
 
         div()
             .relative()
@@ -492,9 +496,6 @@ impl Render for StudioShell {
                     cx.notify();
                 }
             }))
-            .on_action(cx.listener(|this, _: &ToggleSidebar, window, cx| {
-                this.toggle_sidebar(window, cx);
-            }))
             .on_action(cx.listener(|this, _: &ToggleInspector, _, cx| {
                 this.vm.show_inspector = !this.vm.show_inspector;
                 cx.notify();
@@ -518,6 +519,7 @@ impl Render for StudioShell {
                     .flex_1()
                     .min_h_0()
                     .w_full()
+                    .child(self.render_connection_rail(t, cx))
                     .when(show_sidebar, |el| el.child(self.render_app_sidebar(t, cx)))
                     .child(
                         div()
@@ -526,7 +528,6 @@ impl Render for StudioShell {
                             .h_full()
                             .pr(px(8.0))
                             .pb(px(8.0))
-                            .when(!show_sidebar, |el| el.pl(px(8.0)))
                             .child(
                                 div()
                                     .relative()
@@ -565,7 +566,6 @@ pub fn launch_desktop_app(services: Arc<AppServices>, tokio: TokioHandle) {
                 KeyBinding::new("cmd-enter", RunCurrentStatement, None),
                 KeyBinding::new("cmd-shift-enter", RunAllStatements, None),
                 KeyBinding::new("cmd-s", SaveSqlDraft, None),
-                KeyBinding::new("cmd-b", ToggleSidebar, None),
                 KeyBinding::new("cmd-i", ToggleInspector, None),
                 KeyBinding::new("cmd-1", SwitchToWorkspace, None),
                 KeyBinding::new("cmd-2", SwitchToCloud, None),
@@ -607,7 +607,7 @@ pub fn launch_desktop_app(services: Arc<AppServices>, tokio: TokioHandle) {
                     name: "File".into(),
                     disabled: false,
                     items: vec![
-                        MenuItem::action("New Thread", NewThread),
+                        MenuItem::action("New Chat", NewThread),
                         MenuItem::action("New Connection…", NewConnection),
                         MenuItem::action("New SQL Tab", NewSqlTab),
                         MenuItem::action("Save SQL Draft", SaveSqlDraft),
@@ -628,7 +628,6 @@ pub fn launch_desktop_app(services: Arc<AppServices>, tokio: TokioHandle) {
                     items: vec![
                         MenuItem::action("Search or Ask…", OpenCommandPalette),
                         MenuItem::action("Ask", SwitchToAsk),
-                        MenuItem::action("Toggle Sidebar", ToggleSidebar),
                         MenuItem::action("Toggle Cell Inspector", ToggleInspector),
                     ],
                 },

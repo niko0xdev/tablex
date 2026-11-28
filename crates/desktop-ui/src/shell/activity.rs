@@ -2,7 +2,7 @@
 //! who ran the query (you or a named agent) when that was recorded; older entries carry no
 //! source or access and simply show no chip.
 
-use super::data::{page_button, sql_text, tint_pill};
+use super::data::{page_button, sql_text, tint_pill, tint_pill_icon};
 use super::explorer::env_pill;
 use super::settings::{PageInput, page_input, page_input_value};
 use super::*;
@@ -67,15 +67,20 @@ pub(super) struct ActivityUi {
 
 impl Global for ActivityUi {}
 
-/// Status text and tone for a history entry (a symbol and text always accompany the tint).
-fn status_label(status: QueryStatus) -> (&'static str, SemanticTone) {
+/// Status icon, text, and tone for a history entry (an icon and text always accompany the
+/// tint).
+fn status_label(status: QueryStatus) -> (IconName, &'static str, SemanticTone) {
     match status {
-        QueryStatus::Completed => ("✓ Done", SemanticTone::Success),
-        QueryStatus::PartialCapReached => ("✓ Done, row cap reached", SemanticTone::Warning),
-        QueryStatus::Failed => ("✕ Failed", SemanticTone::Danger),
-        QueryStatus::Cancelled => ("⏸\u{fe0e} Cancelled", SemanticTone::Neutral),
+        QueryStatus::Completed => (IconName::CircleCheck, "Done", SemanticTone::Success),
+        QueryStatus::PartialCapReached => (
+            IconName::CircleCheck,
+            "Done, row cap reached",
+            SemanticTone::Warning,
+        ),
+        QueryStatus::Failed => (IconName::CircleX, "Failed", SemanticTone::Danger),
+        QueryStatus::Cancelled => (IconName::CirclePause, "Cancelled", SemanticTone::Neutral),
         QueryStatus::Queued | QueryStatus::Running | QueryStatus::Cancelling => {
-            ("◌ Running", SemanticTone::Accent)
+            (IconName::LoaderCircle, "Running", SemanticTone::Accent)
         }
     }
 }
@@ -509,7 +514,7 @@ impl StudioShell {
             return page.child(self.render_activity_empty(
                 t,
                 "No activity yet",
-                "Queries you run from a thread or the SQL editor appear here. Production connections record the run but not the SQL text.",
+                "Queries you run from a chat or the SQL editor appear here. Production connections record the run but not the SQL text.",
                 false,
                 cx,
             ));
@@ -766,7 +771,7 @@ impl StudioShell {
         entry: &QueryHistoryEntry,
         cx: &mut Context<Self>,
     ) -> Div {
-        let (label, tone) = status_label(entry.status);
+        let (status_icon, label, tone) = status_label(entry.status);
         let (bg, fg) = match tone {
             SemanticTone::Success => (t.success_bg, t.success),
             SemanticTone::Danger => (t.danger_bg, t.danger),
@@ -848,11 +853,15 @@ impl StudioShell {
             .rounded(px(radii::ELEMENT))
             .border_t_1()
             .border_color(t.border_subtle)
-            .child(
-                col(0)
-                    .flex()
-                    .child(tint_pill(label, bg, fg, type_scale::SMALL, 22.0, 9.0)),
-            )
+            .child(col(0).flex().child(tint_pill_icon(
+                status_icon,
+                label,
+                bg,
+                fg,
+                type_scale::SMALL,
+                22.0,
+                9.0,
+            )))
             .child(
                 col(1)
                     .flex()
@@ -976,13 +985,9 @@ mod tests {
 
     #[test]
     fn statuses_carry_a_symbol_and_text() {
-        assert_eq!(status_label(QueryStatus::Completed).0, "✓ Done");
-        assert_eq!(status_label(QueryStatus::Failed).0, "✕ Failed");
-        assert!(
-            status_label(QueryStatus::Cancelled)
-                .0
-                .ends_with("Cancelled")
-        );
+        assert_eq!(status_label(QueryStatus::Completed).1, "Done");
+        assert_eq!(status_label(QueryStatus::Failed).1, "Failed");
+        assert_eq!(status_label(QueryStatus::Cancelled).1, "Cancelled");
     }
 
     #[test]

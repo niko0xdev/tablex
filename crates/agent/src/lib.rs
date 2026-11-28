@@ -43,6 +43,6 @@ pub use review::{
 pub use run::{
     APP_BUNDLE_ID, AgentCancel, AgentInvocation, DEFAULT_TIMEOUT, SANDBOX_DIR_NAME, ask_agent,
     ask_agent_cancellable, ask_agent_cancellable_in, ask_agent_in, default_sandbox_dir,
-    default_sandbox_dir_for, invocation_for, run_agent, run_agent_cancellable, strip_ansi,
-    summarise, summarise_in,
+    default_sandbox_dir_for, invocation_for, invocation_with_model, run_agent,
+    run_agent_cancellable, strip_ansi, summarise, summarise_in,
 };

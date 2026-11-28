@@ -4,7 +4,7 @@ A lightweight, local-first, cloud-native, **AI-first** database client for macOS
 
 ## Highlights
 
-- **AI-first, with the agent you already use**: ask in plain words and a local agent CLI on your Mac (Claude Code, Codex CLI, OpenCode, or Gemini CLI, detected automatically) proposes a plan of SQL steps. Database Studio runs only the steps you approve: **Plan mode** by default, **Act mode** auto-runs reads, writes always open a Review dialog, and production keeps Plan mode with writes blocked. Agents see the schema only (result rows only if you opt in), never credentials, and sign in through their own CLI, so no API keys are stored. See ADR-014.
+- **AI-first, with the agent you already use**: ask in plain words and a local agent CLI on your Mac (Claude Code, Codex CLI, OpenCode, Gemini CLI, Pi, or Goose, detected automatically) proposes a plan of SQL steps. Database Studio runs only the steps you approve: **Plan mode** by default, **Act mode** auto-runs reads, writes always open a Review dialog, and production keeps Plan mode with writes blocked. Agents see the schema only (result rows only if you opt in), never credentials, and sign in through their own CLI, so no API keys are stored. See ADR-014.
 
 - **Native macOS ARM64 GPU UI**: Built on `gpui-kit` (GPUI + AccessKit accessibility + Tree-sitter SQL editor) with Astryx Neutral Light/Dark/System semantic tokens ([design spec](design/DESIGN_SPEC.md)). Zero Electron, zero WebView, zero React/StyleX at runtime.
 - **Local-First & Private**: No product login, no SaaS backend, zero telemetry. Credentials live in macOS Keychain (`Security.framework`) or session-only zeroizing memory; non-secret profiles and settings live in `~/Library/Application Support/dev.databasestudio.app/state.sqlite3` (`0600`).

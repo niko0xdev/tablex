@@ -107,6 +107,10 @@ impl DetectedAgent {
                         .to_string()
                 }
                 AgentKind::CodexCli => "Run `codex login` in Terminal, then Re-scan.".to_string(),
+                AgentKind::Goose => {
+                    "Run `goose configure` in Terminal to choose a provider, then Re-scan."
+                        .to_string()
+                }
                 _ => format!("Run `{bin}` once in Terminal and sign in, then Re-scan."),
             }),
             AgentReadiness::UnknownSignIn => Some(format!(
@@ -123,6 +127,8 @@ pub struct SignInProbe {
     pub home: Option<PathBuf>,
     /// `CODEX_HOME`, when set.
     pub codex_home: Option<PathBuf>,
+    /// `XDG_CONFIG_HOME`, when set (Goose keeps its `config.yaml` under it).
+    pub xdg_config_home: Option<PathBuf>,
     /// Gemini CLI system settings files (outside the home folder).
     pub gemini_system_settings: Vec<PathBuf>,
     /// Names of allowlisted environment variables that are set and non-empty.
@@ -131,11 +137,13 @@ pub struct SignInProbe {
 
 /// Variables that can carry a sign-in for some agent. Only presence is recorded.
 const SIGN_IN_ENV_VARS: &[&str] = &[
+    "ANTHROPIC_API_KEY",
     "OPENAI_API_KEY",
     "GEMINI_API_KEY",
     "GOOGLE_API_KEY",
     "GOOGLE_GENAI_USE_VERTEXAI",
     "GOOGLE_GENAI_USE_GCA",
+    "GOOSE_PROVIDER",
 ];
 
 impl SignInProbe {
@@ -147,6 +155,9 @@ impl SignInProbe {
                 .map(PathBuf::from)
                 .filter(|h| h.is_absolute()),
             codex_home: std::env::var_os("CODEX_HOME")
+                .map(PathBuf::from)
+                .filter(|h| h.is_absolute()),
+            xdg_config_home: std::env::var_os("XDG_CONFIG_HOME")
                 .map(PathBuf::from)
                 .filter(|h| h.is_absolute()),
             gemini_system_settings: vec![
@@ -175,12 +186,18 @@ impl SignInProbe {
 /// - Codex CLI: `auth.json` in `CODEX_HOME` (default `~/.codex`) exists, or `OPENAI_API_KEY`
 ///   is set, means Ready (the file is never opened). A keyring credential store configured in
 ///   `config.toml` means Unknown. Otherwise Not signed in.
+/// - Pi: `~/.pi/agent/auth.json` exists (never opened), or a provider key variable is set,
+///   means Ready. Otherwise Unknown: Pi reads keys for many providers from the environment.
+/// - Goose: `GOOSE_PROVIDER` is set, or its `config.yaml` names a `GOOSE_PROVIDER`, means
+///   Ready. No config file means Not signed in (`goose configure` creates it).
 /// - Claude Code and OpenCode: no reliable local check (credentials may live in the Keychain
 ///   or a helper), so Ready.
 pub fn sign_in_state_with(kind: AgentKind, probe: &SignInProbe) -> SignInState {
     match kind {
         AgentKind::GeminiCli => gemini_sign_in(probe),
         AgentKind::CodexCli => codex_sign_in(probe),
+        AgentKind::Pi => pi_sign_in(probe),
+        AgentKind::Goose => goose_sign_in(probe),
         AgentKind::ClaudeCode | AgentKind::OpenCode => SignInState::Ready,
     }
 }
@@ -192,6 +209,9 @@ pub fn sign_in_state(kind: AgentKind) -> SignInState {
 
 static GEMINI_AUTH_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r#""(?:selectedType|selectedAuthType)"\s*:\s*"[^"\s]+""#).expect("valid regex")
+});
+static GOOSE_PROVIDER_RE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"(?m)^\s*GOOSE_PROVIDER\s*:\s*["']?[^\s"'#]+"#).expect("valid regex")
 });
 static CODEX_STORE_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r#"(?m)^\s*cli_auth_credentials_store\s*=\s*"?(\w+)"?"#).expect("valid regex")
@@ -239,6 +259,42 @@ fn gemini_sign_in(probe: &SignInProbe) -> SignInState {
         SignInState::Unknown
     } else {
         SignInState::NotSignedIn
+    }
+}
+
+fn pi_sign_in(probe: &SignInProbe) -> SignInState {
+    if ["ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY"]
+        .iter()
+        .any(|k| probe.has_env(k))
+    {
+        return SignInState::Ready;
+    }
+    match &probe.home {
+        // Existence only: `auth.json` holds tokens and is never opened.
+        Some(home) if home.join(".pi").join("agent").join("auth.json").is_file() => {
+            SignInState::Ready
+        }
+        _ => SignInState::Unknown,
+    }
+}
+
+fn goose_sign_in(probe: &SignInProbe) -> SignInState {
+    if probe.has_env("GOOSE_PROVIDER") {
+        return SignInState::Ready;
+    }
+    let Some(config_dir) = probe
+        .xdg_config_home
+        .clone()
+        .or_else(|| probe.home.as_ref().map(|h| h.join(".config")))
+    else {
+        return SignInState::Unknown;
+    };
+    // Only the provider key is matched; secrets live in the keychain or `secrets.yaml`,
+    // which is never read.
+    match read_settings(&config_dir.join("goose").join("config.yaml")) {
+        Ok(Some(text)) if GOOSE_PROVIDER_RE.is_match(&text) => SignInState::Ready,
+        Ok(_) => SignInState::NotSignedIn,
+        Err(()) => SignInState::Unknown,
     }
 }
 
@@ -427,6 +483,7 @@ mod tests {
         SignInProbe {
             home: Some(home.to_path_buf()),
             codex_home: None,
+            xdg_config_home: None,
             gemini_system_settings: Vec::new(),
             env_present: Vec::new(),
         }
@@ -560,6 +617,48 @@ mod tests {
             sign_in_state_with(AgentKind::CodexCli, &p),
             SignInState::Ready
         );
+    }
+
+    #[test]
+    fn pi_is_ready_with_an_auth_file_or_a_provider_key() {
+        let home = tempfile::tempdir().unwrap();
+        let mut p = probe(home.path());
+        assert_eq!(sign_in_state_with(AgentKind::Pi, &p), SignInState::Unknown);
+        p.env_present = vec!["ANTHROPIC_API_KEY".to_string()];
+        assert_eq!(sign_in_state_with(AgentKind::Pi, &p), SignInState::Ready);
+        p.env_present.clear();
+        let dir = home.path().join(".pi").join("agent");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("auth.json"), "{}").unwrap();
+        assert_eq!(sign_in_state_with(AgentKind::Pi, &p), SignInState::Ready);
+    }
+
+    #[test]
+    fn goose_needs_a_configured_provider() {
+        let home = tempfile::tempdir().unwrap();
+        let mut p = probe(home.path());
+        assert_eq!(
+            sign_in_state_with(AgentKind::Goose, &p),
+            SignInState::NotSignedIn
+        );
+        let dir = home.path().join(".config").join("goose");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("config.yaml"), "GOOSE_MODEL: x\n").unwrap();
+        assert_eq!(
+            sign_in_state_with(AgentKind::Goose, &p),
+            SignInState::NotSignedIn
+        );
+        std::fs::write(dir.join("config.yaml"), "GOOSE_PROVIDER: anthropic\n").unwrap();
+        assert_eq!(sign_in_state_with(AgentKind::Goose, &p), SignInState::Ready);
+
+        let xdg = tempfile::tempdir().unwrap();
+        p.xdg_config_home = Some(xdg.path().to_path_buf());
+        assert_eq!(
+            sign_in_state_with(AgentKind::Goose, &p),
+            SignInState::NotSignedIn
+        );
+        p.env_present = vec!["GOOSE_PROVIDER".to_string()];
+        assert_eq!(sign_in_state_with(AgentKind::Goose, &p), SignInState::Ready);
     }
 
     #[test]

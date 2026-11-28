@@ -370,6 +370,18 @@ fn sample_agents() -> Vec<DetectedAgent> {
             version: None,
             sign_in: SignInState::NotSignedIn,
         },
+        DetectedAgent {
+            kind: AgentKind::Pi,
+            path: Some(PathBuf::from("/Users/me/.local/bin/pi")),
+            version: Some("1.5.0".to_string()),
+            sign_in: SignInState::Ready,
+        },
+        DetectedAgent {
+            kind: AgentKind::Goose,
+            path: None,
+            version: None,
+            sign_in: SignInState::Ready,
+        },
     ]
 }
 
@@ -524,6 +536,7 @@ fn sample_thread(
         title: title.to_string(),
         profile_id: Some(profile.id),
         agent: AgentKind::ClaudeCode,
+        model: Some("sonnet".to_string()),
         mode,
         created_at: chrono::Utc::now(),
         turns: vec![ThreadTurn {
@@ -562,6 +575,7 @@ fn side_thread(title: &str, review: bool, busy: bool) -> AgentThread {
         title: title.to_string(),
         profile_id: None,
         agent: AgentKind::ClaudeCode,
+        model: None,
         mode: AgentMode::Plan,
         created_at: chrono::Utc::now(),
         turns: vec![ThreadTurn {
@@ -612,6 +626,11 @@ impl StudioShell {
         self.vm.selected_profile_id = None;
         self.vm.active_profile_ids.clear();
         self.vm.ask.agents = sample_agents();
+        self.vm
+            .settings
+            .ai
+            .agent_models
+            .insert(AgentKind::ClaudeCode, "sonnet".to_string());
         self.vm.ask.detecting = false;
         self.vm.ask.selected_agent = Some(AgentKind::ClaudeCode);
         self.vm.ask.threads.clear();

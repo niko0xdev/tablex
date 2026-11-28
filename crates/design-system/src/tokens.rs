@@ -390,7 +390,10 @@ pub mod layout {
     pub const SIDEBAR_DEFAULT_PT: f32 = 260.0;
     pub const SIDEBAR_MIN_PT: f32 = 200.0;
     pub const SIDEBAR_MAX_PT: f32 = 420.0;
+    /// Narrowest window that still shows the Context panel beside the chat.
+    pub const CONTEXT_PANEL_MIN_WINDOW_PT: f32 = 1180.0;
     pub const INSPECTOR_DEFAULT_PT: f32 = 300.0;
+    /// Width of the chat's Context panel.
     pub const CONTEXT_PANEL_PT: f32 = 300.0;
     pub const THREAD_MAX_WIDTH_PT: f32 = 760.0;
     pub const COMPOSER_MAX_WIDTH_PT: f32 = 720.0;
