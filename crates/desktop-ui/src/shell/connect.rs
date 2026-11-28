@@ -2,13 +2,11 @@
 //! safety) with connection-string paste, inline validation, a route preview, and a footer
 //! for checking, saving, or saving and connecting.
 
+use super::data::page_button;
 use super::diagnostics::DiagnosticsOrigin;
-use super::settings::{
-    PageInput, checkbox, field, icon_label_button, page_input, page_input_value, rows_card,
-    select_pill, setting_row, toggle_switch,
-};
+use super::settings::{PageInput, checkbox, page_input, page_input_value, seg, seg_track, switch};
 use super::*;
-use ds_design_system::{ButtonSize, ButtonTone, sizes, soft_button, type_scale};
+use ds_design_system::{ButtonTone, sizes, type_scale};
 use ds_domain::{HelperStatus, TransportHop};
 use gpui_kit::{App, Div, Global};
 
@@ -366,15 +364,6 @@ fn transport_target(d: &ConnectionWizardDraft) -> String {
 // Labels and route preview
 // -----------------------------------------------------------------------------
 
-fn env_name(env: Environment) -> &'static str {
-    match env {
-        Environment::Local => "Local",
-        Environment::Dev => "Development",
-        Environment::Staging => "Staging",
-        Environment::Production => "Production",
-    }
-}
-
 fn transport_name(kind: TransportKindChoice) -> &'static str {
     match kind {
         TransportKindChoice::Direct => "Direct",
@@ -567,6 +556,19 @@ impl StudioShell {
         cx.notify();
     }
 
+    /// Preview only: opens the dialog on `draft` with the connection-string feedback set.
+    #[cfg(feature = "preview")]
+    pub(super) fn preview_wizard(
+        &mut self,
+        draft: ConnectionWizardDraft,
+        feedback: Option<(bool, String)>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_wizard_with_draft(draft, window, cx);
+        cx.default_global::<WizardUi>().paste_feedback = feedback;
+    }
+
     /// Opens the connection dialog to edit a saved profile.
     pub(super) fn open_wizard_for_profile(
         &mut self,
@@ -610,11 +612,14 @@ impl StudioShell {
                 if let Some(paste) = page_input(cx, PASTE_KEY) {
                     set_input(&paste, String::new(), window, cx);
                 }
-                let mut msg = format!("Filled in a {} connection.", p.engine.display_name());
+                let filled = 1
+                    + if p.sqlite_path.is_some() { 1 } else { 2 }
+                    + usize::from(p.database.is_some())
+                    + usize::from(p.username.is_some())
+                    + usize::from(had_password);
+                let mut msg = format!("Filled {filled} fields from the string.");
                 if had_password {
-                    msg.push_str(
-                        " The password went into the password field only and will not be remembered unless you turn that on.",
-                    );
+                    msg.push_str(" The password is kept for this session only.");
                 }
                 (true, msg)
             }
@@ -701,7 +706,7 @@ impl StudioShell {
         cx.notify();
     }
 
-    fn wizard_check_connection(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn wizard_check_connection(&mut self, cx: &mut Context<Self>) {
         self.sync_wizard_from_inputs(cx);
         let mut prof = self.vm.wizard.to_profile();
         if let Some(secret_ref) = self.wizard_kept_secret_ref() {
@@ -720,6 +725,16 @@ impl StudioShell {
     // Rendering
     // -------------------------------------------------------------------------
 
+    /// Port as typed, when it is not a number from 1 to 65535.
+    fn wizard_port_invalid(&self, cx: &App) -> bool {
+        let w = &self.vm.wizard;
+        if w.engine.is_file_based() {
+            return false;
+        }
+        let port = self.wiz_port.read(cx).value().trim().to_string();
+        !port.is_empty() && port.parse::<u16>().map_or(true, |p| p == 0)
+    }
+
     pub(super) fn render_connection_wizard(
         &self,
         tokens: &AstryxTokens,
@@ -728,83 +743,112 @@ impl StudioShell {
         let t = tokens;
         let ui = cx.try_global::<WizardUi>().cloned().unwrap_or_default();
         let tab = self.vm.wizard.tab;
-        let env = self.vm.wizard.environment;
 
-        let steps = div().flex().flex_wrap().gap(px(8.0)).children(
-            [
-                (WizardTab::General, 1, "General"),
-                (WizardTab::Connectivity, 2, "Connectivity"),
-                (WizardTab::Authentication, 3, "Authentication"),
-                (WizardTab::Advanced, 4, "Advanced & safety"),
-            ]
-            .into_iter()
-            .map(|(step, n, label)| {
-                let active = tab == step;
-                let hover = t.surface_hover;
-                div()
-                    .id(SharedString::from(format!("wiz-step-{n}")))
-                    .flex()
-                    .items_center()
-                    .gap(px(8.0))
-                    .h(px(sizes::ELEMENT_MD))
-                    .pl(px(4.0))
-                    .pr(px(14.0))
-                    .rounded_full()
-                    .cursor_pointer()
-                    .bg(if active { t.accent } else { t.surface_raised })
-                    .when(!active, |el| el.hover(move |s| s.bg(hover)))
-                    .child(
-                        div()
-                            .size(px(24.0))
-                            .rounded_full()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .bg(if active { t.on_accent } else { t.surface })
-                            .text_size(px(type_scale::CAPTION))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(if active { t.accent } else { t.text_secondary })
-                            .child(n.to_string()),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(type_scale::LABEL))
-                            .font_weight(if active {
-                                FontWeight::SEMIBOLD
-                            } else {
-                                FontWeight::MEDIUM
-                            })
-                            .text_color(if active { t.on_accent } else { t.text_primary })
-                            .child(label),
-                    )
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.vm.wizard.tab = step;
-                        cx.notify();
-                    }))
-            }),
-        );
-
-        let mut body = div().flex().flex_col().gap(px(20.0)).child(steps);
-
-        if env.is_production() {
-            body = body.child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(8.0))
-                    .child(env_badge(t, env))
-                    .child(
-                        div()
-                            .text_size(px(type_scale::SMALL))
-                            .text_color(t.text_secondary)
-                            .child(if self.vm.wizard.readonly {
-                                "Production connection · read-only"
-                            } else {
-                                "Production connection · read-write"
-                            }),
-                    ),
+        // Steps: a four-part segmented track; earlier steps show a tick.
+        let order = [
+            WizardTab::General,
+            WizardTab::Connectivity,
+            WizardTab::Authentication,
+            WizardTab::Advanced,
+        ];
+        let current = order.iter().position(|s| *s == tab).unwrap_or(0);
+        let hover = t.surface_hover;
+        let steps = div()
+            .grid()
+            .grid_cols(4)
+            .gap(px(2.0))
+            .p(px(2.0))
+            .rounded(px(radii::ELEMENT))
+            .bg(t.surface_raised)
+            .children(
+                [
+                    "General",
+                    "Connectivity",
+                    "Authentication",
+                    "Advanced & safety",
+                ]
+                .into_iter()
+                .enumerate()
+                .map(|(i, label)| {
+                    let on = i == current;
+                    let done = i < current;
+                    let step = order[i];
+                    let (num_bg, num_fg) = if on {
+                        (t.accent, t.on_accent)
+                    } else if done {
+                        (t.success_bg, t.success)
+                    } else {
+                        (t.surface_raised, t.text_secondary)
+                    };
+                    div()
+                        .id(SharedString::from(format!("wiz-step-{}", i + 1)))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .gap(px(6.0))
+                        .h(px(32.0))
+                        .min_w_0()
+                        .px(px(8.0))
+                        .rounded(px(8.0))
+                        .cursor_pointer()
+                        .text_size(px(type_scale::CODE))
+                        .when(on, |el| {
+                            el.bg(t.surface)
+                                .shadow(t.shadow_low())
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(t.text_primary)
+                        })
+                        .when(!on, |el| {
+                            el.font_weight(FontWeight::MEDIUM)
+                                .text_color(t.text_secondary)
+                                .hover(move |s| s.bg(hover))
+                        })
+                        .child(
+                            div()
+                                .flex_shrink_0()
+                                .size(px(18.0))
+                                .rounded_full()
+                                .bg(num_bg)
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .text_size(px(type_scale::CAPTION))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(num_fg)
+                                .child(if done {
+                                    "\u{2713}".to_string()
+                                } else {
+                                    (i + 1).to_string()
+                                }),
+                        )
+                        .child(
+                            div()
+                                .overflow_hidden()
+                                .whitespace_nowrap()
+                                .text_ellipsis()
+                                .child(label),
+                        )
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.vm.wizard.tab = step;
+                            cx.notify();
+                        }))
+                }),
             );
-        }
+
+        let mut body = div()
+            .flex()
+            .flex_col()
+            .gap(px(16.0))
+            .pb(px(12.0))
+            .child(
+                div()
+                    .text_size(px(type_scale::CODE))
+                    .line_height(px(18.0))
+                    .text_color(t.text_secondary)
+                    .child("Saved on this Mac. Passwords never go to the agent."),
+            )
+            .child(self.render_wizard_paste(t, &ui, cx))
+            .child(steps);
 
         if let Some((msg, rem)) = ui.error.clone() {
             body = body.child(state_banner(
@@ -816,90 +860,111 @@ impl StudioShell {
             ));
         }
 
-        body = body.child(match tab {
-            WizardTab::General => self.render_wizard_general(t, &ui, cx),
+        body.child(match tab {
+            WizardTab::General => self.render_wizard_general(t, cx),
             WizardTab::Connectivity => self.render_wizard_connectivity(t, cx),
             WizardTab::Authentication => self.render_wizard_auth(t, cx),
             WizardTab::Advanced => self.render_wizard_advanced(t, cx),
-        });
-
-        body.child(
-            div()
-                .flex()
-                .items_center()
-                .justify_between()
-                .gap(px(12.0))
-                .pt(px(16.0))
-                .border_t_1()
-                .border_color(t.border_subtle)
-                .child(
-                    icon_label_button(
-                        t,
-                        ButtonTone::Secondary,
-                        ButtonSize::Medium,
-                        IconName::Stethoscope,
-                        "Check connection",
-                        false,
-                    )
-                    .id("wiz-test")
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.wizard_check_connection(cx);
-                    })),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .gap(px(8.0))
-                        .child(
-                            soft_button(
-                                t,
-                                ButtonTone::Secondary,
-                                ButtonSize::Medium,
-                                "Save",
-                                false,
-                            )
-                            .id("wiz-save")
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.wizard_save(false, cx);
-                            })),
-                        )
-                        .child(
-                            soft_button(
-                                t,
-                                ButtonTone::Primary,
-                                ButtonSize::Medium,
-                                "Save & connect",
-                                false,
-                            )
-                            .id("wiz-save-connect")
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.wizard_save(true, cx);
-                            })),
-                        ),
-                ),
-        )
+        })
     }
 
-    fn render_wizard_general(
-        &self,
-        t: &AstryxTokens,
-        ui: &WizardUi,
-        cx: &mut Context<Self>,
-    ) -> Div {
-        let w = &self.vm.wizard;
-        let strict = self.vm.settings.strict_prod_readonly;
+    /// Dialog footer: Check connection, then Cancel, Save, and Save and connect.
+    fn render_wizard_footer(&self, t: &AstryxTokens, cx: &mut Context<Self>) -> Div {
+        let invalid = self.wizard_port_invalid(cx);
+        div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(px(8.0))
+            .pt(px(14.0))
+            .border_t_1()
+            .border_color(t.border_subtle)
+            .child(
+                page_button(
+                    t,
+                    ButtonTone::Secondary,
+                    Some(IconName::Activity),
+                    "Check connection",
+                    sizes::ELEMENT_MD,
+                    invalid,
+                )
+                .text_size(px(type_scale::BODY))
+                .id("wiz-test")
+                .when(!invalid, |el| {
+                    el.on_click(cx.listener(|this, _, _, cx| {
+                        this.wizard_check_connection(cx);
+                    }))
+                }),
+            )
+            .child(div().flex_1())
+            .child(
+                page_button(
+                    t,
+                    ButtonTone::Ghost,
+                    None,
+                    "Cancel",
+                    sizes::ELEMENT_MD,
+                    false,
+                )
+                .text_size(px(type_scale::BODY))
+                .text_color(t.text_secondary)
+                .id("wiz-cancel")
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.vm.modal = None;
+                    cx.notify();
+                })),
+            )
+            .child(
+                page_button(
+                    t,
+                    ButtonTone::Secondary,
+                    None,
+                    "Save",
+                    sizes::ELEMENT_MD,
+                    invalid,
+                )
+                .text_size(px(type_scale::BODY))
+                .id("wiz-save")
+                .when(!invalid, |el| {
+                    el.on_click(cx.listener(|this, _, _, cx| {
+                        this.wizard_save(false, cx);
+                    }))
+                }),
+            )
+            .child(
+                page_button(
+                    t,
+                    ButtonTone::Primary,
+                    None,
+                    "Save and connect",
+                    sizes::ELEMENT_MD,
+                    invalid,
+                )
+                .px(px(14.0))
+                .text_size(px(type_scale::BODY))
+                .id("wiz-save-connect")
+                .when(!invalid, |el| {
+                    el.on_click(cx.listener(|this, _, _, cx| {
+                        this.wizard_save(true, cx);
+                    }))
+                }),
+            )
+    }
 
+    /// "Paste a connection string": the field, Fill in or Clear, and what was filled.
+    fn render_wizard_paste(&self, t: &AstryxTokens, ui: &WizardUi, cx: &mut Context<Self>) -> Div {
+        let filled = ui.paste_feedback.as_ref().is_some_and(|(ok, _)| *ok);
         let feedback = match &ui.paste_feedback {
             Some((ok, msg)) => div()
                 .flex()
-                .items_start()
+                .items_center()
                 .gap(px(6.0))
-                .text_size(px(type_scale::SMALL))
+                .text_size(px(type_scale::CODE))
                 .line_height(px(18.0))
                 .text_color(if *ok { t.success } else { t.danger })
                 .child(lucide(
                     if *ok {
-                        IconName::CircleCheck
+                        IconName::Check
                     } else {
                         IconName::CircleAlert
                     },
@@ -908,20 +973,15 @@ impl StudioShell {
                 ))
                 .child(msg.clone()),
             None => div()
-                .text_size(px(type_scale::CAPTION))
+                .text_size(px(type_scale::SMALL))
                 .line_height(px(16.0))
-                .text_color(t.text_secondary)
-                .child(
-                    "Supports postgres://, postgresql://, mysql://, and sqlite:///path. A password in the string only fills the password field; it is not remembered unless you choose to.",
-                ),
+                .text_color(t.text_muted)
+                .child("Supports postgres://, postgresql://, mysql://, and sqlite:///path. A password in the string fills the password field only."),
         };
-        let paste = div()
+        div()
             .flex()
             .flex_col()
             .gap(px(6.0))
-            .p(px(14.0))
-            .rounded(px(radii::CONTAINER))
-            .bg(t.sunken)
             .child(
                 div()
                     .text_size(px(type_scale::LABEL))
@@ -934,30 +994,63 @@ impl StudioShell {
                     .flex()
                     .items_center()
                     .gap(px(8.0))
-                    .child(div().flex_1().min_w_0().child(PageInput {
-                        key: PASTE_KEY,
-                        placeholder: "postgres://user@host:5432/database",
-                        icon: Some((IconName::ClipboardPaste, t.text_secondary)),
-                        shell: cx.weak_entity(),
-                        on_enter: Some(paste_on_enter),
-                    }))
+                    .h(px(36.0))
+                    .pl(px(12.0))
+                    .pr(px(4.0))
+                    .rounded(px(radii::ELEMENT))
+                    .bg(t.sunken)
+                    .border_1()
+                    .border_color(t.border)
+                    .child(lucide(IconName::ClipboardPaste, 14.0, t.text_muted))
                     .child(
-                        soft_button(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .font_family(type_scale::MONO_FAMILY)
+                            .child(PageInput {
+                                key: PASTE_KEY,
+                                placeholder: "postgres://user@host:5432/database",
+                                icon: None,
+                                shell: cx.weak_entity(),
+                                on_enter: Some(paste_on_enter),
+                                plain: true,
+                            }),
+                    )
+                    .child(
+                        page_button(
                             t,
                             ButtonTone::Secondary,
-                            ButtonSize::Medium,
-                            "Fill in",
+                            None,
+                            if filled { "Clear" } else { "Fill in" },
+                            sizes::ELEMENT_SM,
                             false,
                         )
+                        .rounded(px(8.0))
                         .id("wiz-paste-apply")
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.wizard_apply_connection_string(window, cx);
-                        })),
+                        .on_click(cx.listener(
+                            move |this, _, window, cx| {
+                                if filled {
+                                    if let Some(paste) = page_input(cx, PASTE_KEY) {
+                                        paste.update(cx, |i, cx| i.set_value("", window, cx));
+                                    }
+                                    cx.default_global::<WizardUi>().paste_feedback = None;
+                                    cx.notify();
+                                } else {
+                                    this.wizard_apply_connection_string(window, cx);
+                                }
+                            },
+                        )),
                     ),
             )
-            .child(feedback);
+            .child(feedback)
+    }
 
-        let engines = div().flex().flex_wrap().gap(px(8.0)).children(
+    fn render_wizard_general(&self, t: &AstryxTokens, cx: &mut Context<Self>) -> Div {
+        let w = &self.vm.wizard;
+        let strict = self.vm.settings.strict_prod_readonly;
+        let invalid_port = self.wizard_port_invalid(cx);
+
+        let engines = seg_track(t).children(
             [
                 EngineKind::Postgres,
                 EngineKind::Mysql,
@@ -966,7 +1059,8 @@ impl StudioShell {
             ]
             .into_iter()
             .map(|eng| {
-                select_pill(t, eng.display_name(), w.engine == eng)
+                seg(t, eng.display_name(), w.engine == eng, 14.0)
+                    .h(px(30.0))
                     .id(SharedString::from(format!("eng-{eng:?}")))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.vm.wizard.engine = eng;
@@ -980,39 +1074,57 @@ impl StudioShell {
             }),
         );
 
-        let envs = div().flex().flex_wrap().gap(px(8.0)).children(
+        let hover = t.surface_hover;
+        let envs = seg_track(t).gap(px(2.0)).children(
             [
-                Environment::Local,
-                Environment::Dev,
-                Environment::Staging,
-                Environment::Production,
+                (Environment::Local, t.surface, t.text_secondary),
+                (Environment::Dev, t.success_bg, t.success),
+                (Environment::Staging, t.warning_bg, t.warning),
+                (Environment::Production, t.prod_bg, t.prod_fg),
             ]
             .into_iter()
-            .map(|env| {
-                select_pill(
-                    t,
-                    format!("{} {}", env_symbol(env), env_name(env)),
-                    w.environment == env,
-                )
-                .id(SharedString::from(format!("env-{env:?}")))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.vm.wizard.environment = env;
-                    if env.is_production() {
-                        this.vm.wizard.readonly = true;
-                        this.vm.wizard.history_save_sql = false;
-                    }
-                    cx.notify();
-                }))
+            .map(|(env, bg, fg)| {
+                let on = w.environment == env;
+                div()
+                    .id(SharedString::from(format!("env-{env:?}")))
+                    .flex()
+                    .items_center()
+                    .h(px(30.0))
+                    .px(px(12.0))
+                    .rounded(px(8.0))
+                    .cursor_pointer()
+                    .whitespace_nowrap()
+                    .text_size(px(type_scale::SMALL))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .when(on, |el| el.bg(bg).shadow(t.shadow_low()).text_color(fg))
+                    .when(!on, |el| {
+                        el.text_color(t.text_secondary).hover(move |s| s.bg(hover))
+                    })
+                    .child(format!("{} {}", env_symbol(env), env.label()))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.vm.wizard.environment = env;
+                        if env.is_production() {
+                            this.vm.wizard.readonly = true;
+                            this.vm.wizard.history_save_sql = false;
+                        }
+                        cx.notify();
+                    }))
             }),
         );
 
         let mut col = div()
             .flex()
             .flex_col()
-            .gap(px(18.0))
-            .child(paste)
-            .child(field(t, "Engine", None, engines))
-            .child(field(t, "Environment", None, envs));
+            .gap(px(14.0))
+            .child(form_field(t, "Name", boxed_input(t, &self.wiz_name, false)))
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap(px(20.0))
+                    .child(form_field(t, "Engine", engines))
+                    .child(form_field(t, "Environment", envs)),
+            );
 
         if w.environment.is_production() {
             col = col.child(
@@ -1024,9 +1136,7 @@ impl StudioShell {
                     .py(px(12.0))
                     .rounded(px(radii::CONTAINER))
                     .bg(t.prod_bg)
-                    .border_1()
-                    .border_color(t.prod_border)
-                    .child(lucide(IconName::Lock, 15.0, t.prod_fg))
+                    .child(div().pt(px(2.0)).child(lucide(IconName::Lock, 16.0, t.prod_fg)))
                     .child(
                         div()
                             .flex()
@@ -1034,63 +1144,83 @@ impl StudioShell {
                             .gap(px(2.0))
                             .child(
                                 div()
-                                    .text_size(px(type_scale::LABEL))
+                                    .text_size(px(type_scale::BODY))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(t.prod_fg)
-                                    .child("Production opens read-only automatically"),
+                                    .child("\u{25a0} Production \u{00b7} read-only"),
                             )
                             .child(
                                 div()
-                                    .text_size(px(type_scale::SMALL))
+                                    .text_size(px(type_scale::CODE))
                                     .line_height(px(18.0))
                                     .text_color(t.prod_fg)
                                     .child(if strict {
-                                        "Writes are blocked and SQL text is not saved in Activity. Read-only is locked by Settings › Privacy & safety."
+                                        "Production profiles open read-only. The agent stays in Plan mode and cannot run writes. Read-only is locked by Settings \u{203a} Privacy."
                                     } else {
-                                        "Writes are blocked and SQL text is not saved in Activity. You can change this under Advanced & safety."
+                                        "Production profiles open read-only. The agent stays in Plan mode and cannot run writes."
                                     }),
                             ),
                     ),
             );
         }
 
-        col = col.child(field(
-            t,
-            "Name",
-            Some("Shown in the sidebar and in threads. Leave blank to use the engine and host."),
-            Input::new(&self.wiz_name),
-        ));
-
         if w.engine.is_file_based() {
-            col.child(field(
+            col = col.child(form_field(
                 t,
                 "Database file",
-                Some("SQLite opens this file on your Mac directly; there is no network route or TLS."),
-                Input::new(&self.wiz_sqlite),
-            ))
-        } else {
+                boxed_input(t, &self.wiz_sqlite, true),
+            ));
             col.child(
+                div()
+                    .text_size(px(type_scale::SMALL))
+                    .line_height(px(16.0))
+                    .text_color(t.text_muted)
+                    .child("SQLite opens this file on your Mac directly; there is no network route or TLS."),
+            )
+        } else {
+            col = col.child(
                 div()
                     .flex()
                     .gap(px(12.0))
-                    .child(div().flex_1().min_w_0().child(field(
+                    .child(div().flex_1().min_w_0().child(form_field(
                         t,
                         "Host",
-                        None,
-                        Input::new(&self.wiz_host),
+                        boxed_input(t, &self.wiz_host, true),
                     )))
-                    .child(div().w(px(110.0)).child(field(
-                        t,
-                        "Port",
-                        None,
-                        Input::new(&self.wiz_port),
-                    )))
-                    .child(div().w(px(200.0)).child(field(
+                    .child(
+                        div().w(px(120.0)).child(form_field(
+                            t,
+                            "Port",
+                            boxed_input(t, &self.wiz_port, true)
+                                .when(invalid_port, |el| el.border_color(t.danger)),
+                        )),
+                    )
+                    .child(div().w(px(198.0)).child(form_field(
                         t,
                         "Database",
-                        None,
-                        Input::new(&self.wiz_db),
+                        boxed_input(t, &self.wiz_db, true),
                     ))),
+            );
+            if invalid_port {
+                col = col.child(
+                    div()
+                        .mt(px(-6.0))
+                        .flex()
+                        .items_center()
+                        .gap(px(6.0))
+                        .text_size(px(type_scale::CODE))
+                        .line_height(px(18.0))
+                        .text_color(t.danger)
+                        .child(lucide(IconName::CircleAlert, 14.0, t.danger))
+                        .child("Port must be between 1 and 65535"),
+                );
+            }
+            col.child(
+                div()
+                    .text_size(px(type_scale::SMALL))
+                    .line_height(px(16.0))
+                    .text_color(t.text_muted)
+                    .child("User name and password are on the Authentication step. Read-only and TLS rules are on Advanced & safety."),
             )
         }
     }
@@ -1108,9 +1238,11 @@ impl StudioShell {
         }
 
         let kind = w.transport_kind;
-        let transports = div().flex().flex_wrap().gap(px(8.0)).children(
+        let transports = seg_track(t).grid().grid_cols(4).gap(px(2.0)).children(
             TransportKindChoice::ALL.iter().copied().map(|tk| {
-                select_pill(t, transport_name(tk), kind == tk)
+                seg(t, transport_name(tk), kind == tk, 8.0)
+                    .h(px(30.0))
+                    .justify_center()
                     .id(SharedString::from(format!("tk-{tk:?}")))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.vm.wizard.transport_kind = tk;
@@ -1123,48 +1255,30 @@ impl StudioShell {
         let port = self.wiz_port.read(cx).value().to_string();
         let target = self.wiz_transport_target.read(cx).value().to_string();
 
-        let mut col = div()
-            .flex()
-            .flex_col()
-            .gap(px(18.0))
-            .child(field(t, "Route", None, transports));
+        let mut col = div().flex().flex_col().gap(px(14.0)).child(form_field(
+            t,
+            "How to reach the database",
+            transports,
+        ));
 
         if let Some((label, hint)) = target_field(kind) {
-            col = col.child(field(
-                t,
-                label,
-                Some(hint),
-                Input::new(&self.wiz_transport_target),
-            ));
+            col = col
+                .child(form_field(
+                    t,
+                    label,
+                    boxed_input(t, &self.wiz_transport_target, true),
+                ))
+                .child(
+                    div()
+                        .mt(px(-8.0))
+                        .text_size(px(type_scale::SMALL))
+                        .line_height(px(16.0))
+                        .text_color(t.text_muted)
+                        .child(hint),
+                );
         }
 
-        // Route preview.
-        let nodes = route_nodes(kind, &target, &host, &port);
-        let last = nodes.len().saturating_sub(1);
-        let mut path = div().flex().flex_wrap().items_center().gap(px(6.0));
-        for (i, node) in nodes.into_iter().enumerate() {
-            path = path.child(
-                div()
-                    .flex()
-                    .items_center()
-                    .h(px(24.0))
-                    .px(px(10.0))
-                    .rounded_full()
-                    .bg(if i == last {
-                        t.surface
-                    } else {
-                        t.surface_raised
-                    })
-                    .when(i == last, |el| el.border_1().border_color(t.border))
-                    .font_family(type_scale::MONO_FAMILY)
-                    .text_size(px(type_scale::CAPTION))
-                    .text_color(t.text_primary)
-                    .child(node),
-            );
-            if i != last {
-                path = path.child(lucide(IconName::ArrowRight, 13.0, t.text_secondary));
-            }
-        }
+        // Route preview: one card per hop, then TLS for the last one.
         let effective_tls = if kind == TransportKindChoice::GcpCloudSql {
             TlsMode::LoopbackProxy
         } else {
@@ -1174,6 +1288,82 @@ impl StudioShell {
             effective_tls,
             TlsMode::VerifyFull | TlsMode::VerifyCa | TlsMode::LoopbackProxy
         );
+        let nodes = route_nodes(kind, &target, &host, &port);
+        let last = nodes.len().saturating_sub(1);
+        let mut path = div().flex().flex_wrap().items_center().gap(px(6.0));
+        for (i, node) in nodes.into_iter().enumerate() {
+            let caption = if i == 0 {
+                "This Mac"
+            } else if i == last {
+                "Database"
+            } else {
+                transport_name(kind)
+            };
+            let value = if i == 0 && node.starts_with("Local ") {
+                node.trim_start_matches("Local ").to_string()
+            } else if i == 0 {
+                "this Mac".to_string()
+            } else {
+                node
+            };
+            path = path.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .px(px(10.0))
+                    .py(px(4.0))
+                    .rounded(px(radii::ELEMENT))
+                    .bg(t.surface)
+                    .shadow(t.shadow_low())
+                    .child(
+                        div()
+                            .text_size(px(type_scale::CAPTION))
+                            .line_height(px(14.0))
+                            .text_color(t.text_muted)
+                            .child(caption),
+                    )
+                    .child(
+                        div()
+                            .font_family(type_scale::MONO_FAMILY)
+                            .text_size(px(type_scale::CODE))
+                            .line_height(px(18.0))
+                            .text_color(t.text_primary)
+                            .child(value),
+                    ),
+            );
+            if i != last {
+                path = path.child(lucide(IconName::ArrowRight, 14.0, t.text_muted));
+            } else {
+                let (bg, fg, label) = if tls_ok {
+                    (t.success_bg, t.success, "TLS")
+                } else {
+                    (t.warning_bg, t.warning, "No TLS check")
+                };
+                path = path.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(4.0))
+                        .h(px(20.0))
+                        .px(px(8.0))
+                        .rounded_full()
+                        .bg(bg)
+                        .text_size(px(type_scale::CAPTION))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(fg)
+                        .child(lucide(
+                            if tls_ok {
+                                IconName::Lock
+                            } else {
+                                IconName::TriangleAlert
+                            },
+                            11.0,
+                            fg,
+                        ))
+                        .child(label),
+                );
+            }
+        }
         let host_for_tls = if host.trim().is_empty() {
             "of the database".to_string()
         } else {
@@ -1187,27 +1377,27 @@ impl StudioShell {
             tls_line.push_str(" The tunnel's 127.0.0.1 address is never used for the check.");
         }
         col = col.child(
-            card_surface(t)
-                .gap(px(10.0))
-                .child(section_header(t, "Route preview"))
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(8.0))
+                .px(px(14.0))
+                .py(px(12.0))
+                .rounded(px(radii::CONTAINER))
+                .bg(t.sunken)
+                .child(
+                    div()
+                        .text_size(px(type_scale::LABEL))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(t.text_primary)
+                        .child("Route preview"),
+                )
                 .child(path)
                 .child(
                     div()
-                        .flex()
-                        .items_start()
-                        .gap(px(6.0))
                         .text_size(px(type_scale::SMALL))
-                        .line_height(px(18.0))
+                        .line_height(px(16.0))
                         .text_color(if tls_ok { t.text_secondary } else { t.warning })
-                        .child(lucide(
-                            if tls_ok {
-                                IconName::ShieldCheck
-                            } else {
-                                IconName::TriangleAlert
-                            },
-                            14.0,
-                            if tls_ok { t.success } else { t.warning },
-                        ))
                         .child(format!("{}: {tls_line}", tls_name(effective_tls))),
                 ),
         );
@@ -1232,7 +1422,7 @@ impl StudioShell {
             ));
         }
 
-        let methods = div().flex().flex_wrap().gap(px(8.0)).children(
+        let methods = seg_track(t).flex_wrap().gap(px(2.0)).children(
             [
                 AuthMethod::Password,
                 AuthMethod::None,
@@ -1242,7 +1432,8 @@ impl StudioShell {
             ]
             .into_iter()
             .map(|am| {
-                select_pill(t, auth_name(am), w.auth_method == am)
+                seg(t, auth_name(am), w.auth_method == am, 12.0)
+                    .h(px(30.0))
                     .id(SharedString::from(format!("am-{am:?}")))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.vm.wizard.auth_method = am;
@@ -1255,14 +1446,14 @@ impl StudioShell {
             div()
                 .flex()
                 .flex_col()
-                .gap(px(18.0))
-                .child(field(t, "Sign-in method", None, methods));
+                .gap(px(14.0))
+                .child(form_field(t, "Sign-in method", methods));
 
-        let user_field =
-            div()
-                .flex_1()
-                .min_w_0()
-                .child(field(t, "User name", None, Input::new(&self.wiz_user)));
+        let user_field = div().flex_1().min_w_0().child(form_field(
+            t,
+            "User name",
+            boxed_input(t, &self.wiz_user, true),
+        ));
 
         match w.auth_method {
             AuthMethod::None => {
@@ -1274,34 +1465,38 @@ impl StudioShell {
                 );
             }
             AuthMethod::Password => {
-                let editing_hint = if w.editing_id.is_some() {
-                    Some("Saved passwords are never shown. Leave blank to keep the current one.")
-                } else {
-                    None
-                };
+                let hover = t.surface_hover;
                 col = col
                     .child(
                         div().flex().gap(px(12.0)).child(user_field).child(
-                            div().flex_1().min_w_0().child(field(
+                            div().flex_1().min_w_0().child(form_field(
                                 t,
                                 "Password",
-                                editing_hint,
-                                Input::new(&self.wiz_pass),
+                                boxed_input(t, &self.wiz_pass, false),
                             )),
                         ),
                     )
+                    .when(w.editing_id.is_some(), |el| {
+                        el.child(
+                            div()
+                                .mt(px(-8.0))
+                                .text_size(px(type_scale::SMALL))
+                                .text_color(t.text_muted)
+                                .child("Saved passwords are never shown. Leave blank to keep the current one."),
+                        )
+                    })
                     .child(
                         div()
                             .id("wiz-remember-toggle")
                             .flex()
                             .items_start()
                             .gap(px(10.0))
-                            .p(px(12.0))
+                            .px(px(14.0))
+                            .py(px(12.0))
                             .rounded(px(radii::CONTAINER))
-                            .border_1()
-                            .border_color(t.border)
+                            .bg(t.sunken)
                             .cursor_pointer()
-                            .hover(|s| s.bg(t.surface_hover))
+                            .hover(move |s| s.bg(hover))
                             .child(checkbox(t, w.remember_secret))
                             .child(
                                 div()
@@ -1318,7 +1513,7 @@ impl StudioShell {
                                     .child(
                                         div()
                                             .text_size(px(type_scale::SMALL))
-                                            .line_height(px(18.0))
+                                            .line_height(px(16.0))
                                             .text_color(t.text_secondary)
                                             .child(if w.remember_secret {
                                                 "On: the password is stored in the macOS Keychain, never in plain text, and reused next time."
@@ -1345,7 +1540,7 @@ impl StudioShell {
                         .items_start()
                         .gap(px(8.0))
                         .text_size(px(type_scale::SMALL))
-                        .line_height(px(18.0))
+                        .line_height(px(16.0))
                         .text_color(t.text_secondary)
                         .child(lucide(IconName::KeyRound, 14.0, t.text_secondary))
                         .child(format!(
@@ -1360,10 +1555,10 @@ impl StudioShell {
     fn render_wizard_advanced(&self, t: &AstryxTokens, cx: &mut Context<Self>) -> Div {
         let w = &self.vm.wizard;
         let locked = self.vm.settings.strict_prod_readonly && w.environment.is_production();
-        let mut col = div().flex().flex_col().gap(px(18.0));
+        let mut col = div().flex().flex_col().gap(px(14.0));
 
         if !w.engine.is_file_based() {
-            let modes = div().flex().flex_wrap().gap(px(8.0)).children(
+            let modes = seg_track(t).gap(px(2.0)).children(
                 [
                     TlsMode::VerifyFull,
                     TlsMode::VerifyCa,
@@ -1372,7 +1567,8 @@ impl StudioShell {
                 ]
                 .into_iter()
                 .map(|tm| {
-                    select_pill(t, tls_name(tm), w.tls_mode == tm)
+                    seg(t, tls_name(tm), w.tls_mode == tm, 12.0)
+                        .h(px(30.0))
                         .id(SharedString::from(format!("tls-{tm:?}")))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.vm.wizard.tls_mode = tm;
@@ -1380,12 +1576,14 @@ impl StudioShell {
                         }))
                 }),
             );
-            col = col.child(field(
-                t,
-                "TLS",
-                Some("Verify full checks the certificate chain and the original host name. It is the default."),
-                modes,
-            ));
+            col = col.child(form_field(t, "TLS", modes)).child(
+                div()
+                    .mt(px(-8.0))
+                    .text_size(px(type_scale::SMALL))
+                    .line_height(px(16.0))
+                    .text_color(t.text_muted)
+                    .child("Verify full checks the certificate chain and the original host name. It is the default."),
+            );
             if w.transport_kind == TransportKindChoice::GcpCloudSql {
                 col = col.child(state_banner(
                     t,
@@ -1411,10 +1609,10 @@ impl StudioShell {
                 .items_center()
                 .gap(px(6.0))
                 .child(lucide(IconName::Lock, 13.0, t.text_secondary))
-                .child(toggle_switch(t, true))
+                .child(switch(t, true))
                 .into_any_element()
         } else {
-            toggle_switch(t, w.readonly)
+            switch(t, w.readonly)
                 .id("wiz-ro-toggle")
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.vm.wizard.readonly = !this.vm.wizard.readonly;
@@ -1422,46 +1620,66 @@ impl StudioShell {
                 }))
                 .into_any_element()
         };
-        let history_control = toggle_switch(t, w.history_save_sql)
+        let history_control = switch(t, w.history_save_sql)
             .id("wiz-hist-toggle")
             .on_click(cx.listener(|this, _, _, cx| {
                 this.vm.wizard.history_save_sql = !this.vm.wizard.history_save_sql;
                 cx.notify();
             }));
-
+        let row = |first: bool, label: &'static str, desc: &'static str, control: AnyElement| {
+            div()
+                .flex()
+                .items_center()
+                .gap(px(16.0))
+                .px(px(14.0))
+                .py(px(12.0))
+                .when(!first, |el| el.border_t_1().border_color(t.border_subtle))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .child(
+                            div()
+                                .text_size(px(type_scale::LABEL))
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(t.text_primary)
+                                .child(label),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(type_scale::SMALL))
+                                .line_height(px(16.0))
+                                .text_color(t.text_secondary)
+                                .child(desc),
+                        ),
+                )
+                .child(control)
+        };
         col.child(
             div()
                 .flex()
                 .flex_col()
-                .gap(px(8.0))
-                .child(
-                    div()
-                        .text_size(px(type_scale::LABEL))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(t.text_primary)
-                        .child("Safety"),
-                )
-                .child(
-                    rows_card(t)
-                        .child(setting_row(
-                            t,
-                            true,
-                            "Read-only",
-                            if locked {
-                                "Locked on for production by Settings › Privacy & safety."
-                            } else {
-                                "Blocks writes from the editor, the data grid, and agent plans."
-                            },
-                            readonly_control,
-                        ))
-                        .child(setting_row(
-                            t,
-                            false,
-                            "Save SQL text in Activity",
-                            "When off, Activity records the run, duration, and status but not the SQL. Off by default for production.",
-                            history_control,
-                        )),
-                ),
+                .rounded(px(radii::CONTAINER))
+                .border_1()
+                .border_color(t.border)
+                .child(row(
+                    true,
+                    "Read-only",
+                    if locked {
+                        "Locked on for production by Settings \u{203a} Privacy."
+                    } else {
+                        "Blocks writes from the editor, the data grid, and agent plans."
+                    },
+                    readonly_control,
+                ))
+                .child(row(
+                    false,
+                    "Save SQL text in Activity",
+                    "When off, Activity records the run, duration, and status but not the SQL. Off by default for production.",
+                    history_control.into_any_element(),
+                )),
         )
     }
 
@@ -1472,6 +1690,7 @@ impl StudioShell {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let content = self.render_connection_wizard(tokens, cx).into_any_element();
+        let footer = self.render_wizard_footer(tokens, cx).into_any_element();
         super::ask::dialog_frame(
             tokens,
             if self.vm.wizard.editing_id.is_some() {
@@ -1479,41 +1698,111 @@ impl StudioShell {
             } else {
                 "New connection"
             },
-            780.0,
+            720.0,
             content,
-            div(),
+            footer,
             cx,
         )
         .into_any_element()
     }
 }
 
-/// Helper tools the route needs: a warning for missing ones, or a quiet confirmation.
+/// Label above a control, 6 pt apart.
+fn form_field(t: &AstryxTokens, label: &str, control: impl IntoElement) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(6.0))
+        .min_w_0()
+        .child(
+            div()
+                .text_size(px(type_scale::LABEL))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(t.text_primary)
+                .child(label.to_string()),
+        )
+        .child(control)
+}
+
+/// A 36 pt text field on `surface` with a strong hairline, in mono for technical values.
+fn boxed_input(t: &AstryxTokens, input: &Entity<InputState>, mono: bool) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .h(px(36.0))
+        .px(px(12.0))
+        .rounded(px(radii::ELEMENT))
+        .bg(t.surface)
+        .border_1()
+        .border_color(t.border_strong)
+        .when(mono, |el| el.font_family(type_scale::MONO_FAMILY))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .child(
+                    Input::new(input)
+                        .appearance(false)
+                        .px_0()
+                        .text_size(px(if mono {
+                            type_scale::CODE
+                        } else {
+                            type_scale::BODY
+                        })),
+                ),
+        )
+}
+
+/// Helper tools the route needs: a quiet confirmation with the path, or a warning.
 fn helper_notice(t: &AstryxTokens, needed: &[&'static str], helpers: &[HelperStatus]) -> Div {
-    if helpers.is_empty() {
-        return div()
+    let strip = |bg, fg| {
+        div()
             .flex()
             .items_center()
-            .gap(px(6.0))
-            .text_size(px(type_scale::SMALL))
-            .text_color(t.text_secondary)
-            .child(lucide(IconName::LoaderCircle, 14.0, t.text_secondary))
-            .child(format!("Checking helper tools: {}…", needed.join(", ")));
+            .gap(px(8.0))
+            .px(px(12.0))
+            .py(px(8.0))
+            .rounded(px(radii::ELEMENT))
+            .bg(bg)
+            .text_size(px(type_scale::CODE))
+            .line_height(px(18.0))
+            .text_color(fg)
+    };
+    if helpers.is_empty() {
+        return strip(t.sunken, t.text_secondary)
+            .child(lucide(IconName::LoaderCircle, 14.0, t.info))
+            .child(format!(
+                "Checking helper tools: {}\u{2026}",
+                needed.join(", ")
+            ));
     }
-    let missing: Vec<&HelperStatus> = needed
+    let found: Vec<&HelperStatus> = needed
         .iter()
         .filter_map(|id| helpers.iter().find(|h| h.helper_id == *id))
-        .filter(|h| !h.installed)
         .collect();
+    let missing: Vec<&&HelperStatus> = found.iter().filter(|h| !h.installed).collect();
     if missing.is_empty() {
-        return div()
-            .flex()
-            .items_center()
-            .gap(px(6.0))
-            .text_size(px(type_scale::SMALL))
-            .text_color(t.text_secondary)
-            .child(lucide(IconName::CircleCheck, 14.0, t.success))
-            .child(format!("Helper tools found: {}", needed.join(", ")));
+        let mut row =
+            strip(t.success_bg, t.success).child(lucide(IconName::Check, 14.0, t.success));
+        for (i, h) in found.iter().enumerate() {
+            if i > 0 {
+                row = row.child("\u{00b7}");
+            }
+            row = row
+                .child(format!("{} found at\u{00a0}", h.helper_id))
+                .child(
+                    div()
+                        .font_family(type_scale::MONO_FAMILY)
+                        .text_size(px(type_scale::SMALL))
+                        .child(
+                            h.path
+                                .as_ref()
+                                .map(|p| p.display().to_string())
+                                .unwrap_or_default(),
+                        ),
+                );
+        }
+        return row;
     }
     let names: Vec<&str> = missing.iter().map(|h| h.helper_id.as_str()).collect();
     let notes: Vec<&str> = missing
@@ -1531,10 +1820,10 @@ fn helper_notice(t: &AstryxTokens, needed: &[&'static str], helpers: &[HelperSta
         ),
         "This route needs official command-line tools that were not found on this Mac.",
         Some(if notes.is_empty() {
-            "Install them, then check Settings › Helper toolchain.".to_string()
+            "Install them, then check Settings \u{203a} Helper toolchain.".to_string()
         } else {
             format!(
-                "{} Then check Settings › Helper toolchain.",
+                "{} Then check Settings \u{203a} Helper toolchain.",
                 notes.join(" ")
             )
         }),

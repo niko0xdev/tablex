@@ -1,12 +1,16 @@
-//! Explorer column on the Data & SQL page: saved connections and the schema tree.
+//! Explorer column on the Data & SQL page: the active connection and its schema tree.
 //!
-//! A calm 260 pt column on `surface` with a hairline right border. Connection rows reveal
-//! their inline actions on hover (and stay visible while selected); the schema tree lists
-//! namespaces with tables and views, and approximate row counts as captions.
+//! A 240 pt column with a hairline right border: the connection header (status dot, name,
+//! environment pill, engine and route), a filter for tables and views, the namespace tree
+//! with tables and a "Views" group, and a footer with "New SQL tab" and a schema refresh.
+//! Connection management (connect, clone, delete) lives on the Connections page.
 
+use super::cloud::hop_name;
+use super::data::page_button;
+use super::settings::{PageInput, page_input_value};
 use super::*;
-use ds_design_system::{ButtonSize, ButtonTone, icon_button_base, sizes, soft_button, type_scale};
-use ds_domain::{AppError, ErrorCategory, SchemaObjectKind};
+use ds_design_system::{ButtonTone, sizes, type_scale};
+use ds_domain::{AppError, ErrorCategory, SchemaObject, SchemaObjectKind};
 use std::cell::RefCell;
 use std::collections::HashSet;
 
@@ -14,14 +18,18 @@ use std::collections::HashSet;
 const MAX_OBJECTS_PER_NAMESPACE: usize = 200;
 /// Most user namespaces listed per connection.
 const MAX_NAMESPACES: usize = 12;
+/// Explorer column width.
+const EXPLORER_W: f32 = 240.0;
+/// Key and placeholder of the explorer filter input.
+const FILTER_KEY: &str = "explorer-filter";
+const FILTER_PLACEHOLDER: &str = "Filter tables and views";
 
-/// View-local explorer state (delete confirmation, collapsed namespaces, refreshes in
-/// flight). It only affects presentation, so it lives beside the view rather than in the
-/// shared view model. GPUI renders and dispatches on the main thread.
+/// View-local explorer state (collapsed namespaces and view groups, refreshes in flight). It only affects presentation, so it lives beside the
+/// view rather than in the shared view model. GPUI renders on the main thread.
 #[derive(Default)]
 struct ExplorerUi {
-    confirm_delete: Option<Uuid>,
     collapsed: HashSet<(Uuid, String)>,
+    views_collapsed: HashSet<(Uuid, String)>,
     refreshing: HashSet<Uuid>,
 }
 
@@ -49,225 +57,251 @@ fn approx_rows_caption(n: Option<i64>) -> Option<String> {
     Some(format!("~{text}"))
 }
 
+/// Engine and route caption under the connection name, e.g. `PostgreSQL · via SSH tunnel`.
+pub(super) fn engine_route_caption(p: &ConnectionProfile) -> String {
+    let engine = p.engine.display_name();
+    if p.engine.is_file_based() {
+        return format!("{engine} \u{00b7} local file");
+    }
+    match p.transport.hops.first() {
+        None | Some(ds_domain::TransportHop::Direct) => format!("{engine} \u{00b7} direct"),
+        Some(h) => format!("{engine} \u{00b7} via {}", hop_name(h)),
+    }
+}
+
+/// Environment pill: symbol + label on the environment tint.
+pub(super) fn env_pill(t: &AstryxTokens, env: Environment) -> gpui_kit::Div {
+    let (bg, fg) = match env {
+        Environment::Production => (t.prod_bg, t.prod_fg),
+        Environment::Staging => (t.warning_bg, t.warning),
+        Environment::Dev => (t.success_bg, t.success),
+        Environment::Local => (t.surface_raised, t.text_secondary),
+    };
+    super::data::tint_pill(
+        format!("{} {}", env_symbol(env), env.label()),
+        bg,
+        fg,
+        type_scale::CAPTION,
+        20.0,
+        8.0,
+    )
+}
+
 impl StudioShell {
+    /// The connection the explorer shows: the selected profile when it is connected,
+    /// otherwise the first connected one, otherwise the selected (or first) profile.
+    fn explorer_profile(&self) -> Option<&ConnectionProfile> {
+        let active = &self.vm.active_profile_ids;
+        let id = self
+            .vm
+            .selected_profile_id
+            .filter(|id| active.contains(id))
+            .or_else(|| active.first().copied())
+            .or(self.vm.selected_profile_id);
+        id.and_then(|id| self.vm.profiles.iter().find(|p| p.id == id))
+            .or_else(|| self.vm.profiles.first())
+    }
+
     pub(super) fn render_explorer(
         &self,
         tokens: &AstryxTokens,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let t = tokens;
-        let raw_filter = self.profile_search_input.read(cx).value().to_string();
-        let search_filter = raw_filter.trim().to_ascii_lowercase();
-        let filtered_profiles: Vec<ConnectionProfile> = self
-            .vm
-            .profiles
-            .iter()
-            .filter(|p| {
-                search_filter.is_empty()
-                    || p.name.to_ascii_lowercase().contains(&search_filter)
-                    || p.host.to_ascii_lowercase().contains(&search_filter)
-            })
-            .cloned()
-            .collect();
+        let filter = page_input_value(cx, FILTER_KEY).trim().to_ascii_lowercase();
+        let profile = self.explorer_profile().cloned();
+        let connected = profile
+            .as_ref()
+            .is_some_and(|p| self.vm.active_profile_ids.contains(&p.id));
+        let refreshing = profile
+            .as_ref()
+            .is_some_and(|p| with_ui(|ui| ui.refreshing.contains(&p.id)));
 
-        // Target for the header "New SQL tab" action: the selected profile if connected,
-        // otherwise the first connected one.
-        let sql_target = self
-            .vm
-            .selected_profile_id
-            .filter(|id| self.vm.active_profile_ids.contains(id))
-            .or_else(|| self.vm.active_profile_ids.first().copied());
-        let any_refreshing = with_ui(|ui| !ui.refreshing.is_empty());
-
-        // Header: title and quiet icon actions.
+        // Header: status dot, name, environment pill, and the engine and route.
         let header = div()
             .flex()
-            .items_center()
-            .justify_between()
-            .h(px(44.0))
+            .flex_col()
+            .gap(px(2.0))
+            .pt(px(14.0))
             .px(px(14.0))
-            .child(
-                div()
-                    .text_size(px(type_scale::BODY))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(t.text_primary)
-                    .child("Explorer"),
-            )
-            .child(
+            .pb(px(8.0))
+            .children(profile.as_ref().map(|p| {
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(2.0))
+                    .gap(px(8.0))
                     .child(
-                        icon_button_base(t, any_refreshing)
-                            .id("explorer-refresh")
-                            .child(lucide(
-                                if any_refreshing {
-                                    IconName::LoaderCircle
-                                } else {
-                                    IconName::RefreshCw
-                                },
-                                15.0,
-                                t.text_secondary,
-                            ))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                let pids = this.vm.active_profile_ids.clone();
-                                for pid in pids {
-                                    this.refresh_explorer_profile(pid, None, cx);
-                                }
-                            })),
+                        div()
+                            .flex_shrink_0()
+                            .size(px(8.0))
+                            .rounded_full()
+                            .when(connected, |el| el.bg(t.success))
+                            .when(!connected, |el| el.border_1().border_color(t.border_strong)),
                     )
                     .child(
-                        icon_button_base(t, false)
-                            .id("explorer-new-sql")
-                            .when(sql_target.is_none(), |el| el.opacity(0.45))
-                            .child(lucide(IconName::SquareTerminal, 15.0, t.text_secondary))
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                if let Some(pid) = sql_target {
-                                    this.open_new_sql_tab(pid, window, cx);
-                                } else {
-                                    this.vm.banner_info = Some(
-                                        "Connect to a database first to open a SQL editor."
-                                            .to_string(),
-                                    );
-                                    cx.notify();
-                                }
-                            })),
-                    ),
-            );
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .text_ellipsis()
+                            .text_size(px(type_scale::BODY))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(t.text_primary)
+                            .child(p.name.clone()),
+                    )
+                    .child(env_pill(t, p.environment))
+            }))
+            .children(profile.as_ref().map(|p| {
+                div()
+                    .pl(px(16.0))
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .text_ellipsis()
+                    .text_size(px(type_scale::SMALL))
+                    .text_color(t.text_muted)
+                    .child(if connected && p.readonly {
+                        format!("{} \u{00b7} read-only", p.engine.display_name())
+                    } else if connected {
+                        engine_route_caption(p)
+                    } else {
+                        format!("Not connected \u{00b7} {}", p.engine.display_name())
+                    })
+            }))
+            .when(profile.is_none(), |el| {
+                el.child(
+                    div()
+                        .text_size(px(type_scale::BODY))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(t.text_primary)
+                        .child("No connection"),
+                )
+            });
 
-        // Rounded search input.
-        let search = div().px(px(12.0)).pb(px(8.0)).child(
+        // Filter for tables and views.
+        let search = div().pt(px(4.0)).px(px(12.0)).pb(px(8.0)).child(
             div()
                 .flex()
                 .items_center()
-                .gap(px(6.0))
+                .gap(px(8.0))
                 .h(px(sizes::ELEMENT_MD))
                 .px(px(10.0))
                 .rounded(px(radii::ELEMENT))
-                .bg(t.sunken)
-                .border_1()
-                .border_color(t.border_subtle)
+                .bg(t.surface_raised)
                 .child(lucide(IconName::Search, 14.0, t.text_muted))
                 .child(
                     div()
                         .flex_1()
                         .min_w_0()
                         .text_size(px(type_scale::LABEL))
-                        .child(Input::new(&self.profile_search_input).appearance(false)),
+                        .child(PageInput {
+                            key: FILTER_KEY,
+                            placeholder: FILTER_PLACEHOLDER,
+                            icon: None,
+                            shell: cx.weak_entity(),
+                            on_enter: None,
+                            plain: true,
+                        }),
                 ),
         );
 
-        let mut list_box = div()
+        let mut tree = div()
             .id("explorer-scroll")
             .flex()
             .flex_col()
             .flex_1()
             .min_h_0()
-            .gap(px(2.0))
+            .gap(px(1.0))
+            .pt(px(2.0))
             .px(px(8.0))
-            .pb(px(8.0))
+            .pb(px(12.0))
             .overflow_y_scroll();
 
-        if self.vm.profiles.is_empty() {
-            list_box = list_box.child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .gap(px(8.0))
-                    .mx(px(4.0))
-                    .mt(px(8.0))
-                    .p(px(16.0))
-                    .rounded(px(radii::CONTAINER))
-                    .bg(t.sunken)
-                    .child(lucide(IconName::Database, 20.0, t.text_secondary))
-                    .child(
-                        div()
-                            .text_size(px(type_scale::LABEL))
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(t.text_primary)
-                            .child("No connections yet"),
-                    )
-                    .child(
-                        div()
-                            .text_center()
-                            .text_size(px(type_scale::SMALL))
-                            .line_height(px(17.0))
-                            .text_color(t.text_secondary)
-                            .child("Add PostgreSQL, MySQL, or SQLite to browse tables here."),
-                    )
-                    .child(
-                        soft_button(
-                            t,
-                            ButtonTone::Secondary,
-                            ButtonSize::Small,
-                            "New connection",
-                            false,
-                        )
-                        .id("explorer-empty-new")
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.open_connection_wizard(None, window, cx);
-                        })),
-                    ),
-            );
-        } else if filtered_profiles.is_empty() {
-            list_box = list_box.child(
-                div()
-                    .px(px(8.0))
-                    .py(px(10.0))
-                    .text_size(px(type_scale::SMALL))
-                    .text_color(t.text_secondary)
-                    .child(format!(
-                        "No connections match \u{201c}{}\u{201d}.",
-                        raw_filter.trim()
-                    )),
-            );
-        } else {
-            for prof in &filtered_profiles {
-                list_box = list_box.child(self.render_connection_row(t, prof, cx));
-                if self.vm.active_profile_ids.contains(&prof.id) {
-                    list_box = list_box.child(self.render_schema_tree(t, prof.id, cx));
-                }
+        match (&profile, connected) {
+            (None, _) => {
+                tree = tree.child(self.render_explorer_note(
+                    t,
+                    "No connections yet",
+                    "Add PostgreSQL, MySQL, or SQLite to browse tables here.",
+                    Some(("explorer-empty-new", "New connection", None)),
+                    cx,
+                ));
+            }
+            (Some(p), false) => {
+                tree = tree.child(self.render_explorer_note(
+                    t,
+                    "Not connected",
+                    "Connect to browse its tables and views.",
+                    Some(("explorer-connect", "Connect", Some(p.clone()))),
+                    cx,
+                ));
+            }
+            (Some(p), true) => {
+                tree = self.render_schema_tree(t, tree, p.id, &filter, cx);
             }
         }
 
+        // Footer: new SQL tab and schema refresh.
         let hover = t.surface_hover;
+        let sql_target = profile.as_ref().filter(|_| connected).map(|p| p.id);
+        let refresh_target = sql_target;
         let footer = div()
-            .px(px(8.0))
-            .py(px(8.0))
+            .flex()
+            .gap(px(6.0))
+            .pt(px(8.0))
+            .px(px(12.0))
+            .pb(px(12.0))
             .border_t_1()
             .border_color(t.border_subtle)
             .child(
+                page_button(
+                    t,
+                    ButtonTone::Secondary,
+                    Some(IconName::Plus),
+                    "New SQL tab",
+                    sizes::ELEMENT_SM,
+                    sql_target.is_none(),
+                )
+                .flex_1()
+                .text_size(px(type_scale::LABEL))
+                .id("explorer-new-sql")
+                .when_some(sql_target, |el, pid| {
+                    el.on_click(cx.listener(move |this, _, window, cx| {
+                        this.open_new_sql_tab(pid, window, cx);
+                    }))
+                }),
+            )
+            .child(
                 div()
-                    .id("explorer-manage-connections")
+                    .id("explorer-refresh")
                     .flex()
+                    .flex_shrink_0()
                     .items_center()
-                    .gap(px(8.0))
-                    .h(px(sizes::ELEMENT_SM + 4.0))
-                    .px(px(8.0))
+                    .justify_center()
+                    .size(px(28.0))
                     .rounded(px(radii::ELEMENT))
                     .cursor_pointer()
                     .hover(move |s| s.bg(hover))
-                    .child(lucide(IconName::Database, 14.0, t.text_secondary))
-                    .child(
-                        div()
-                            .flex_1()
-                            .text_size(px(type_scale::LABEL))
-                            .text_color(t.text_secondary)
-                            .child("Manage connections"),
-                    )
-                    .child(lucide(IconName::ChevronRight, 13.0, t.text_muted))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.vm.route = Some(AppRoute::CloudAccounts);
-                        cx.notify();
-                    })),
+                    .child(lucide(
+                        if refreshing {
+                            IconName::LoaderCircle
+                        } else {
+                            IconName::RefreshCw
+                        },
+                        14.0,
+                        t.text_secondary,
+                    ))
+                    .when_some(refresh_target, |el, pid| {
+                        el.on_click(cx.listener(move |this, _, _, cx| {
+                            this.refresh_explorer_profile(pid, None, cx);
+                        }))
+                    }),
             );
 
         div()
             .flex()
             .flex_col()
-            .w(px(layout::SIDEBAR_DEFAULT_PT))
+            .w(px(EXPLORER_W))
             .flex_shrink_0()
             .h_full()
             .overflow_hidden()
@@ -276,276 +310,87 @@ impl StudioShell {
             .border_color(t.border)
             .child(header)
             .child(search)
-            .child(list_box)
+            .child(tree)
             .child(footer)
     }
 
-    /// One saved connection: status dot, name, environment badge, engine and host caption,
-    /// and inline actions (connect or disconnect, new SQL, clone, delete).
-    fn render_connection_row(
+    /// Quiet note in the tree area with one action (new connection or connect).
+    fn render_explorer_note(
         &self,
         t: &AstryxTokens,
-        prof: &ConnectionProfile,
+        title: &'static str,
+        body: &'static str,
+        action: Option<(&'static str, &'static str, Option<ConnectionProfile>)>,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let pid = prof.id;
-        let is_connected = self.vm.active_profile_ids.contains(&pid);
-        let is_selected = self.vm.selected_profile_id == Some(pid);
-        let confirming_delete = with_ui(|ui| ui.confirm_delete == Some(pid));
-        let group = SharedString::from(format!("conn-group-{pid}"));
-
-        let location = if prof.engine.is_file_based() {
-            prof.sqlite_path
-                .as_ref()
-                .and_then(|p| p.file_name())
-                .and_then(|n| n.to_str())
-                .unwrap_or("SQLite file")
-                .to_string()
-        } else {
-            format!("{}:{}", prof.host, prof.port)
-        };
-        let caption = format!(
-            "{} \u{00b7} {} \u{00b7} {}",
-            if is_connected {
-                "Connected"
-            } else {
-                "Not connected"
-            },
-            prof.engine.display_name(),
-            location
-        );
-
-        let action = |id: String, icon: IconName, colour: gpui_kit::Hsla| {
-            icon_button_base(t, false)
-                .id(SharedString::from(id))
-                .size(px(24.0))
-                .rounded(px(radii::INNER))
-                .child(lucide(icon, 13.0, colour))
-        };
-
-        let prof_connect = prof.clone();
-        let prof_clone = prof.clone();
-        let actions = div()
-            .flex()
-            .items_center()
-            .gap(px(1.0))
-            .flex_shrink_0()
-            .when(!is_selected && !confirming_delete, |el| {
-                el.invisible().group_hover(group.clone(), |s| s.visible())
-            })
-            .child(
-                action(
-                    format!("conn-toggle-{pid}"),
-                    if is_connected {
-                        IconName::Unplug
-                    } else {
-                        IconName::Plug
-                    },
-                    t.text_secondary,
-                )
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    if is_connected {
-                        this.disconnect_profile(pid, cx);
-                    } else {
-                        this.connect_profile(prof_connect.clone(), cx);
-                    }
-                })),
-            )
-            .child(
-                action(
-                    format!("conn-sql-{pid}"),
-                    IconName::SquareTerminal,
-                    t.text_secondary,
-                )
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    this.open_new_sql_tab(pid, window, cx);
-                })),
-            )
-            .child(
-                action(
-                    format!("conn-clone-{pid}"),
-                    IconName::Copy,
-                    t.text_secondary,
-                )
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    let copy = prof_clone.cloned_with_name(format!("{} (copy)", prof_clone.name));
-                    let _ = this.services.repo.upsert_profile(&copy);
-                    this.vm.profiles = this.services.repo.list_profiles().unwrap_or_default();
-                    cx.notify();
-                })),
-            )
-            .child(
-                action(format!("conn-del-{pid}"), IconName::Trash, t.text_secondary).on_click(
-                    cx.listener(move |_, _, _, cx| {
-                        with_ui(|ui| ui.confirm_delete = Some(pid));
-                        cx.notify();
-                    }),
-                ),
-            );
-
-        let hover = t.surface_hover;
-        let row = div()
-            .id(SharedString::from(format!("prof-row-{pid}")))
-            .group(group)
+        div()
             .flex()
             .flex_col()
-            .gap(px(2.0))
-            .px(px(10.0))
-            .py(px(8.0))
-            .rounded(px(radii::ELEMENT))
-            .cursor_pointer()
-            .when(is_selected, |el| el.bg(t.surface_raised))
-            .when(!is_selected, |el| el.hover(move |s| s.bg(hover)))
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.vm.selected_profile_id = Some(pid);
-                cx.notify();
-            }))
+            .items_start()
+            .gap(px(6.0))
+            .mx(px(4.0))
+            .mt(px(6.0))
+            .p(px(12.0))
+            .rounded(px(radii::CONTAINER))
+            .bg(t.sunken)
             .child(
                 div()
-                    .flex()
-                    .items_center()
-                    .gap(px(8.0))
-                    .child(
-                        div()
-                            .flex_shrink_0()
-                            .size(px(7.0))
-                            .rounded_full()
-                            .when(is_connected, |el| el.bg(t.success))
-                            .when(!is_connected, |el| {
-                                el.border_1().border_color(t.border_strong)
-                            }),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .overflow_hidden()
-                            .whitespace_nowrap()
-                            .text_ellipsis()
-                            .text_size(px(type_scale::LABEL))
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(t.text_primary)
-                            .child(prof.name.clone()),
-                    )
-                    .child(env_badge(t, prof.environment)),
+                    .text_size(px(type_scale::LABEL))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(t.text_primary)
+                    .child(title),
             )
             .child(
                 div()
-                    .flex()
-                    .items_center()
-                    .gap(px(6.0))
-                    .pl(px(15.0))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .overflow_hidden()
-                            .whitespace_nowrap()
-                            .text_ellipsis()
-                            .text_size(px(type_scale::CAPTION))
-                            .text_color(t.text_secondary)
-                            .child(caption),
-                    )
-                    .child(actions),
-            );
-
-        let mut wrap = div().flex().flex_col().gap(px(4.0)).child(row);
-        if confirming_delete {
-            let name = prof.name.clone();
-            wrap = wrap.child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(8.0))
-                    .mx(px(4.0))
-                    .p(px(12.0))
-                    .rounded(px(radii::CONTAINER))
-                    .bg(t.danger_bg)
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(6.0))
-                            .child(lucide(IconName::TriangleAlert, 13.0, t.danger))
-                            .child(
-                                div()
-                                    .text_size(px(type_scale::SMALL))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(t.danger)
-                                    .child(format!("Delete \u{201c}{name}\u{201d}?")),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(type_scale::CAPTION))
-                            .line_height(px(15.0))
-                            .text_color(t.danger)
-                            .child(
-                                "This removes the saved connection from Database Studio. The database itself is not changed.",
-                            ),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .justify_end()
-                            .gap(px(6.0))
-                            .child(
-                                soft_button(t, ButtonTone::Ghost, ButtonSize::Small, "Cancel", false)
-                                    .id(SharedString::from(format!("conn-del-cancel-{pid}")))
-                                    .on_click(cx.listener(|_, _, _, cx| {
-                                        with_ui(|ui| ui.confirm_delete = None);
-                                        cx.notify();
-                                    })),
-                            )
-                            .child(
-                                soft_button(t, ButtonTone::Primary, ButtonSize::Small, "Delete", false)
-                                    .id(SharedString::from(format!("conn-del-confirm-{pid}")))
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        with_ui(|ui| ui.confirm_delete = None);
-                                        this.disconnect_profile(pid, cx);
-                                        let _ = this.services.repo.delete_profile(pid);
-                                        this.vm.profiles =
-                                            this.services.repo.list_profiles().unwrap_or_default();
-                                        if this.vm.selected_profile_id == Some(pid) {
-                                            this.vm.selected_profile_id = None;
-                                        }
-                                        cx.notify();
-                                    })),
-                            ),
-                    ),
-            );
-        }
-        wrap
+                    .text_size(px(type_scale::SMALL))
+                    .line_height(px(17.0))
+                    .text_color(t.text_secondary)
+                    .child(body),
+            )
+            .children(action.map(|(id, label, prof)| {
+                page_button(
+                    t,
+                    ButtonTone::Secondary,
+                    None,
+                    label,
+                    sizes::ELEMENT_SM,
+                    false,
+                )
+                .mt(px(4.0))
+                .id(id)
+                .on_click(cx.listener(
+                    move |this, _, window, cx| match prof.clone() {
+                        Some(p) => this.connect_profile(p, cx),
+                        None => this.open_connection_wizard(None, window, cx),
+                    },
+                ))
+            }))
     }
 
-    /// Schema tree for a connected profile: namespaces with chevrons, then tables and views.
+    /// Schema tree for a connected profile: namespaces with their tables, then a "Views"
+    /// group. Rows reveal a Structure button on hover.
     fn render_schema_tree(
         &self,
         t: &AstryxTokens,
+        mut tree: gpui_kit::Stateful<gpui_kit::Div>,
         pid: Uuid,
+        filter: &str,
         cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        let mut tree = div().flex().flex_col().gap(px(1.0)).pl(px(8.0)).pb(px(6.0));
+    ) -> gpui_kit::Stateful<gpui_kit::Div> {
+        let note = |text: String| {
+            div()
+                .pl(px(28.0))
+                .py(px(4.0))
+                .text_size(px(type_scale::SMALL))
+                .text_color(t.text_muted)
+                .child(text)
+        };
         let Some(namespaces) = self.vm.explorer.namespaces.get(&pid) else {
-            return tree.child(
-                div()
-                    .pl(px(22.0))
-                    .py(px(4.0))
-                    .text_size(px(type_scale::CAPTION))
-                    .text_color(t.text_secondary)
-                    .child("Loading schema\u{2026}"),
-            );
+            return tree.child(note("Loading schema\u{2026}".to_string()));
         };
         let user_ns: Vec<_> = namespaces.iter().filter(|n| !n.is_system).collect();
         if user_ns.is_empty() {
-            return tree.child(
-                div()
-                    .pl(px(22.0))
-                    .py(px(4.0))
-                    .text_size(px(type_scale::CAPTION))
-                    .text_color(t.text_secondary)
-                    .child("No user schemas found."),
-            );
+            return tree.child(note("No user schemas found.".to_string()));
         }
 
         let hover = t.surface_hover;
@@ -556,16 +401,41 @@ impl StudioShell {
             let expanded = objects.is_some() && !collapsed;
             let ns_click = ns_name.clone();
             let loaded = objects.is_some();
+            let matches = |o: &&SchemaObject| {
+                filter.is_empty() || o.name.to_ascii_lowercase().contains(filter)
+            };
+            let tables: Vec<&SchemaObject> = objects
+                .map(|objs| {
+                    objs.iter()
+                        .filter(|o| o.kind == SchemaObjectKind::Table)
+                        .filter(matches)
+                        .collect()
+                })
+                .unwrap_or_default();
+            let views: Vec<&SchemaObject> = objects
+                .map(|objs| {
+                    objs.iter()
+                        .filter(|o| o.kind != SchemaObjectKind::Table)
+                        .filter(matches)
+                        .collect()
+                })
+                .unwrap_or_default();
+            let table_total = objects.map(|o| {
+                o.iter()
+                    .filter(|o| o.kind == SchemaObjectKind::Table)
+                    .count()
+            });
 
             tree = tree.child(
                 div()
                     .id(SharedString::from(format!("ns-{pid}-{ns_name}")))
                     .flex()
+                    .flex_shrink_0()
                     .items_center()
                     .gap(px(6.0))
                     .h(px(28.0))
-                    .px(px(6.0))
-                    .rounded(px(radii::INNER))
+                    .px(px(8.0))
+                    .rounded(px(8.0))
                     .cursor_pointer()
                     .hover(move |s| s.bg(hover))
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -587,18 +457,10 @@ impl StudioShell {
                         } else {
                             IconName::ChevronRight
                         },
-                        12.0,
-                        t.text_muted,
-                    ))
-                    .child(lucide(
-                        if expanded {
-                            IconName::FolderOpen
-                        } else {
-                            IconName::Folder
-                        },
                         14.0,
-                        t.text_secondary,
+                        t.text_primary,
                     ))
+                    .child(lucide(IconName::Layers, 14.0, t.text_muted))
                     .child(
                         div()
                             .flex_1()
@@ -606,129 +468,216 @@ impl StudioShell {
                             .overflow_hidden()
                             .whitespace_nowrap()
                             .text_ellipsis()
-                            .text_size(px(type_scale::LABEL))
+                            .font_family(type_scale::MONO_FAMILY)
+                            .text_size(px(type_scale::CODE))
+                            .font_weight(FontWeight::MEDIUM)
                             .text_color(t.text_primary)
                             .child(ns_name.clone()),
                     )
-                    .children(objects.map(|o| {
+                    .children(table_total.map(|n| {
                         div()
                             .text_size(px(type_scale::CAPTION))
-                            .text_color(t.text_secondary)
-                            .child(o.len().to_string())
+                            .text_color(t.text_muted)
+                            .child(format!("{n} table{}", if n == 1 { "" } else { "s" }))
                     })),
             );
 
-            let Some(objs) = objects.filter(|_| expanded) else {
+            if !expanded {
                 continue;
-            };
-            if objs.is_empty() {
-                tree = tree.child(
-                    div()
-                        .pl(px(46.0))
-                        .py(px(4.0))
-                        .text_size(px(type_scale::CAPTION))
-                        .text_color(t.text_secondary)
-                        .child("No tables or views."),
-                );
             }
-            for obj in objs.iter().take(MAX_OBJECTS_PER_NAMESPACE) {
-                let tname = obj.name.clone();
-                let is_active_tbl = self.active_tab().is_some_and(|tab| {
-                    tab.profile_id == pid
-                        && tab.namespace.as_deref() == Some(ns_name.as_str())
-                        && tab.table.as_deref() == Some(tname.as_str())
-                });
-                let icon = match obj.kind {
-                    SchemaObjectKind::Table => IconName::Table2,
-                    SchemaObjectKind::View | SchemaObjectKind::MaterializedView => IconName::Eye,
-                };
-                let ns_for_open = ns_name.clone();
-                let tname_for_open = tname.clone();
+            if tables.is_empty() && views.is_empty() {
+                tree = tree.child(note(if filter.is_empty() {
+                    "No tables or views.".to_string()
+                } else {
+                    "Nothing matches the filter.".to_string()
+                }));
+                continue;
+            }
+            for obj in tables.iter().take(MAX_OBJECTS_PER_NAMESPACE) {
+                tree = tree.child(self.render_object_row(t, pid, &ns_name, obj, 28.0, cx));
+            }
+            if tables.len() > MAX_OBJECTS_PER_NAMESPACE {
+                tree = tree.child(note(format!(
+                    "{} more not shown. Filter or open a SQL tab.",
+                    tables.len() - MAX_OBJECTS_PER_NAMESPACE
+                )));
+            }
+            if !views.is_empty() {
+                let key = (pid, ns_name.clone());
+                let views_open = !with_ui(|ui| ui.views_collapsed.contains(&key));
                 tree = tree.child(
                     div()
-                        .id(SharedString::from(format!("tbl-{pid}-{ns_name}-{tname}")))
+                        .id(SharedString::from(format!("views-{pid}-{ns_name}")))
                         .flex()
+                        .flex_shrink_0()
                         .items_center()
-                        .gap(px(8.0))
+                        .gap(px(6.0))
                         .h(px(28.0))
-                        .pl(px(30.0))
+                        .mt(px(4.0))
+                        .pl(px(22.0))
                         .pr(px(8.0))
-                        .rounded(px(radii::INNER))
+                        .rounded(px(8.0))
                         .cursor_pointer()
-                        .when(is_active_tbl, |el| el.bg(t.surface_raised))
-                        .when(!is_active_tbl, |el| el.hover(move |s| s.bg(hover)))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.vm.selected_profile_id = Some(pid);
-                            this.open_table_tab(
-                                pid,
-                                ns_for_open.clone(),
-                                tname_for_open.clone(),
-                                cx,
-                            );
+                        .hover(move |s| s.bg(hover))
+                        .on_click(cx.listener(move |_, _, _, cx| {
+                            with_ui(|ui| {
+                                if !ui.views_collapsed.remove(&key) {
+                                    ui.views_collapsed.insert(key.clone());
+                                }
+                            });
+                            cx.notify();
                         }))
                         .child(lucide(
-                            icon,
-                            14.0,
-                            if is_active_tbl {
-                                t.text_primary
+                            if views_open {
+                                IconName::ChevronDown
                             } else {
-                                t.text_secondary
+                                IconName::ChevronRight
                             },
+                            14.0,
+                            t.text_secondary,
                         ))
                         .child(
                             div()
                                 .flex_1()
-                                .min_w_0()
-                                .overflow_hidden()
-                                .whitespace_nowrap()
-                                .text_ellipsis()
                                 .text_size(px(type_scale::LABEL))
-                                .font_weight(if is_active_tbl {
-                                    FontWeight::MEDIUM
-                                } else {
-                                    FontWeight::NORMAL
-                                })
-                                .text_color(t.text_primary)
-                                .child(tname),
-                        )
-                        .children(approx_rows_caption(obj.approx_row_count).map(|c| {
-                            div()
-                                .flex_shrink_0()
-                                .font_family(type_scale::MONO_FAMILY)
-                                .text_size(px(type_scale::CAPTION))
                                 .text_color(t.text_secondary)
-                                .child(c)
-                        })),
+                                .child("Views"),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(type_scale::CAPTION))
+                                .text_color(t.text_muted)
+                                .child(views.len().to_string()),
+                        ),
                 );
-            }
-            if objs.len() > MAX_OBJECTS_PER_NAMESPACE {
-                tree = tree.child(
-                    div()
-                        .pl(px(30.0))
-                        .py(px(4.0))
-                        .text_size(px(type_scale::CAPTION))
-                        .text_color(t.text_secondary)
-                        .child(format!(
-                            "{} more not shown. Open a SQL tab to query them.",
-                            objs.len() - MAX_OBJECTS_PER_NAMESPACE
-                        )),
-                );
+                if views_open {
+                    for obj in views.iter().take(MAX_OBJECTS_PER_NAMESPACE) {
+                        tree = tree.child(self.render_object_row(t, pid, &ns_name, obj, 42.0, cx));
+                    }
+                }
             }
         }
         if user_ns.len() > MAX_NAMESPACES {
-            tree = tree.child(
-                div()
-                    .pl(px(22.0))
-                    .py(px(4.0))
-                    .text_size(px(type_scale::CAPTION))
-                    .text_color(t.text_secondary)
-                    .child(format!(
-                        "{} more schemas not shown.",
-                        user_ns.len() - MAX_NAMESPACES
-                    )),
-            );
+            tree = tree.child(note(format!(
+                "{} more schemas not shown.",
+                user_ns.len() - MAX_NAMESPACES
+            )));
         }
         tree
+    }
+
+    /// One table or view row: icon, mono name, row estimate, and a hover Structure button.
+    fn render_object_row(
+        &self,
+        t: &AstryxTokens,
+        pid: Uuid,
+        ns_name: &str,
+        obj: &SchemaObject,
+        indent: f32,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let hover = t.surface_hover;
+        let tname = obj.name.clone();
+        let is_table = obj.kind == SchemaObjectKind::Table;
+        let is_active = self.active_tab().is_some_and(|tab| {
+            tab.profile_id == pid
+                && tab.namespace.as_deref() == Some(ns_name)
+                && tab.table.as_deref() == Some(tname.as_str())
+        });
+        let group = SharedString::from(format!("obj-{pid}-{ns_name}-{tname}"));
+        let (ns_open, t_open) = (ns_name.to_string(), tname.clone());
+        let (ns_struct, t_struct) = (ns_name.to_string(), tname.clone());
+        div()
+            .id(SharedString::from(format!("tbl-{pid}-{ns_name}-{tname}")))
+            .group(group.clone())
+            .flex()
+            .flex_shrink_0()
+            .items_center()
+            .gap(px(8.0))
+            .h(px(28.0))
+            .pl(px(indent))
+            .pr(px(8.0))
+            .rounded(px(8.0))
+            .cursor_pointer()
+            .when(is_active, |el| el.bg(t.surface_raised))
+            .when(!is_active, |el| el.hover(move |s| s.bg(hover)))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.vm.selected_profile_id = Some(pid);
+                this.open_table_tab(pid, ns_open.clone(), t_open.clone(), cx);
+                if let Some(tab) = this.active_tab_mut()
+                    && tab.kind == TabKind::Structure
+                {
+                    tab.kind = TabKind::Data;
+                }
+            }))
+            .child(lucide(
+                if is_table {
+                    IconName::Table
+                } else {
+                    IconName::Eye
+                },
+                14.0,
+                t.text_muted,
+            ))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .text_ellipsis()
+                    .font_family(type_scale::MONO_FAMILY)
+                    .text_size(px(type_scale::CODE))
+                    .font_weight(if is_active {
+                        FontWeight::SEMIBOLD
+                    } else {
+                        FontWeight::NORMAL
+                    })
+                    .text_color(if is_active {
+                        t.text_primary
+                    } else {
+                        t.text_secondary
+                    })
+                    .child(tname.clone()),
+            )
+            .children(approx_rows_caption(obj.approx_row_count).map(|c| {
+                div()
+                    .flex_shrink_0()
+                    .font_family(type_scale::MONO_FAMILY)
+                    .text_size(px(type_scale::CAPTION))
+                    .text_color(t.text_muted)
+                    .group_hover(group.clone(), |s| s.invisible())
+                    .child(c)
+            }))
+            .when(is_table, |el| {
+                el.child(
+                    div()
+                        .id(SharedString::from(format!(
+                            "struct-{pid}-{ns_name}-{tname}"
+                        )))
+                        .absolute()
+                        .right(px(4.0))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .size(px(22.0))
+                        .rounded(px(radii::INNER))
+                        .invisible()
+                        .group_hover(group.clone(), |s| s.visible())
+                        .hover(move |s| s.bg(hover))
+                        .child(lucide(IconName::Layers, 13.0, t.text_secondary))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            cx.stop_propagation();
+                            this.vm.selected_profile_id = Some(pid);
+                            this.open_table_tab(pid, ns_struct.clone(), t_struct.clone(), cx);
+                            if let Some(tab) = this.active_tab_mut() {
+                                tab.kind = TabKind::Structure;
+                            }
+                            cx.notify();
+                        })),
+                )
+                .relative()
+            })
     }
 
     /// Reloads namespaces and object lists for a connected profile from the server. With

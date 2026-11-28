@@ -1,8 +1,8 @@
 //! Structure canvas: columns, indexes, foreign keys, and a synthesised DDL preview.
 
-use super::data::action_button;
+use super::data::{page_button, sql_runs, tint_pill};
 use super::*;
-use ds_design_system::{ButtonTone, chip, type_scale};
+use ds_design_system::{ButtonTone, sizes, type_scale};
 use gpui_kit::Div;
 
 /// Second sentence of the DDL warning shown for engines whose DDL commits implicitly.
@@ -75,62 +75,97 @@ fn table_questions(namespace: &str, table: &str) -> [String; 3] {
     ]
 }
 
-/// Card with a title, an optional count caption, and quiet rows below.
-fn titled_card(t: &AstryxTokens, title: &str, count: Option<usize>) -> Div {
-    card_surface(t).gap(px(4.0)).child(
-        div()
-            .flex()
-            .items_center()
-            .gap(px(8.0))
-            .pb(px(6.0))
-            .child(
-                div()
-                    .text_size(px(type_scale::LABEL + 0.5))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(t.text_primary)
-                    .child(title.to_string()),
-            )
-            .children(count.map(|n| {
-                div()
-                    .text_size(px(type_scale::CAPTION))
-                    .text_color(t.text_secondary)
-                    .child(n.to_string())
-            })),
-    )
+/// Short chip labels for [`table_questions`], in the same order.
+fn table_question_labels(table: &str) -> [String; 3] {
+    [
+        format!("Who references {table}?"),
+        "Find duplicate rows".to_string(),
+        "Suggest missing indexes".to_string(),
+    ]
 }
 
-/// One row inside a structure card, separated from the previous one by a hairline.
-fn card_row(t: &AstryxTokens, first: bool) -> Div {
+/// Bordered section card with a title row ("Columns  8") and an optional trailing element.
+fn section_card(
+    t: &AstryxTokens,
+    title: &str,
+    count: Option<usize>,
+    trailing: Option<AnyElement>,
+) -> Div {
     div()
+        .flex_shrink_0()
         .flex()
-        .items_center()
-        .gap(px(12.0))
-        .py(px(8.0))
-        .when(!first, |el| el.border_t_1().border_color(t.border_subtle))
+        .flex_col()
+        .rounded(px(radii::CONTAINER))
+        .border_1()
+        .border_color(t.border)
+        .overflow_hidden()
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(8.0))
+                .px(px(14.0))
+                .py(px(10.0))
+                .border_b_1()
+                .border_color(t.border)
+                .child(
+                    div()
+                        .text_size(px(type_scale::HEADING_3))
+                        .line_height(px(20.0))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(t.text_primary)
+                        .child(title.to_string()),
+                )
+                .children(count.map(|n| {
+                    div()
+                        .text_size(px(type_scale::SMALL))
+                        .text_color(t.text_muted)
+                        .child(n.to_string())
+                }))
+                .children(trailing),
+        )
 }
 
-fn empty_note(t: &AstryxTokens, text: &'static str) -> Div {
-    div()
-        .py(px(6.0))
-        .text_size(px(type_scale::SMALL))
-        .text_color(t.text_secondary)
-        .child(text)
+/// Index method and columns, e.g. `btree (email)`, from the server definition when it
+/// names a method, otherwise just the columns.
+fn index_summary(ix: &ds_domain::IndexMeta) -> String {
+    let cols = format!("({})", ix.columns.join(", "));
+    ix.definition
+        .as_deref()
+        .and_then(|d| {
+            let lower = d.to_ascii_lowercase();
+            let at = lower.find(" using ")?;
+            let method = d[at + 7..].split_whitespace().next()?.to_ascii_lowercase();
+            Some(format!("{method} {cols}"))
+        })
+        .unwrap_or(cols)
 }
 
-fn mono(t: &AstryxTokens, text: impl Into<String>, primary: bool) -> Div {
+fn mono(t: &AstryxTokens, text: impl Into<String>) -> Div {
     div()
         .font_family(type_scale::MONO_FAMILY)
         .text_size(px(type_scale::CODE))
-        .text_color(if primary {
-            t.text_primary
-        } else {
-            t.text_secondary
-        })
+        .text_color(t.text_primary)
         .child(text.into())
 }
 
+/// The five column cells of the Columns table share these widths.
+fn col_cell(i: usize) -> Div {
+    let d = div()
+        .flex_shrink_0()
+        .px(px(if i == 0 { 14.0 } else { 10.0 }));
+    match i {
+        0 => d.flex_1().min_w(px(150.0)),
+        1 => d.flex_1().min_w(px(130.0)),
+        2 => d.w(px(84.0)),
+        3 => d.flex_1().min_w(px(150.0)),
+        _ => d.flex_1().min_w(px(170.0)),
+    }
+}
+
 impl StudioShell {
-    /// "Ask about this table": suggestion chips that each start a thread with that question.
+    /// "Ask about this table": the explain action and suggestion chips that each start a
+    /// thread with that question.
     fn render_ask_about_table(
         &self,
         t: &AstryxTokens,
@@ -152,15 +187,30 @@ impl StudioShell {
                 ai.result_row_limit
             )
         } else {
-            format!("{agent} sees the schema only. Rows stay on this Mac.")
+            format!(
+                "{agent} sees the schema only. Rows stay on this Mac unless you turn on sharing."
+            )
         };
-        let chips = div().flex().flex_wrap().gap(px(8.0)).children(
+        let hover = t.surface_hover;
+        let chips = div().flex().flex_wrap().gap(px(8.0)).pl(px(38.0)).children(
             table_questions(ns, table)
                 .into_iter()
+                .zip(table_question_labels(table))
                 .enumerate()
-                .map(|(i, question)| {
-                    chip(t, question.clone(), false)
+                .map(|(i, (question, label))| {
+                    div()
                         .id(SharedString::from(format!("struct-ask-{i}")))
+                        .flex()
+                        .items_center()
+                        .h(px(30.0))
+                        .px(px(12.0))
+                        .rounded_full()
+                        .bg(t.surface_raised)
+                        .cursor_pointer()
+                        .hover(move |s| s.bg(hover))
+                        .text_size(px(type_scale::LABEL))
+                        .text_color(t.text_primary)
+                        .child(label)
                         .on_click(cx.listener(move |this, _, window, cx| {
                             this.vm.selected_profile_id = Some(pid);
                             this.start_new_thread(window, cx);
@@ -168,32 +218,84 @@ impl StudioShell {
                         }))
                 }),
         );
-        card_surface(t)
+        let (explain_ns, explain_table) = (ns.to_string(), table.to_string());
+        div()
+            .flex_shrink_0()
+            .flex()
+            .flex_col()
             .gap(px(10.0))
+            .px(px(16.0))
+            .py(px(14.0))
+            .rounded(px(radii::CONTAINER))
+            .border_1()
+            .border_color(t.border)
+            .bg(t.surface)
+            .shadow(t.shadow_low())
             .child(
                 div()
                     .flex()
                     .items_center()
                     .gap(px(10.0))
-                    .child(lucide(IconName::Sparkles, 16.0, t.text_secondary))
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .size(px(28.0))
+                            .rounded_full()
+                            .bg(t.accent_secondary_bg)
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(lucide(IconName::Sparkle, 14.0, t.accent_secondary)),
+                    )
                     .child(
                         div()
                             .flex()
                             .flex_col()
-                            .gap(px(2.0))
+                            .flex_1()
+                            .min_w_0()
                             .child(
                                 div()
-                                    .text_size(px(type_scale::LABEL + 0.5))
+                                    .text_size(px(type_scale::HEADING_3))
+                                    .line_height(px(20.0))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(t.text_primary)
                                     .child("Ask about this table"),
                             )
                             .child(
                                 div()
-                                    .text_size(px(type_scale::CAPTION))
-                                    .text_color(t.text_secondary)
+                                    .text_size(px(type_scale::SMALL))
+                                    .text_color(t.text_muted)
                                     .child(privacy),
                             ),
+                    )
+                    .child(
+                        div()
+                            .id("struct-explain-agent")
+                            .flex()
+                            .flex_shrink_0()
+                            .items_center()
+                            .gap(px(6.0))
+                            .h(px(32.0))
+                            .px(px(14.0))
+                            .rounded(px(radii::ELEMENT))
+                            .bg(t.accent)
+                            .cursor_pointer()
+                            .text_size(px(type_scale::LABEL))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(t.on_accent)
+                            .child(format!("Explain the {table} table"))
+                            .child(lucide(IconName::ArrowRight, 14.0, t.on_accent))
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.vm.selected_profile_id = Some(pid);
+                                this.start_new_thread(window, cx);
+                                this.submit_question(
+                                    Some(format!(
+                                        "Explain the {explain_ns}.{explain_table} table: its columns, keys, and how other tables relate to it"
+                                    )),
+                                    window,
+                                    cx,
+                                );
+                            })),
                     ),
             )
             .child(chips)
@@ -210,71 +312,27 @@ impl StudioShell {
         let pid = tab.profile_id;
         let profile = self.vm.profiles.iter().find(|p| p.id == pid);
         let engine = profile.map(|p| p.engine).unwrap_or(EngineKind::Postgres);
-        let env = profile.map(|p| p.environment);
+        let profile_name = profile.map(|p| p.name.clone()).unwrap_or_default();
         let ns = tab.namespace.clone().unwrap_or_else(|| "main".to_string());
         let table = tab.table.clone().unwrap_or_default();
-
-        let ask_ns = ns.clone();
-        let ask_table = table.clone();
-        let header = div()
-            .flex()
-            .items_center()
-            .justify_between()
-            .gap(px(12.0))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(10.0))
-                    .min_w_0()
-                    .child(lucide(IconName::Layers, 16.0, t.text_secondary))
-                    .child(
-                        div()
-                            .min_w_0()
-                            .overflow_hidden()
-                            .whitespace_nowrap()
-                            .text_ellipsis()
-                            .text_size(px(type_scale::HEADING_3))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(t.text_primary)
-                            .child(format!("{ns}.{table}")),
-                    )
-                    .children(env.map(|e| env_badge(t, e)))
-                    .child(self.render_canvas_mode_switch(t, tid, TabKind::Structure, cx)),
-            )
-            .child(
-                action_button(
-                    t,
-                    ButtonTone::Secondary,
-                    Some(IconName::Sparkles),
-                    "Explain with agent",
-                    None,
-                    false,
-                )
-                .id("struct-explain-agent")
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    this.vm.selected_profile_id = Some(pid);
-                    this.start_new_thread(window, cx);
-                    this.submit_question(
-                        Some(format!(
-                            "Explain the {ask_ns}.{ask_table} table: its columns, keys, and how other tables relate to it"
-                        )),
-                        window,
-                        cx,
-                    );
-                })),
-            );
+        let agent = self
+            .vm
+            .ask
+            .resolved_agent()
+            .map(|a| a.kind.label())
+            .unwrap_or("the agent");
 
         let mut content = div()
             .id(SharedString::from(format!("struct-scroll-{tid}")))
             .flex()
             .flex_col()
             .size_full()
-            .p(px(20.0))
-            .gap(px(16.0))
+            .pt(px(14.0))
+            .px(px(16.0))
+            .pb(px(20.0))
+            .gap(px(14.0))
             .bg(t.surface)
-            .overflow_y_scroll()
-            .child(header);
+            .overflow_y_scroll();
 
         let Some(ref meta) = tab.table_meta else {
             return content.child(
@@ -284,7 +342,7 @@ impl StudioShell {
                     .items_center()
                     .gap(px(8.0))
                     .py(px(48.0))
-                    .child(lucide(IconName::LoaderCircle, 20.0, t.text_secondary))
+                    .child(lucide(IconName::LoaderCircle, 20.0, t.info))
                     .child(
                         div()
                             .text_size(px(type_scale::LABEL))
@@ -300,15 +358,65 @@ impl StudioShell {
                     ),
             );
         };
+        let ddl = synthesize_table_ddl(engine, meta);
 
+        // Dialect warning: MySQL and MariaDB commit implicitly on DDL.
         if ddl_commits_immediately(engine) {
-            content = content.child(state_banner(
-                t,
-                SemanticTone::Warning,
-                format!("△ {}", ddl_commit_title(engine)),
-                DDL_COMMIT_BODY,
-                Some("Commit data changes first, then run each schema change as its own reviewed step.".to_string()),
-            ));
+            let code = |s: &'static str| div().font_family(type_scale::MONO_FAMILY).child(s);
+            content = content.child(
+                div()
+                    .flex_shrink_0()
+                    .flex()
+                    .items_start()
+                    .gap(px(12.0))
+                    .px(px(14.0))
+                    .py(px(12.0))
+                    .rounded(px(radii::CONTAINER))
+                    .bg(t.warning_bg)
+                    .child(
+                        div()
+                            .pt(px(2.0))
+                            .child(lucide(IconName::TriangleAlert, 16.0, t.warning)),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .flex_1()
+                            .min_w_0()
+                            .gap(px(3.0))
+                            .child(
+                                div()
+                                    .text_size(px(type_scale::BODY))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(t.text_primary)
+                                    .child(format!(
+                                        "\u{25b3} {} commits implicitly on DDL",
+                                        engine.display_name()
+                                    )),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_wrap()
+                                    .text_size(px(type_scale::CODE))
+                                    .text_color(t.text_secondary)
+                                    .child(format!("On {profile_name},\u{00a0}"))
+                                    .child(code("CREATE"))
+                                    .child(",\u{00a0}")
+                                    .child(code("ALTER"))
+                                    .child(", and\u{00a0}")
+                                    .child(code("DROP"))
+                                    .child("\u{00a0}end the open transaction first. A schema change cannot be rolled back together with the data changes around it."),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(type_scale::CODE))
+                                    .text_color(t.text_secondary)
+                                    .child("What to do: commit data changes first, then run each schema change as its own reviewed step."),
+                            ),
+                    ),
+            );
         } else if let Some(ref warn) = meta.ddl_warning {
             content = content.child(state_banner(
                 t,
@@ -321,173 +429,517 @@ impl StudioShell {
 
         content = content.child(self.render_ask_about_table(t, pid, &ns, &table, cx));
 
-        // Columns
-        let mut cols_card = titled_card(t, "Columns", Some(meta.columns.len()));
-        if meta.columns.is_empty() {
-            cols_card = cols_card.child(empty_note(t, "No columns reported for this object."));
-        }
-        for (i, col) in meta.columns.iter().enumerate() {
-            let mut pills = div().flex().flex_wrap().items_center().gap(px(4.0));
-            if col.is_primary_key {
-                pills = pills.child(status_pill(t, "PK", SemanticTone::Accent));
-            }
-            if col.is_unique && !col.is_primary_key {
-                pills = pills.child(status_pill(t, "UNIQUE", SemanticTone::Violet));
-            }
-            pills = pills.child(status_pill(
-                t,
-                if col.nullable { "NULL" } else { "NOT NULL" },
-                SemanticTone::Neutral,
-            ));
-            if let Some(ref d) = col.default_expr {
-                pills = pills.child(status_pill(
-                    t,
-                    format!("default {d}"),
-                    SemanticTone::Neutral,
-                ));
-            }
-            cols_card = cols_card.child(
-                card_row(t, i == 0)
-                    .items_start()
-                    .child(
-                        div()
-                            .w(px(200.0))
-                            .flex_shrink_0()
-                            .flex()
-                            .flex_col()
-                            .gap(px(2.0))
-                            .child(mono(t, col.name.clone(), true).font_weight(FontWeight::MEDIUM))
-                            .children(col.comment.clone().filter(|c| !c.is_empty()).map(|c| {
-                                div()
-                                    .text_size(px(type_scale::CAPTION))
-                                    .text_color(t.text_secondary)
-                                    .child(c)
-                            })),
-                    )
-                    .child(div().w(px(180.0)).flex_shrink_0().child(mono(
-                        t,
-                        col.data_type.clone(),
-                        false,
-                    )))
-                    .child(div().flex_1().min_w_0().child(pills)),
-            );
-        }
-        content = content.child(cols_card);
-
-        // Indexes
-        let mut idx_card = titled_card(t, "Indexes", Some(meta.indexes.len()));
-        if meta.indexes.is_empty() {
-            idx_card = idx_card.child(empty_note(t, "No indexes on this table."));
-        }
-        for (i, idx) in meta.indexes.iter().enumerate() {
-            let mut row = card_row(t, i == 0)
-                .child(
-                    div()
-                        .w(px(200.0))
-                        .flex_shrink_0()
-                        .overflow_hidden()
-                        .child(mono(t, idx.name.clone(), true)),
-                )
-                .child(div().flex_1().min_w_0().child(mono(
-                    t,
-                    format!("({})", idx.columns.join(", ")),
-                    false,
-                )));
-            if idx.is_primary {
-                row = row.child(status_pill(t, "PRIMARY", SemanticTone::Accent));
-            } else if idx.is_unique {
-                row = row.child(status_pill(t, "UNIQUE", SemanticTone::Violet));
-            }
-            idx_card = idx_card.child(row);
-        }
-        content = content.child(idx_card);
-
-        // Foreign keys
-        let mut fk_card = titled_card(t, "Foreign keys", Some(meta.foreign_keys.len()));
-        if meta.foreign_keys.is_empty() {
-            fk_card = fk_card.child(empty_note(t, "No foreign keys on this table."));
-        }
-        for (i, fk) in meta.foreign_keys.iter().enumerate() {
-            let target = match fk.referenced_namespace.as_deref() {
-                Some(rns) => format!("{rns}.{}", fk.referenced_table),
-                None => fk.referenced_table.clone(),
+        // Title: schema-qualified name, kind and estimate, Open data and Copy DDL.
+        let estimate = self
+            .vm
+            .explorer
+            .objects
+            .get(&(pid, ns.clone()))
+            .and_then(|objs| objs.iter().find(|o| o.name == table))
+            .and_then(|o| o.approx_row_count)
+            .filter(|n| *n >= 0);
+        let kind = match meta.kind {
+            ds_domain::SchemaObjectKind::Table => "Table",
+            ds_domain::SchemaObjectKind::View => "View",
+            ds_domain::SchemaObjectKind::MaterializedView => "Materialised view",
+        };
+        let mut facts = vec![kind.to_string()];
+        if let Some(n) = estimate {
+            let approx = if n < 1_000 {
+                n.to_string()
+            } else if n < 1_000_000 {
+                format!("{:.1}k", n as f64 / 1_000.0)
+            } else {
+                format!("{:.1}M", n as f64 / 1_000_000.0)
             };
-            let mut rules = Vec::new();
-            if let Some(ref d) = fk.on_delete {
-                rules.push(format!("on delete {}", d.to_ascii_lowercase()));
-            }
-            if let Some(ref u) = fk.on_update {
-                rules.push(format!("on update {}", u.to_ascii_lowercase()));
-            }
-            fk_card = fk_card.child(
-                card_row(t, i == 0)
-                    .items_start()
-                    .child(
-                        div()
-                            .w(px(200.0))
-                            .flex_shrink_0()
-                            .overflow_hidden()
-                            .child(mono(t, fk.name.clone(), true)),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .flex()
-                            .flex_col()
-                            .gap(px(2.0))
-                            .child(mono(
-                                t,
-                                format!(
-                                    "({}) \u{2192} {target} ({})",
-                                    fk.columns.join(", "),
-                                    fk.referenced_columns.join(", ")
-                                ),
-                                false,
-                            ))
-                            .when(!rules.is_empty(), |el| {
-                                el.child(
-                                    div()
-                                        .text_size(px(type_scale::CAPTION))
-                                        .text_color(t.text_secondary)
-                                        .child(rules.join(" \u{00b7} ")),
-                                )
-                            }),
-                    ),
-            );
+            facts.push(format!("~{approx} rows (estimate)"));
         }
-        content = content.child(fk_card);
-
-        // DDL preview
+        facts.push(engine.display_name().to_string());
+        let ddl_copy = ddl.clone();
         content = content.child(
-            card_surface(t)
-                .gap(px(10.0))
+            div()
+                .flex_shrink_0()
+                .flex()
+                .flex_wrap()
+                .items_end()
+                .gap(px(12.0))
                 .child(
                     div()
                         .flex()
-                        .items_center()
-                        .justify_between()
+                        .flex_col()
+                        .flex_1()
+                        .min_w(px(240.0))
+                        .gap(px(2.0))
                         .child(
                             div()
-                                .text_size(px(type_scale::LABEL + 0.5))
+                                .flex()
+                                .items_baseline()
+                                .text_size(px(type_scale::HEADING_1))
+                                .line_height(px(28.0))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(t.text_primary)
-                                .child("DDL preview"),
+                                .child(
+                                    div()
+                                        .font_weight(FontWeight::NORMAL)
+                                        .text_color(t.text_muted)
+                                        .child(format!("{ns}.")),
+                                )
+                                .child(table.clone()),
                         )
                         .child(
                             div()
-                                .text_size(px(type_scale::CAPTION))
+                                .text_size(px(type_scale::CODE))
                                 .text_color(t.text_secondary)
-                                .child(format!(
-                                    "Synthesised from catalogue metadata for {}",
-                                    engine.display_name()
-                                )),
+                                .child(facts.join(" \u{00b7} ")),
                         ),
                 )
-                .child(super::ask::sql_block(
-                    t,
-                    &synthesize_table_ddl(engine, meta),
-                )),
+                .child(
+                    page_button(
+                        t,
+                        ButtonTone::Secondary,
+                        Some(IconName::Table),
+                        "Open data",
+                        sizes::ELEMENT_MD,
+                        false,
+                    )
+                    .id("struct-open-data")
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        let mut needs_load = false;
+                        if let Some(tab) = this.vm.tabs.iter_mut().find(|x| x.id == tid) {
+                            tab.kind = TabKind::Data;
+                            needs_load = tab.browse_page.is_none();
+                        }
+                        if needs_load {
+                            this.reload_table_tab(tid, cx);
+                        }
+                        cx.notify();
+                    })),
+                )
+                .child(
+                    page_button(
+                        t,
+                        ButtonTone::Secondary,
+                        Some(IconName::Copy),
+                        "Copy DDL",
+                        sizes::ELEMENT_MD,
+                        false,
+                    )
+                    .id("struct-copy-ddl")
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(
+                            ddl_copy.clone(),
+                        ));
+                        this.vm.banner_info = Some("DDL copied to the clipboard.".to_string());
+                        cx.notify();
+                    })),
+                ),
+        );
+
+        // Columns
+        let header_cell = |i: usize, label: &'static str| {
+            col_cell(i)
+                .text_size(px(type_scale::SMALL))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(t.text_secondary)
+                .child(label)
+        };
+        let mut cols = section_card(t, "Columns", Some(meta.columns.len()), None).child(
+            div()
+                .flex()
+                .items_center()
+                .h(px(32.0))
+                .bg(t.sunken)
+                .border_b_1()
+                .border_color(t.border)
+                .child(header_cell(0, "Name"))
+                .child(header_cell(1, "Type"))
+                .child(header_cell(2, "Nullable"))
+                .child(header_cell(3, "Default"))
+                .child(header_cell(4, "Keys")),
+        );
+        if meta.columns.is_empty() {
+            cols = cols.child(
+                div()
+                    .px(px(14.0))
+                    .py(px(10.0))
+                    .text_size(px(type_scale::CODE))
+                    .text_color(t.text_secondary)
+                    .child("No columns reported for this object."),
+            );
+        }
+        for col in &meta.columns {
+            let outbound = meta
+                .foreign_keys
+                .iter()
+                .find(|fk| fk.columns.len() == 1 && fk.columns[0] == col.name);
+            let mut keys = div().flex().flex_wrap().items_center().gap(px(4.0));
+            if col.is_primary_key {
+                keys = keys.child(tint_pill(
+                    "\u{25c6} PK",
+                    t.accent_secondary_bg,
+                    t.accent_secondary,
+                    type_scale::CAPTION,
+                    18.0,
+                    7.0,
+                ));
+            }
+            if col.is_unique && !col.is_primary_key {
+                keys = keys.child(tint_pill(
+                    "\u{25c7} UNIQUE",
+                    t.info_bg,
+                    t.info,
+                    type_scale::CAPTION,
+                    18.0,
+                    7.0,
+                ));
+            }
+            if let Some(fk) = outbound {
+                keys = keys.child(
+                    tint_pill(
+                        "\u{2192} FK\u{00a0}",
+                        t.surface_raised,
+                        t.text_secondary,
+                        type_scale::CAPTION,
+                        18.0,
+                        7.0,
+                    )
+                    .child(
+                        div()
+                            .font_family(type_scale::MONO_FAMILY)
+                            .font_weight(FontWeight::NORMAL)
+                            .child(format!(
+                                "{}.{}",
+                                fk.referenced_table,
+                                fk.referenced_columns.join(", ")
+                            )),
+                    ),
+                );
+            }
+            let (def, def_fg) = match col.default_expr.as_deref() {
+                Some(d) => (d.to_string(), t.text_secondary),
+                None => ("\u{2013}".to_string(), t.text_muted),
+            };
+            cols = cols.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .min_h(px(34.0))
+                    .border_b_1()
+                    .border_color(t.border_subtle)
+                    .child(col_cell(0).child(mono(t, col.name.clone()).font_weight(
+                        if col.is_primary_key {
+                            FontWeight::SEMIBOLD
+                        } else {
+                            FontWeight::NORMAL
+                        },
+                    )))
+                    .child(
+                        col_cell(1)
+                            .child(mono(t, col.data_type.clone()).text_color(t.syntax_keyword)),
+                    )
+                    .child(
+                        col_cell(2)
+                            .text_size(px(type_scale::CODE))
+                            .text_color(if col.nullable {
+                                t.text_muted
+                            } else {
+                                t.text_primary
+                            })
+                            .child(if col.nullable { "Yes" } else { "No" }),
+                    )
+                    .child(
+                        col_cell(3)
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .text_ellipsis()
+                            .font_family(type_scale::MONO_FAMILY)
+                            .text_size(px(type_scale::SMALL))
+                            .text_color(def_fg)
+                            .child(def),
+                    )
+                    .child(col_cell(4).py(px(4.0)).child(keys)),
+            );
+        }
+        content = content.child(cols);
+
+        // Indexes and foreign keys, side by side.
+        let mut idx = section_card(t, "Indexes", Some(meta.indexes.len()), None);
+        if meta.indexes.is_empty() {
+            let ask_ns = ns.clone();
+            let ask_table = table.clone();
+            idx = idx.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .items_start()
+                    .gap(px(6.0))
+                    .px(px(14.0))
+                    .py(px(16.0))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(8.0))
+                            .text_size(px(type_scale::LABEL))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(t.text_primary)
+                            .child(lucide(IconName::TriangleAlert, 14.0, t.warning))
+                            .child("No indexes on this table."),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(type_scale::CODE))
+                            .text_color(t.text_secondary)
+                            .child(if meta.stable_key_columns().is_none() {
+                                "Lookups on any column scan the whole table. Without a primary key or non-null unique key, rows cannot be edited in the grid either."
+                            } else {
+                                "Lookups on any column scan the whole table."
+                            }),
+                    )
+                    .child(
+                        page_button(
+                            t,
+                            ButtonTone::Secondary,
+                            Some(IconName::Sparkle),
+                            format!("Suggest indexes with {agent}"),
+                            sizes::ELEMENT_SM,
+                            false,
+                        )
+                        .mt(px(4.0))
+                        .id("struct-suggest-indexes")
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.vm.selected_profile_id = Some(pid);
+                            this.start_new_thread(window, cx);
+                            this.submit_question(
+                                Some(format!(
+                                    "Suggest missing indexes for {ask_ns}.{ask_table}"
+                                )),
+                                window,
+                                cx,
+                            );
+                        })),
+                    ),
+            );
+        } else {
+            let mut list = div().flex().flex_col().py(px(4.0));
+            for ix in &meta.indexes {
+                let def = index_summary(ix);
+                list = list.child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(2.0))
+                        .px(px(14.0))
+                        .py(px(8.0))
+                        .child(
+                            mono(t, ix.name.clone())
+                                .font_weight(FontWeight::MEDIUM)
+                                .overflow_hidden()
+                                .whitespace_nowrap()
+                                .text_ellipsis(),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(6.0))
+                                .text_size(px(type_scale::SMALL))
+                                .text_color(t.text_secondary)
+                                .child(
+                                    div()
+                                        .min_w_0()
+                                        .overflow_hidden()
+                                        .whitespace_nowrap()
+                                        .text_ellipsis()
+                                        .font_family(type_scale::MONO_FAMILY)
+                                        .child(def),
+                                )
+                                .when(ix.is_unique || ix.is_primary, |el| {
+                                    el.child(tint_pill(
+                                        "\u{25c7} unique",
+                                        t.info_bg,
+                                        t.info,
+                                        10.5,
+                                        16.0,
+                                        6.0,
+                                    ))
+                                }),
+                        ),
+                );
+            }
+            idx = idx.child(list);
+        }
+
+        let mut fks = section_card(t, "Foreign keys", Some(meta.foreign_keys.len()), None).child(
+            div()
+                .px(px(14.0))
+                .pt(px(8.0))
+                .pb(px(2.0))
+                .text_size(px(type_scale::SMALL))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(t.text_muted)
+                .child("References"),
+        );
+        if meta.foreign_keys.is_empty() {
+            fks = fks.child(
+                div()
+                    .px(px(14.0))
+                    .pt(px(4.0))
+                    .pb(px(10.0))
+                    .text_size(px(type_scale::CODE))
+                    .text_color(t.text_secondary)
+                    .child("None. This table does not reference other tables."),
+            );
+        } else {
+            let mut list = div().flex().flex_col().pb(px(8.0));
+            for fk in &meta.foreign_keys {
+                let mut rules = Vec::new();
+                if let Some(ref d) = fk.on_delete {
+                    rules.push(format!("on delete {}", d.to_ascii_lowercase()));
+                }
+                if let Some(ref u) = fk.on_update {
+                    rules.push(format!("on update {}", u.to_ascii_lowercase()));
+                }
+                list = list.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.0))
+                        .px(px(14.0))
+                        .py(px(5.0))
+                        .child(mono(t, format!("{table}.{}", fk.columns.join(", "))))
+                        .child(lucide(IconName::ArrowRight, 12.0, t.text_muted))
+                        .child(
+                            mono(
+                                t,
+                                format!(
+                                    "{}.{}",
+                                    fk.referenced_table,
+                                    fk.referenced_columns.join(", ")
+                                ),
+                            )
+                            .flex_1()
+                            .min_w_0()
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .text_ellipsis(),
+                        )
+                        .when(!rules.is_empty(), |el| {
+                            el.child(
+                                div()
+                                    .text_size(px(11.5))
+                                    .text_color(t.text_muted)
+                                    .whitespace_nowrap()
+                                    .child(rules.join(" \u{00b7} ")),
+                            )
+                        }),
+                );
+            }
+            fks = fks.child(list);
+        }
+        content = content.child(
+            div()
+                .flex_shrink_0()
+                .flex()
+                .items_start()
+                .gap(px(14.0))
+                .child(idx.flex_1().min_w_0())
+                .child(fks.flex_1().min_w_0()),
+        );
+
+        // DDL preview with line numbers.
+        let note = if meta.ddl.is_some() {
+            "From the server\u{2019}s own definition".to_string()
+        } else {
+            format!("Synthesised from catalogue metadata for {ns}.{table}")
+        };
+        let ddl_open = ddl.clone();
+        let hover = t.surface_hover;
+        let open_sql = div()
+            .id("struct-open-sql")
+            .flex()
+            .flex_shrink_0()
+            .items_center()
+            .h(px(28.0))
+            .px(px(10.0))
+            .rounded(px(radii::ELEMENT))
+            .cursor_pointer()
+            .hover(move |s| s.bg(hover))
+            .text_size(px(type_scale::CODE))
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(t.text_primary)
+            .child("Open in SQL tab")
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.open_new_sql_tab(pid, window, cx);
+                if let Some(tab) = this.active_tab_mut() {
+                    tab.sql_text = ddl_open.clone();
+                }
+                let text = ddl_open.clone();
+                this.sql_input
+                    .update(cx, |inp, cx| inp.set_value(text, window, cx));
+                cx.notify();
+            }))
+            .into_any_element();
+        let mut code = div()
+            .flex()
+            .flex_col()
+            .py(px(10.0))
+            .bg(t.sunken)
+            .font_family(type_scale::MONO_FAMILY)
+            .text_size(px(type_scale::CODE))
+            .line_height(px(20.0));
+        for (n, line) in ddl.lines().enumerate() {
+            code = code.child(
+                div()
+                    .flex()
+                    .h(px(20.0))
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .w(px(40.0))
+                            .pr(px(12.0))
+                            .flex()
+                            .justify_end()
+                            .text_size(px(11.5))
+                            .text_color(t.text_muted)
+                            .child((n + 1).to_string()),
+                    )
+                    .child(
+                        div().flex().whitespace_nowrap().children(
+                            sql_runs(t, line)
+                                .into_iter()
+                                .map(|(s, c)| div().text_color(c).child(s)),
+                        ),
+                    ),
+            );
+        }
+        content = content.child(
+            section_card(
+                t,
+                "DDL preview",
+                None,
+                Some(
+                    div()
+                        .flex()
+                        .flex_1()
+                        .items_center()
+                        .gap(px(8.0))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .overflow_hidden()
+                                .whitespace_nowrap()
+                                .text_ellipsis()
+                                .text_size(px(type_scale::SMALL))
+                                .text_color(t.text_muted)
+                                .child(note),
+                        )
+                        .child(open_sql)
+                        .into_any_element(),
+                ),
+            )
+            .child(code),
         );
 
         content
