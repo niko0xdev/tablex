@@ -12,8 +12,7 @@ use ds_cloud::run_staged_diagnostics;
 use ds_db_core::{analyze_destructive_sql, synthesize_table_ddl};
 use ds_design_system::{
     AstryxTokens, SemanticTone, card_surface, cell_inspector_panel, diagnostic_stage_row,
-    env_badge, env_symbol, layout, radii, section_header, state_banner, status_pill,
-    sync_gpui_component_theme,
+    env_badge, env_symbol, layout, radii, section_header, state_banner, sync_gpui_component_theme,
 };
 use ds_domain::{
     AuthMethod, CloudAccount, CloudProvider, ConnectionProfile, EditOp, EngineKind, Environment,
