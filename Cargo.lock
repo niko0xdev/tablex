@@ -1670,6 +1670,7 @@ name = "ds-agent"
 version = "0.1.0"
 dependencies = [
  "ds-db-core",
+ "ds-diagnostics",
  "ds-domain",
  "ds-local-storage",
  "regex",

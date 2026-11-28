@@ -10,8 +10,8 @@ use crate::state::{
     TurnStatus, WriteOutcome,
 };
 use ds_agent::{
-    AgentCancel, AgentError, ConversationTurn, MAX_EDITOR_FIX_CHARS, SchemaContext, StepAccess,
-    StepPolicy, StepResultForSummary, TableContext, TurnRole, build_editor_fix_prompt,
+    AgentCancel, AgentError, ConversationTurn, MAX_EDITOR_FIX_CHARS, SchemaContext, SkillBundle,
+    StepAccess, StepPolicy, StepResultForSummary, TableContext, TurnRole, build_editor_fix_prompt,
     build_fix_prompt, build_plan_prompt, build_summary_prompt, confirmation_matches,
     describe_write, editor_fix_from_plan, effective_mode, explain_estimate_sql,
     plan_rows_from_explain_cell, step_policy,
@@ -357,9 +357,11 @@ impl StudioShell {
             let res = handle
                 .spawn(async move {
                     let prompt = build_plan_prompt(&turn.question, &schema, &history);
+                    let skills = SkillBundle::for_plan(&turn.question, &schema);
                     ds_agent::ask_agent_cancellable(
                         &agent,
                         model.as_deref(),
+                        &skills,
                         &prompt,
                         timeout,
                         &run_cancel,
@@ -811,7 +813,8 @@ impl StudioShell {
         cx.spawn(async move |this, cx| {
             let res = handle
                 .spawn(async move {
-                    ds_agent::summarise(&agent, model.as_deref(), &prompt, timeout).await
+                    let skills = SkillBundle::for_summary();
+                    ds_agent::summarise(&agent, model.as_deref(), &skills, &prompt, timeout).await
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
@@ -865,6 +868,7 @@ impl StudioShell {
         }
         let schema = self.fix_schema(pid);
         let prompt = build_fix_prompt(&sql, &error_message, &schema);
+        let skills = SkillBundle::for_fix(&schema);
         let (env, _) = self.thread_guard(pid);
         let mode = effective_mode(self.vm.ask.mode, env);
         let turn = ThreadTurn {
@@ -909,6 +913,7 @@ impl StudioShell {
                     ds_agent::ask_agent_cancellable(
                         &agent,
                         model.as_deref(),
+                        &skills,
                         &prompt,
                         timeout,
                         &run_cancel,
@@ -992,7 +997,9 @@ impl StudioShell {
             return;
         }
         let pid = self.active_tab().map(|t| t.profile_id);
-        let prompt = build_editor_fix_prompt(&sql, &error_message, &self.fix_schema(pid));
+        let fix_schema = self.fix_schema(pid);
+        let prompt = build_editor_fix_prompt(&sql, &error_message, &fix_schema);
+        let skills = SkillBundle::for_editor_fix(&fix_schema);
         let cancel = AgentCancel::new();
         if let Some(EditorFixState::Asking { cancel: old, .. }) = self.vm.ask.editor_fixes.insert(
             tab_id,
@@ -1013,8 +1020,15 @@ impl StudioShell {
         cx.spawn(async move |this, cx| {
             let res = handle
                 .spawn(async move {
-                    ds_agent::ask_agent_cancellable(&agent, model.as_deref(), &prompt, timeout, &run_cancel)
-                        .await
+                    ds_agent::ask_agent_cancellable(
+                        &agent,
+                        model.as_deref(),
+                        &skills,
+                        &prompt,
+                        timeout,
+                        &run_cancel,
+                    )
+                    .await
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {

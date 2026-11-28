@@ -7,11 +7,11 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use ds_agent::{
-    AgentCancel, AgentError, AgentInvocation, DetectedAgent, SignInState, StepAccess,
-    ask_agent_cancellable_in, ask_agent_in, detect_agents_in, invocation_for, run_agent,
-    run_agent_cancellable, summarise_in,
+    AgentCancel, AgentError, AgentInvocation, ColumnContext, DetectedAgent, SchemaContext,
+    SignInState, SkillBundle, StepAccess, TableContext, ask_agent_cancellable_in, ask_agent_in,
+    detect_agents_in, invocation_for, run_agent, run_agent_cancellable, summarise_in,
 };
-use ds_domain::AgentKind;
+use ds_domain::{AgentKind, EngineKind, Environment};
 use tempfile::TempDir;
 
 const PLAN_JSON: &str = r#"{"summary":"Count users","answer":null,"steps":[{"title":"Count","sql":"SELECT count(*) FROM users","rationale":"Direct count"}],"follow_ups":["By month?"]}"#;
@@ -139,7 +139,7 @@ async fn opencode_prompt_is_an_argument_and_ansi_is_stripped() {
     let bin = TempDir::new().unwrap();
     let sandbox = TempDir::new().unwrap();
     let body = "[ \"$1\" = run ] && [ \"$2\" = --archived ] || exit 7\n\
-                case \"$3\" in *'the question'*) ;; *) exit 8;; esac\n\
+                case \"$3\" in '<skills>'*'<skill name=\"result-summary-privacy\">'*'the question'*) ;; *) exit 8;; esac\n\
                 printf '\\033[32m{\"answer\":\"Done\",\"follow_ups\":[]}\\033[0m\\n'";
     let opencode = write_script(bin.path(), "opencode", body, 0o755);
     let agent = DetectedAgent {
@@ -151,6 +151,7 @@ async fn opencode_prompt_is_an_argument_and_ansi_is_stripped() {
     let summary = summarise_in(
         &agent,
         None,
+        &SkillBundle::for_summary(),
         "the question",
         sandbox.path(),
         Duration::from_secs(20),
@@ -374,6 +375,7 @@ async fn a_cancelled_handle_never_starts_the_agent() {
     let err = ask_agent_cancellable_in(
         &agent,
         None,
+        &SkillBundle::default(),
         "q",
         sandbox.path(),
         Duration::from_secs(5),
@@ -384,4 +386,90 @@ async fn a_cancelled_handle_never_starts_the_agent() {
     assert_eq!(err, AgentError::Cancelled);
     assert!(!marker.exists(), "the agent was not started");
     assert!(err.remediation().is_none());
+}
+
+fn sqlite_schema() -> SchemaContext {
+    SchemaContext {
+        profile_name: "Local".to_string(),
+        engine: EngineKind::Sqlite,
+        environment: Environment::Dev,
+        readonly: false,
+        tables: vec![TableContext {
+            namespace: "main".to_string(),
+            name: "users".to_string(),
+            kind: "table".to_string(),
+            approx_rows: Some(10),
+            columns: vec![ColumnContext {
+                name: "id".to_string(),
+                data_type: "INTEGER".to_string(),
+                nullable: false,
+                is_primary_key: true,
+            }],
+        }],
+    }
+}
+
+/// Runs a stub agent that exits 0 only when its arguments and stdin match `checks`, then
+/// replies with a plan. Proves the skills reach the real process on the expected channel.
+async fn run_skill_stub(kind: AgentKind, name: &str, checks: &str) {
+    let bin = TempDir::new().unwrap();
+    let sandbox = TempDir::new().unwrap();
+    let body = format!(
+        "input=$(cat)\n\
+         sys=''; dev=''; out=''\n\
+         while [ $# -gt 0 ]; do\n\
+           case \"$1\" in\n\
+             --append-system-prompt) sys=\"$2\"; shift;;\n\
+             -c) case \"$2\" in developer_instructions=*) dev=\"$2\";; esac; shift;;\n\
+             -o) case \"$2\" in /*) out=\"$2\";; esac; shift;;\n\
+           esac\n\
+           shift\n\
+         done\n\
+         {checks}\n\
+         if [ -n \"$out\" ]; then printf '%s' '{PLAN_JSON}' > \"$out\"; else printf '%s' '{PLAN_JSON}'; fi"
+    );
+    let agent = DetectedAgent {
+        kind,
+        path: Some(write_script(bin.path(), name, &body, 0o755)),
+        version: None,
+        sign_in: SignInState::Ready,
+    };
+    let skills = SkillBundle::for_plan("How many users?", &sqlite_schema());
+    assert!(skills.names().contains(&"sql-sqlite"));
+    let plan = ask_agent_cancellable_in(
+        &agent,
+        None,
+        &skills,
+        "How many users?",
+        sandbox.path(),
+        Duration::from_secs(20),
+        None,
+    )
+    .await
+    .unwrap_or_else(|e| panic!("{name}: {e}"));
+    assert_eq!(plan.steps.len(), 1, "{name}");
+}
+
+#[tokio::test]
+async fn claude_receives_skills_as_appended_system_prompt() {
+    let checks = "case \"$sys\" in '<skills>'*'<skill name=\"sql-sqlite\">'*) ;; *) echo 'no skills' >&2; exit 11;; esac\n\
+                  case \"$input\" in *'<skills>'*) echo 'skills duplicated in prompt' >&2; exit 12;; esac\n\
+                  case \"$input\" in 'How many users?') ;; *) echo 'prompt changed' >&2; exit 13;; esac";
+    run_skill_stub(AgentKind::ClaudeCode, "claude", checks).await;
+}
+
+#[tokio::test]
+async fn codex_receives_skills_as_developer_instructions() {
+    let checks = "case \"$dev\" in 'developer_instructions=\"<skills>\\n'*'<skill name=\\\"sql-sqlite\\\">'*) ;; *) echo \"bad dev: $dev\" >&2; exit 11;; esac\n\
+                  case \"$input\" in *'<skills>'*) echo 'skills duplicated in prompt' >&2; exit 12;; esac";
+    run_skill_stub(AgentKind::CodexCli, "codex", checks).await;
+}
+
+#[tokio::test]
+async fn gemini_pi_and_goose_receive_skills_before_the_prompt_on_stdin() {
+    let checks = "case \"$input\" in '<skills>'*'<skill name=\"sql-sqlite\">'*'</skills>'*'How many users?') ;; *) echo 'no preamble' >&2; exit 11;; esac\n\
+                  [ -z \"$sys\" ] && [ -z \"$dev\" ] || exit 12";
+    run_skill_stub(AgentKind::GeminiCli, "gemini", checks).await;
+    run_skill_stub(AgentKind::Pi, "pi", checks).await;
+    run_skill_stub(AgentKind::Goose, "goose", checks).await;
 }

@@ -4,6 +4,8 @@
 //! prompt (`context`, `prompt`), run the agent in an empty sandbox directory with a cleared,
 //! allowlisted environment (`run`), parse its reply into a plan of SQL steps (`plan`), and decide
 //! per step whether it may auto-run, needs approval, or is blocked (`plan::step_policy`).
+//! Built-in skills (`skills`) add task-, engine-, and policy-specific guidance to each run; the
+//! app selects them and injects them per harness, because agents have no tools to load them.
 //!
 //! Security invariants:
 //! - The agent never receives database credentials; prompts contain schema and the question only.
@@ -20,6 +22,7 @@ pub mod plan;
 pub mod prompt;
 pub mod review;
 pub mod run;
+pub mod skills;
 
 pub use context::{ColumnContext, SchemaContext, TableContext};
 pub use detect::{
@@ -41,8 +44,12 @@ pub use review::{
     plan_rows_from_explain_cell, plan_rows_from_explain_json,
 };
 pub use run::{
-    APP_BUNDLE_ID, AgentCancel, AgentInvocation, DEFAULT_TIMEOUT, SANDBOX_DIR_NAME, ask_agent,
-    ask_agent_cancellable, ask_agent_cancellable_in, ask_agent_in, default_sandbox_dir,
-    default_sandbox_dir_for, invocation_for, invocation_with_model, run_agent,
-    run_agent_cancellable, strip_ansi, summarise, summarise_in,
+    APP_BUNDLE_ID, AgentCancel, AgentInvocation, DEFAULT_TIMEOUT, SANDBOX_DIR_NAME, SkillChannel,
+    ask_agent, ask_agent_cancellable, ask_agent_cancellable_in, ask_agent_in, default_sandbox_dir,
+    default_sandbox_dir_for, invocation_for, invocation_with_model, invocation_with_skills,
+    run_agent, run_agent_cancellable, skill_channel, strip_ansi, summarise, summarise_in,
+};
+pub use skills::{
+    Skill, SkillBundle, SkillRequest, SkillTask, SkillWhen, builtin_skill_folders, catalogue,
+    is_valid_skill_name, parse_skill, select_skills,
 };

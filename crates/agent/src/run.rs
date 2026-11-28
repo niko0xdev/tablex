@@ -20,6 +20,7 @@ use tokio::sync::watch;
 use crate::detect::{DetectedAgent, agent_search_dirs, dedupe_absolute};
 use crate::error::AgentError;
 use crate::plan::{AgentPlan, AgentSummary, parse_agent_reply, parse_summary_reply};
+use crate::skills::SkillBundle;
 
 /// Default per-request timeout, matching `AiSettings::default().timeout_secs`.
 pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(180);
@@ -289,6 +290,96 @@ pub fn invocation_with_model(
     };
     invocation.args.splice(at..at, [flag.to_string(), model]);
     invocation
+}
+
+/// How a harness receives the built-in skills (see `crate::skills`).
+///
+/// Native skill loading needs a tool in every supported harness, and agents run with none, so
+/// the app injects the rendered skills itself through the strongest verified channel.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SkillChannel {
+    /// `--append-system-prompt <text>`, added to the harness's own system prompt
+    /// (Claude Code).
+    AppendSystemPrompt,
+    /// `-c developer_instructions="<text>"`, Codex CLI's developer instructions setting.
+    DeveloperInstructions,
+    /// Placed before the request in the prompt itself (OpenCode, Gemini CLI, Pi, Goose), whose
+    /// system channels would replace the harness prompt, need a config file, or are not delivered
+    /// to the model (Pi 1.5.0 leaves `system.content` empty).
+    PromptPreamble,
+}
+
+/// The skill channel used for `kind`.
+pub fn skill_channel(kind: AgentKind) -> SkillChannel {
+    match kind {
+        AgentKind::ClaudeCode => SkillChannel::AppendSystemPrompt,
+        AgentKind::CodexCli => SkillChannel::DeveloperInstructions,
+        AgentKind::OpenCode | AgentKind::GeminiCli | AgentKind::Pi | AgentKind::Goose => {
+            SkillChannel::PromptPreamble
+        }
+    }
+}
+
+/// Codex `-c` values are parsed as TOML. A JSON string literal is a valid TOML basic string
+/// (both escape quotes, backslashes, and control characters the same way), so the text arrives
+/// unchanged and can never be read as another key.
+fn toml_basic_string(text: &str) -> String {
+    serde_json::to_string(text).unwrap_or_else(|_| "\"\"".to_string())
+}
+
+/// [`invocation_with_model`] plus the built-in `skills`, injected through
+/// [`skill_channel`]. An empty bundle gives exactly the [`invocation_with_model`] launch, and
+/// every safety flag of [`invocation_for`] is kept unchanged.
+pub fn invocation_with_skills(
+    kind: AgentKind,
+    binary: &Path,
+    prompt: &str,
+    sandbox: &Path,
+    model: Option<&str>,
+    skills: &SkillBundle,
+) -> AgentInvocation {
+    if skills.is_empty() {
+        return invocation_with_model(kind, binary, prompt, sandbox, model);
+    }
+    match skill_channel(kind) {
+        SkillChannel::PromptPreamble => {
+            let combined = format!("{}\n\n{prompt}", skills.text());
+            invocation_with_model(kind, binary, &combined, sandbox, model)
+        }
+        SkillChannel::AppendSystemPrompt => {
+            let mut invocation = invocation_with_model(kind, binary, prompt, sandbox, model);
+            // Insert before any trailing `--` separator so options stay parsed as flags.
+            let at = invocation
+                .args
+                .iter()
+                .position(|a| a == "--")
+                .unwrap_or(invocation.args.len());
+            invocation.args.splice(
+                at..at,
+                [
+                    "--append-system-prompt".to_string(),
+                    skills.text().to_string(),
+                ],
+            );
+            invocation
+        }
+        SkillChannel::DeveloperInstructions => {
+            let mut invocation = invocation_with_model(kind, binary, prompt, sandbox, model);
+            // Before the trailing `-` that makes Codex read the prompt from stdin.
+            let at = invocation.args.len().saturating_sub(1);
+            invocation.args.splice(
+                at..at,
+                [
+                    "-c".to_string(),
+                    format!(
+                        "developer_instructions={}",
+                        toml_basic_string(skills.text())
+                    ),
+                ],
+            );
+            invocation
+        }
+    }
 }
 
 /// `~/Library/Application Support/dev.databasestudio.app/agent-sandbox` on macOS, following the
@@ -618,14 +709,25 @@ pub async fn ask_agent_in(
     sandbox: &Path,
     timeout: Duration,
 ) -> Result<AgentPlan, AgentError> {
-    ask_agent_cancellable_in(agent, None, prompt, sandbox, timeout, None).await
+    ask_agent_cancellable_in(
+        agent,
+        None,
+        &SkillBundle::default(),
+        prompt,
+        sandbox,
+        timeout,
+        None,
+    )
+    .await
 }
 
 /// Like [`ask_agent`], but stops (killing the agent) when `cancel` fires. `model` is the
-/// model chosen in Settings for this agent, if any.
+/// model chosen in Settings for this agent, if any, and `skills` the built-in skills chosen
+/// for this request (for example [`SkillBundle::for_plan`]).
 pub async fn ask_agent_cancellable(
     agent: &DetectedAgent,
     model: Option<&str>,
+    skills: &SkillBundle,
     prompt: &str,
     timeout: Duration,
     cancel: &AgentCancel,
@@ -633,6 +735,7 @@ pub async fn ask_agent_cancellable(
     ask_agent_cancellable_in(
         agent,
         model,
+        skills,
         prompt,
         &default_sandbox_dir(),
         timeout,
@@ -641,41 +744,53 @@ pub async fn ask_agent_cancellable(
     .await
 }
 
-/// Like [`ask_agent_in`], with a model and an optional cancellation handle.
+/// Like [`ask_agent_in`], with a model, built-in skills, and an optional cancellation handle.
 pub async fn ask_agent_cancellable_in(
     agent: &DetectedAgent,
     model: Option<&str>,
+    skills: &SkillBundle,
     prompt: &str,
     sandbox: &Path,
     timeout: Duration,
     cancel: Option<&AgentCancel>,
 ) -> Result<AgentPlan, AgentError> {
     let binary = require_binary(agent)?;
-    let invocation = invocation_with_model(agent.kind, binary, prompt, sandbox, model);
+    let invocation = invocation_with_skills(agent.kind, binary, prompt, sandbox, model, skills);
     let raw = run_agent_cancellable(&invocation, sandbox, timeout, cancel).await?;
     parse_agent_reply(&raw)
 }
 
 /// Sends a summary prompt (see `build_summary_prompt`) to `agent` and parses the answer.
+/// `skills` is normally [`SkillBundle::for_summary`].
 pub async fn summarise(
     agent: &DetectedAgent,
     model: Option<&str>,
+    skills: &SkillBundle,
     prompt: &str,
     timeout: Duration,
 ) -> Result<AgentSummary, AgentError> {
-    summarise_in(agent, model, prompt, &default_sandbox_dir(), timeout).await
+    summarise_in(
+        agent,
+        model,
+        skills,
+        prompt,
+        &default_sandbox_dir(),
+        timeout,
+    )
+    .await
 }
 
 /// Like [`summarise`], with a caller-supplied sandbox directory.
 pub async fn summarise_in(
     agent: &DetectedAgent,
     model: Option<&str>,
+    skills: &SkillBundle,
     prompt: &str,
     sandbox: &Path,
     timeout: Duration,
 ) -> Result<AgentSummary, AgentError> {
     let binary = require_binary(agent)?;
-    let invocation = invocation_with_model(agent.kind, binary, prompt, sandbox, model);
+    let invocation = invocation_with_skills(agent.kind, binary, prompt, sandbox, model, skills);
     let raw = run_agent(&invocation, sandbox, timeout).await?;
     parse_summary_reply(&raw)
 }
