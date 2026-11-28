@@ -5,7 +5,7 @@
 
 use super::ask::group_thousands;
 use super::*;
-use ds_design_system::{popover_surface, type_scale};
+use ds_design_system::type_scale;
 use ds_domain::{AgentMode, SchemaObject, WorkspaceTab};
 
 actions!(
@@ -49,8 +49,8 @@ impl PaletteCommand {
     fn label(self) -> &'static str {
         match self {
             Self::NewThread => "New thread",
-            Self::NewConnection => "New connection…",
-            Self::OpenSqlEditor => "Open a SQL editor",
+            Self::NewConnection => "New connection",
+            Self::OpenSqlEditor => "Open SQL editor",
             Self::DataAndSql => "Go to Data & SQL",
             Self::Connections => "Go to Connections",
             Self::Activity => "Go to Activity",
@@ -59,23 +59,30 @@ impl PaletteCommand {
         }
     }
 
-    fn icon(self) -> IconName {
+    fn glyph(self) -> &'static str {
         match self {
-            Self::NewThread => IconName::SquarePen,
-            Self::NewConnection => IconName::Plus,
-            Self::OpenSqlEditor => IconName::SquareTerminal,
-            Self::DataAndSql => IconName::Table2,
-            Self::Connections => IconName::Database,
-            Self::Activity => IconName::Clock,
-            Self::Settings => IconName::Settings2,
-            Self::ToggleTheme => IconName::Moon,
+            Self::NewThread | Self::NewConnection => "+",
+            Self::OpenSqlEditor => "›_",
+            Self::DataAndSql => "▦",
+            Self::Connections => "◎",
+            Self::Activity => "◷",
+            Self::Settings => "⚙",
+            Self::ToggleTheme => "◐",
         }
+    }
+
+    /// Shown when the query is empty; the rest appear as soon as the user types.
+    fn is_featured(self) -> bool {
+        matches!(
+            self,
+            Self::NewThread | Self::NewConnection | Self::OpenSqlEditor | Self::ToggleTheme
+        )
     }
 
     fn shortcut(self) -> Option<&'static str> {
         match self {
             Self::NewThread => Some("⌘N"),
-            Self::NewConnection => Some("⇧⌘N"),
+            Self::NewConnection => Some("⌘⇧N"),
             Self::OpenSqlEditor => Some("⌘T"),
             Self::Settings => Some("⌘3"),
             _ => None,
@@ -101,14 +108,60 @@ enum PaletteAction {
 #[derive(Clone)]
 struct PaletteEntry {
     group: &'static str,
-    icon: IconName,
+    /// Short text glyph shown in the row's tile (✦ thread, ▦ table, ›_ SQL, PG connection).
+    glyph: &'static str,
     label: String,
     hint: Option<String>,
     /// Render the hint in the monospace face (table locations, file names).
     mono_hint: bool,
-    keycap: Option<&'static str>,
     env: Option<Environment>,
     action: PaletteAction,
+}
+
+fn engine_glyph(engine: EngineKind) -> &'static str {
+    match engine {
+        EngineKind::Postgres => "PG",
+        EngineKind::Mysql => "MY",
+        EngineKind::MariaDb => "MA",
+        EngineKind::Sqlite => "SL",
+    }
+}
+
+/// Lower-case words of a palette query, ignoring one-letter words and common joiners.
+fn query_words(query: &str) -> Vec<String> {
+    const SKIP: &[&str] = &[
+        "by", "of", "in", "on", "the", "and", "or", "to", "for", "a", "an",
+    ];
+    query
+        .split(|c: char| !c.is_alphanumeric() && c != '_')
+        .map(str::to_lowercase)
+        .filter(|w| w.len() > 1 && !SKIP.contains(&w.as_str()))
+        .collect()
+}
+
+/// Whether `text` matches the query words: all of them, or (for table names, which are
+/// single identifiers) any word that the name contains or that contains the name.
+fn matches_words(text: &str, words: &[String], any: bool) -> bool {
+    if words.is_empty() {
+        return true;
+    }
+    let text = text.to_lowercase();
+    if any {
+        words
+            .iter()
+            .any(|w| text.contains(w.as_str()) || (text.len() > 2 && w.contains(&text)))
+    } else {
+        words.iter().all(|w| text.contains(w.as_str()))
+    }
+}
+
+/// "Today, 09:41" for today, otherwise "27/11/2026 09:41" (UTC, as stored).
+fn thread_time(at: chrono::DateTime<chrono::Utc>, now: chrono::DateTime<chrono::Utc>) -> String {
+    if at.date_naive() == now.date_naive() {
+        at.format("Today, %H:%M").to_string()
+    } else {
+        at.format("%d/%m/%Y %H:%M").to_string()
+    }
 }
 
 impl StudioShell {
@@ -143,17 +196,17 @@ impl StudioShell {
 
     fn palette_entries(&self, raw_query: &str) -> Vec<PaletteEntry> {
         let query = raw_query.trim().to_lowercase();
-        let matches = |text: &str| query.is_empty() || text.to_lowercase().contains(&query);
+        let words = query_words(&query);
+        let matches = |text: &str| matches_words(text, &words, false);
         let mut out = Vec::new();
 
         if !query.is_empty() {
             out.push(PaletteEntry {
                 group: "",
-                icon: IconName::Sparkles,
+                glyph: "",
                 label: raw_query.trim().to_string(),
                 hint: None,
                 mono_hint: false,
-                keycap: Some("↵"),
                 env: None,
                 action: PaletteAction::Ask(raw_query.trim().to_string()),
             });
@@ -166,12 +219,17 @@ impl StudioShell {
             .threads
             .iter()
             .filter(|th| matches(&th.title))
-            .take(if query.is_empty() { 4 } else { GROUP_LIMIT })
+            .take(if query.is_empty() { 2 } else { GROUP_LIMIT })
         {
-            let hint = if th.needs_review() {
+            let hint = if super::ask::waits_on_write(th) {
                 "Needs review".to_string()
             } else {
-                th.created_at.format("%d/%m/%Y %H:%M").to_string()
+                let now = chrono::Utc::now();
+                if query.is_empty() && th.created_at.date_naive() == now.date_naive() {
+                    "Today".to_string()
+                } else {
+                    thread_time(th.created_at, now)
+                }
             };
             out.push(PaletteEntry {
                 group: if query.is_empty() {
@@ -179,11 +237,10 @@ impl StudioShell {
                 } else {
                     "Threads"
                 },
-                icon: IconName::MessageSquare,
+                glyph: "✦",
                 label: th.title.clone(),
                 hint: Some(hint),
                 mono_hint: false,
-                keycap: None,
                 env: None,
                 action: PaletteAction::Thread(th.id),
             });
@@ -199,7 +256,7 @@ impl StudioShell {
                     .iter()
                     .filter(|((p, _), _)| *p == pid)
                     .flat_map(|(_, objs)| objs.iter())
-                    .filter(|o| matches(&o.name))
+                    .filter(|o| matches_words(&o.name, &words, true))
                     .collect();
                 tables.sort_by(|a, b| a.name.cmp(&b.name).then(a.namespace.cmp(&b.namespace)));
                 for o in tables.into_iter().take(GROUP_LIMIT) {
@@ -209,11 +266,10 @@ impl StudioShell {
                     };
                     out.push(PaletteEntry {
                         group: "Tables",
-                        icon: IconName::Table2,
+                        glyph: "▦",
                         label: o.name.clone(),
                         hint: Some(format!("{}{rows}", o.namespace)),
                         mono_hint: true,
-                        keycap: None,
                         env: None,
                         action: PaletteAction::Table {
                             profile_id: pid,
@@ -242,28 +298,39 @@ impl StudioShell {
                     .unwrap_or_else(|| "a removed connection".to_string());
                 out.push(PaletteEntry {
                     group: "Saved SQL",
-                    icon: IconName::SquareTerminal,
+                    glyph: "›_",
                     label: d.title.clone(),
                     hint: Some(format!("Draft · {conn}")),
                     mono_hint: false,
-                    keycap: None,
                     env: None,
                     action: PaletteAction::Draft(Box::new(d.clone())),
                 });
             }
         }
 
+        let theme_label = match self.vm.settings.theme {
+            ThemeMode::Dark => "Switch to light mode",
+            ThemeMode::Light => "Switch to dark mode",
+            ThemeMode::System => "Switch light or dark appearance",
+        };
         for c in PaletteCommand::ALL
             .into_iter()
-            .filter(|c| matches(c.label()))
+            .filter(|c| !query.is_empty() || c.is_featured())
         {
+            let label = if c == PaletteCommand::ToggleTheme {
+                theme_label
+            } else {
+                c.label()
+            };
+            if !matches(label) {
+                continue;
+            }
             out.push(PaletteEntry {
                 group: "Commands",
-                icon: c.icon(),
-                label: c.label().to_string(),
-                hint: None,
+                glyph: c.glyph(),
+                label: label.to_string(),
+                hint: c.shortcut().map(str::to_string),
                 mono_hint: false,
-                keycap: c.shortcut(),
                 env: None,
                 action: PaletteAction::Command(c),
             });
@@ -285,11 +352,10 @@ impl StudioShell {
             };
             out.push(PaletteEntry {
                 group: "Connections",
-                icon: IconName::Database,
+                glyph: engine_glyph(p.engine),
                 label: p.name.clone(),
                 hint: Some(hint),
                 mono_hint: false,
-                keycap: None,
                 env: Some(p.environment),
                 action: PaletteAction::Connection(p.id),
             });
@@ -463,58 +529,108 @@ impl StudioShell {
             if entry.group != last_group && !entry.group.is_empty() {
                 list = list.child(
                     div()
-                        .px(px(10.0))
-                        .pt(px(8.0))
-                        .pb(px(2.0))
-                        .child(section_header(t, entry.group)),
+                        .pt(px(10.0))
+                        .px(px(12.0))
+                        .pb(px(4.0))
+                        .text_size(px(type_scale::SMALL))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(t.text_muted)
+                        .child(entry.group),
                 );
             }
             last_group = entry.group;
             let is_sel = i == selected;
             let action = entry.action.clone();
-            let mut row = div()
-                .id(SharedString::from(format!("pal-row-{i}")))
-                .flex()
-                .items_center()
-                .gap(px(10.0))
-                .min_h(px(36.0))
-                .px(px(10.0))
-                .py(px(4.0))
-                .rounded(px(radii::ELEMENT))
-                .cursor_pointer()
-                .when(is_sel, |el| el.bg(t.surface_raised))
-                .hover(|s| s.bg(t.surface_hover))
-                .child(lucide(entry.icon, 15.0, t.text_secondary));
-            if let PaletteAction::Ask(_) = &entry.action {
+            let row = if let PaletteAction::Ask(_) = &entry.action {
                 let place = match profile {
                     Some(p) => format!("New thread on {} · {} mode", p.name, mode.label()),
                     None => format!("New thread · {} mode", mode.label()),
                 };
-                row = row.child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .flex()
-                        .flex_col()
-                        .child(
-                            div()
-                                .overflow_hidden()
-                                .whitespace_nowrap()
-                                .text_ellipsis()
-                                .text_size(px(type_scale::LABEL + 0.5))
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(t.text_primary)
-                                .child(format!("Ask {agent_label}: “{}”", entry.label)),
-                        )
-                        .child(
-                            div()
-                                .text_size(px(type_scale::CAPTION))
-                                .text_color(t.text_secondary)
-                                .child(place),
-                        ),
-                );
+                div()
+                    .id(SharedString::from(format!("pal-row-{i}")))
+                    .flex()
+                    .items_center()
+                    .gap(px(12.0))
+                    .px(px(12.0))
+                    .py(px(10.0))
+                    .rounded(px(radii::CONTAINER))
+                    .cursor_pointer()
+                    .when(is_sel, |el| el.bg(t.surface_raised))
+                    .when(!is_sel, |el| el.hover(|s| s.bg(t.surface_hover)))
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .size(px(30.0))
+                            .rounded_full()
+                            .bg(t.accent)
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(lucide(IconName::Sparkle, 15.0, t.on_accent)),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .child(
+                                div()
+                                    .overflow_hidden()
+                                    .whitespace_nowrap()
+                                    .text_ellipsis()
+                                    .text_size(px(type_scale::BODY))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(t.text_primary)
+                                    .child(format!("Ask {agent_label}: “{}”", entry.label)),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(type_scale::SMALL))
+                                    .text_color(t.text_muted)
+                                    .child(place),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .px(px(6.0))
+                            .h(px(20.0))
+                            .flex()
+                            .items_center()
+                            .rounded(px(radii::INNER))
+                            .bg(t.surface)
+                            .text_size(px(11.5))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(t.text_secondary)
+                            .child("↵"),
+                    )
             } else {
-                row = row
+                div()
+                    .id(SharedString::from(format!("pal-row-{i}")))
+                    .flex()
+                    .items_center()
+                    .gap(px(12.0))
+                    .h(px(40.0))
+                    .px(px(12.0))
+                    .rounded(px(radii::CONTAINER))
+                    .cursor_pointer()
+                    .when(is_sel, |el| el.bg(t.surface_raised))
+                    .when(!is_sel, |el| el.hover(|s| s.bg(t.surface_hover)))
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .size(px(24.0))
+                            .rounded(px(8.0))
+                            .bg(t.surface_raised)
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .text_size(px(type_scale::CAPTION))
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(t.text_secondary)
+                            .child(entry.glyph),
+                    )
                     .child(
                         div()
                             .flex_1()
@@ -522,7 +638,7 @@ impl StudioShell {
                             .overflow_hidden()
                             .whitespace_nowrap()
                             .text_ellipsis()
-                            .text_size(px(type_scale::LABEL + 0.5))
+                            .text_size(px(type_scale::BODY))
                             .text_color(t.text_primary)
                             .child(entry.label.clone()),
                     )
@@ -533,12 +649,11 @@ impl StudioShell {
                             .when(entry.mono_hint, |el| {
                                 el.font_family(type_scale::MONO_FAMILY)
                             })
-                            .text_size(px(type_scale::CAPTION))
-                            .text_color(t.text_secondary)
+                            .text_size(px(type_scale::SMALL))
+                            .text_color(t.text_muted)
                             .child(h)
-                    }));
-            }
-            row = row.when_some(entry.keycap, |el, k| el.child(keycap(t, k)));
+                    }))
+            };
             list = list.child(row.on_click(cx.listener(move |this, _, window, cx| {
                 this.run_palette_action(action.clone(), None, window, cx);
             })));
@@ -547,22 +662,18 @@ impl StudioShell {
         if only_ask {
             list = list.child(
                 div()
-                    .px(px(10.0))
-                    .py(px(10.0))
-                    .text_size(px(type_scale::SMALL))
-                    .text_color(t.text_secondary)
+                    .pt(px(14.0))
+                    .px(px(12.0))
+                    .pb(px(10.0))
+                    .text_size(px(type_scale::LABEL))
+                    .text_color(t.text_muted)
                     .child(
-                        "No commands, connections, tables, or threads match. Press ↵ to ask the agent instead.",
+                        "No commands, connections, or threads match. Press ↵ to ask the agent instead.",
                     ),
             );
         }
 
-        let hint = |text: &'static str| {
-            div()
-                .text_size(px(type_scale::CAPTION))
-                .text_color(t.text_secondary)
-                .child(text)
-        };
+        let hint = |text: &'static str| div().child(text);
 
         div()
             .absolute()
@@ -572,7 +683,8 @@ impl StudioShell {
             .flex()
             .flex_col()
             .items_center()
-            .pt(px(90.0))
+            .pt(px(96.0))
+            .px(px(24.0))
             .child(
                 div()
                     .id("palette-scrim")
@@ -587,7 +699,7 @@ impl StudioShell {
                     })),
             )
             .child(
-                popover_surface(t)
+                div()
                     .id("palette")
                     .key_context(PALETTE_CONTEXT)
                     .on_action(cx.listener(|this, _: &PaletteSelectPrevious, _, cx| {
@@ -603,35 +715,53 @@ impl StudioShell {
                         this.palette_ask_in_act_mode(window, cx);
                     }))
                     .relative()
-                    .w(px(620.0))
-                    .max_h(px(520.0))
+                    .flex()
+                    .flex_col()
+                    .w(px(640.0))
+                    .max_w_full()
+                    .overflow_hidden()
                     .rounded(px(radii::CHAT))
+                    .bg(t.popover)
+                    .shadow(t.shadow_high())
                     .on_click(|_, _, cx| cx.stop_propagation())
                     .child(
                         div()
                             .flex()
                             .items_center()
                             .gap(px(10.0))
-                            .px(px(16.0))
-                            .py(px(12.0))
+                            .h(px(56.0))
+                            .px(px(18.0))
                             .border_b_1()
-                            .border_color(t.border)
-                            .child(lucide(IconName::Search, 16.0, t.text_secondary))
+                            .border_color(t.border_subtle)
+                            .child(lucide(IconName::Search, 18.0, t.text_muted))
                             .child(
                                 div()
                                     .flex_1()
-                                    .text_size(px(15.0))
+                                    .min_w_0()
+                                    .text_size(px(16.0))
                                     .child(Input::new(&self.palette_input).appearance(false)),
                             )
-                            .child(keycap(t, "esc")),
+                            .child(
+                                div()
+                                    .flex_shrink_0()
+                                    .px(px(6.0))
+                                    .h(px(20.0))
+                                    .flex()
+                                    .items_center()
+                                    .rounded(px(radii::INNER))
+                                    .bg(t.surface_raised)
+                                    .text_size(px(11.5))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(t.text_secondary)
+                                    .child("esc"),
+                            ),
                     )
                     .child(
                         div()
                             .id("palette-list")
-                            .flex_1()
-                            .min_h_0()
+                            .max_h(px(520.0))
                             .overflow_y_scroll()
-                            .p(px(6.0))
+                            .p(px(8.0))
                             .child(list),
                     )
                     .child(
@@ -639,11 +769,13 @@ impl StudioShell {
                             .flex()
                             .flex_wrap()
                             .items_center()
-                            .gap(px(14.0))
-                            .px(px(16.0))
-                            .py(px(9.0))
+                            .gap(px(16.0))
+                            .px(px(18.0))
+                            .py(px(10.0))
                             .border_t_1()
-                            .border_color(t.border)
+                            .border_color(t.border_subtle)
+                            .text_size(px(type_scale::SMALL))
+                            .text_color(t.text_muted)
                             .child(hint("↑↓ to move"))
                             .child(hint("↵ to open"))
                             .child(hint(if env.is_production() {
@@ -652,13 +784,29 @@ impl StudioShell {
                                 "⌘↵ to ask in Act mode"
                             }))
                             .child(div().flex_1())
-                            .child(
-                                div()
-                                    .text_size(px(type_scale::CAPTION))
-                                    .text_color(t.text_secondary)
-                                    .child(format!("Agent: {agent_label}")),
-                            ),
+                            .child(format!("Agent: {agent_label}")),
                     ),
             )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{matches_words, query_words};
+
+    #[test]
+    fn query_words_drop_joiners() {
+        assert_eq!(query_words("Revenue by region"), vec!["revenue", "region"]);
+        assert!(query_words("  ").is_empty());
+    }
+
+    #[test]
+    fn all_words_must_match_titles_and_any_word_matches_tables() {
+        let w = query_words("revenue by region");
+        assert!(matches_words("Revenue by region, last 30 days", &w, false));
+        assert!(!matches_words("Merge duplicate customers", &w, false));
+        assert!(matches_words("regions", &w, true));
+        assert!(!matches_words("customers", &w, true));
+        assert!(matches_words("anything", &[], false));
     }
 }

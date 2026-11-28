@@ -10,7 +10,7 @@ use crate::state::{
     AgentThread, AppRoute, EditorFixState, RowEstimate, StepRun, StepStatus, ThreadTurn,
     TurnStatus, WriteOutcome,
 };
-use ds_agent::{AgentPlan, DetectedAgent, PlanStep, SignInState, StepAccess, StepPolicy};
+use ds_agent::{AgentPlan, DetectedAgent, PlanStep, SignInState, StepPolicy};
 use ds_domain::{
     AgentKind, AgentMode, ColumnMeta, ConnectionProfile, EngineKind, Environment, HelperStatus,
     NamespaceMeta, QueryHistoryEntry, QueryMetrics, QueryStatus, Row, SchemaObject,
@@ -96,7 +96,7 @@ pub fn capture_previews(
 
 fn scenarios() -> Vec<Scenario> {
     let mut out = Vec::new();
-    let base: [(&'static str, Setup); 23] = [
+    let base: [(&'static str, Setup); 31] = [
         ("01-ask-first-run", |s, w, cx| s.preview_first_run(w, cx)),
         ("02-ask-home", |s, w, cx| s.preview_home(w, cx)),
         ("03-ask-agent-picker", |s, w, cx| {
@@ -109,19 +109,17 @@ fn scenarios() -> Vec<Scenario> {
             s.preview_push_turn(TurnStatus::Planning, Some(7));
         }),
         ("06-review-change", |s, w, cx| {
-            s.preview_thread(w, cx);
-            let thread = &s.vm.ask.threads[0];
-            let (th, tu) = (thread.id, thread.turns[0].id);
-            s.open_review(th, tu, 2, w, cx);
+            s.preview_update_review(w, cx)
         }),
         ("07-thread-production", |s, w, cx| {
             s.preview_production(w, cx)
         }),
         ("08-search-or-ask", |s, w, cx| {
-            s.preview_thread(w, cx);
+            s.preview_home(w, cx);
+            s.preview_drafts();
             s.vm.show_command_palette = true;
             s.palette_input
-                .update(cx, |i, cx| i.set_value("revenue", w, cx));
+                .update(cx, |i, cx| i.set_value("revenue by region", w, cx));
         }),
         ("09-data-and-sql", |s, w, cx| {
             s.preview_home(w, cx);
@@ -147,10 +145,10 @@ fn scenarios() -> Vec<Scenario> {
             s.preview_thread(w, cx);
             s.preview_push_turn(
                 TurnStatus::Failed {
-                    message: "the agent exited with status 1: Invalid API key · Please run /login"
+                    message: "claude exited with status 1 after 2.4 s\nInvalid API key · Please run /login"
                         .to_string(),
                     remediation: Some(
-                        "Sign in with `claude` in Terminal first, then try again.".to_string(),
+                        "run `claude` in Terminal and sign in, then try again.".to_string(),
                     ),
                 },
                 Some(7),
@@ -162,44 +160,11 @@ fn scenarios() -> Vec<Scenario> {
         }),
         ("16-review-destructive", |s, w, cx| {
             s.preview_destructive_review(w, cx);
-            if let Some(input) =
-                s.vm.ask
-                    .review
-                    .as_ref()
-                    .and_then(|r| r.confirm_input.clone())
-            {
-                input.update(cx, |i, cx| i.set_value("custo", w, cx));
-            }
+            s.preview_type_confirmation("custo", w, cx);
         }),
         ("17-review-destructive-confirmed", |s, w, cx| {
             s.preview_destructive_review(w, cx);
-            if let Some(input) =
-                s.vm.ask
-                    .review
-                    .as_ref()
-                    .and_then(|r| r.confirm_input.clone())
-            {
-                input.update(cx, |i, cx| i.set_value("customers", w, cx));
-            }
-        }),
-        ("18-review-running", |s, w, cx| {
-            s.preview_update_review(w, cx);
-            s.preview_set_step(StepStatus::Running);
-        }),
-        ("19-review-failed-rolled-back", |s, w, cx| {
-            s.preview_update_review(w, cx);
-            let outcome = WriteOutcome::RolledBack {
-                error: "relation \"customer_dupes\" does not exist (SQLSTATE 42P01)".to_string(),
-            };
-            s.preview_set_step(StepStatus::Failed(outcome.summary("orders")));
-            let (turn, step) = s.preview_review_key();
-            s.vm.ask.write_outcomes.insert((turn, step), outcome);
-        }),
-        ("20-review-blocked-production", |s, w, cx| {
-            s.preview_production(w, cx);
-            let thread = &s.vm.ask.threads[0];
-            let (th, tu) = (thread.id, thread.turns[0].id);
-            s.open_review(th, tu, 2, w, cx);
+            s.preview_type_confirmation("customers", w, cx);
         }),
         ("27-editor-fix", |s, w, cx| s.preview_editor_fix(w, cx)),
         ("28-palette-tables-and-sql", |s, w, cx| {
@@ -221,6 +186,54 @@ fn scenarios() -> Vec<Scenario> {
                 );
             }
         }),
+        ("71-thread-act-running", |s, w, cx| {
+            s.preview_act_running(w, cx)
+        }),
+        ("72-thread-answered", |s, w, cx| s.preview_answered(w, cx)),
+        ("73-thread-write-review", |s, w, cx| {
+            s.preview_merge_thread(AgentMode::Plan, w, cx);
+        }),
+        ("74-review-running", |s, w, cx| {
+            s.preview_update_review(w, cx);
+            s.preview_set_step(StepStatus::Running);
+        }),
+        ("75-review-failed", |s, w, cx| {
+            s.preview_update_review(w, cx);
+            let outcome = WriteOutcome::RolledBack {
+                error: "ERROR: relation \"customer_dupes\" does not exist (SQLSTATE 42P01)"
+                    .to_string(),
+            };
+            s.preview_set_step(StepStatus::Failed(outcome.summary("orders")));
+            let (turn, step) = s.preview_review_key();
+            s.vm.ask.write_outcomes.insert((turn, step), outcome);
+        }),
+        ("76-review-blocked-production", |s, w, cx| {
+            s.preview_production(w, cx);
+            let thread = &s.vm.ask.threads[1];
+            let (th, tu) = (thread.id, thread.turns[0].id);
+            s.open_review(th, tu, 1, w, cx);
+            if let Some(r) = s.vm.ask.review.as_mut() {
+                r.estimate = RowEstimate::Rows(3);
+            }
+        }),
+        ("77-palette-empty", |s, w, cx| {
+            s.preview_home(w, cx);
+            s.preview_drafts();
+            s.vm.show_command_palette = true;
+        }),
+        ("78-editor-results", |s, w, cx| {
+            s.preview_editor_results(w, cx)
+        }),
+        ("79-editor-destructive", |s, w, cx| {
+            s.preview_editor_destructive(w, cx)
+        }),
+        ("80-editor-running", |s, w, cx| {
+            s.preview_editor_running(w, cx)
+        }),
+        ("81-home-production", |s, w, cx| {
+            s.preview_home(w, cx);
+            s.preview_select_production();
+        }),
     ];
     for (name, setup) in base {
         out.push(Scenario {
@@ -231,7 +244,7 @@ fn scenarios() -> Vec<Scenario> {
             setup,
         });
     }
-    let dark: [(&'static str, Setup); 11] = [
+    let dark: [(&'static str, Setup); 12] = [
         ("21-dark-ask-home", |s, w, cx| s.preview_home(w, cx)),
         ("22-dark-thread-plan", |s, w, cx| s.preview_thread(w, cx)),
         ("23-dark-review-change", |s, w, cx| {
@@ -246,24 +259,28 @@ fn scenarios() -> Vec<Scenario> {
             s.preview_home(w, cx);
             s.vm.route = Some(AppRoute::CloudAccounts);
         }),
-        ("32-dark-agent-picker", |s, w, cx| {
-            s.preview_home(w, cx);
-            s.vm.ask.show_agent_picker = true;
-        }),
-        ("33-dark-review-destructive", |s, w, cx| {
-            s.preview_destructive_review(w, cx);
-        }),
-        ("34-dark-editor-fix", |s, w, cx| s.preview_editor_fix(w, cx)),
         ("35-dark-thread-planning", |s, w, cx| {
             s.preview_thread(w, cx);
             s.preview_push_turn(TurnStatus::Planning, Some(7));
         }),
-        ("36-dark-palette", |s, w, cx| {
-            s.preview_thread(w, cx);
+        ("82-dark-thread-answered", |s, w, cx| {
+            s.preview_answered(w, cx)
+        }),
+        ("83-dark-review-destructive", |s, w, cx| {
+            s.preview_destructive_review(w, cx);
+            s.preview_type_confirmation("custo", w, cx);
+        }),
+        ("84-dark-palette", |s, w, cx| {
+            s.preview_home(w, cx);
             s.preview_drafts();
             s.vm.show_command_palette = true;
             s.palette_input
-                .update(cx, |i, cx| i.set_value("order", w, cx));
+                .update(cx, |i, cx| i.set_value("revenue by region", w, cx));
+        }),
+        ("85-dark-editor-fix", |s, w, cx| s.preview_editor_fix(w, cx)),
+        ("86-dark-agent-picker", |s, w, cx| {
+            s.preview_home(w, cx);
+            s.vm.ask.show_agent_picker = true;
         }),
     ];
     for (name, setup) in dark {
@@ -295,7 +312,7 @@ fn scenarios() -> Vec<Scenario> {
 }
 
 fn sample_profiles() -> Vec<ConnectionProfile> {
-    let orders = ConnectionProfile::new_network(
+    let mut orders = ConnectionProfile::new_network(
         "orders-db",
         EngineKind::Postgres,
         "db.staging.example.com",
@@ -304,6 +321,15 @@ fn sample_profiles() -> Vec<ConnectionProfile> {
         "analyst",
         Environment::Staging,
     );
+    orders.transport.hops = vec![ds_domain::TransportHop::Ssh {
+        host: "bastion.example.com".to_string(),
+        port: 22,
+        username: "deploy".to_string(),
+        identity_file: None,
+        use_agent: true,
+        passphrase_secret_ref: None,
+        password_secret_ref: None,
+    }];
     let mut prod = ConnectionProfile::new_network(
         "billing-prod",
         EngineKind::Postgres,
@@ -356,52 +382,220 @@ fn table(name: &str, rows: i64) -> SchemaObject {
     }
 }
 
-fn region_result() -> QueryExecutionResult {
-    let row = |region: &str, orders: i64, revenue: &str| Row {
-        cells: vec![
-            TypedValue::Text(region.to_string()),
-            TypedValue::Int(orders),
-            TypedValue::Text(revenue.to_string()),
-        ],
-    };
+/// A finished query result for the fictitious Acme database.
+fn sample_result(
+    cols: &[(&str, &str)],
+    rows: Vec<Vec<TypedValue>>,
+    elapsed_ms: u64,
+) -> QueryExecutionResult {
+    let n = rows.len();
     QueryExecutionResult {
         job_id: Uuid::new_v4(),
         status: QueryStatus::Completed,
         result_sets: vec![QueryResultSet {
-            columns: vec![
-                ColumnMeta {
-                    name: "region".to_string(),
-                    type_name: "text".to_string(),
+            columns: cols
+                .iter()
+                .map(|(name, ty)| ColumnMeta {
+                    name: (*name).to_string(),
+                    type_name: (*ty).to_string(),
                     nullable: Some(false),
-                },
-                ColumnMeta {
-                    name: "orders".to_string(),
-                    type_name: "bigint".to_string(),
-                    nullable: Some(false),
-                },
-                ColumnMeta {
-                    name: "revenue_gbp".to_string(),
-                    type_name: "numeric".to_string(),
-                    nullable: Some(false),
-                },
-            ],
-            rows: vec![
-                row("London", 1284, "182400.00"),
-                row("Manchester", 642, "88120.50"),
-                row("Edinburgh", 410, "57990.00"),
-                row("Bristol", 377, "51230.25"),
-                row("Cardiff", 198, "24870.00"),
-            ],
+                })
+                .collect(),
+            rows: rows.into_iter().map(|cells| Row { cells }).collect(),
             affected_rows: None,
         }],
         metrics: QueryMetrics {
-            elapsed_ms: 42,
-            rows_received: 5,
+            elapsed_ms,
+            rows_received: n,
             affected_rows: None,
             preview_capped: false,
             warnings: Vec::new(),
         },
         error: None,
+    }
+}
+
+fn txt(s: &str) -> TypedValue {
+    TypedValue::Text(s.to_string())
+}
+
+fn revenue_result() -> QueryExecutionResult {
+    let row = |r: &str, rev: &str, n: i64| vec![txt(r), txt(rev), TypedValue::Int(n)];
+    sample_result(
+        &[
+            ("region", "text"),
+            ("revenue", "numeric"),
+            ("orders", "bigint"),
+        ],
+        vec![
+            row("London", "48210.40", 312),
+            row("Manchester", "31905.10", 220),
+            row("Birmingham", "22480.00", 171),
+            row("Leeds", "15032.75", 118),
+            row("Glasgow", "12118.20", 96),
+        ],
+        42,
+    )
+}
+
+fn comparison_result() -> QueryExecutionResult {
+    let row = |r: &str, a: &str, b: &str| vec![txt(r), txt(a), txt(b)];
+    sample_result(
+        &[
+            ("region", "text"),
+            ("revenue", "numeric"),
+            ("previous", "numeric"),
+        ],
+        vec![
+            row("London", "48210.40", "44902.15"),
+            row("Manchester", "31905.10", "29870.00"),
+            row("Birmingham", "22480.00", "21960.35"),
+            row("Leeds", "15032.75", "14108.90"),
+            row("Glasgow", "12118.20", "11402.60"),
+        ],
+        57,
+    )
+}
+
+fn duplicates_result() -> QueryExecutionResult {
+    let row = |e: &str, k: i64, d: &str, o: i64| {
+        vec![txt(e), TypedValue::Int(k), txt(d), TypedValue::Int(o)]
+    };
+    sample_result(
+        &[
+            ("email", "text"),
+            ("keep_id", "bigint"),
+            ("duplicate_ids", "bigint[]"),
+            ("orders", "bigint"),
+        ],
+        vec![
+            row("amy.p@example.co.uk", 1042, "{3381}", 7),
+            row("j.osei@example.com", 2210, "{2214, 5120}", 12),
+            row("r.khan@example.org", 877, "{4410}", 3),
+            row("sam.lee@example.com", 3011, "{3012}", 1),
+        ],
+        61,
+    )
+}
+
+const REVENUE_SQL: &str = "SELECT r.name AS region,\n       sum(o.total) AS revenue,\n       count(*) AS orders\nFROM orders o\nJOIN regions r ON r.id = o.region_id\nWHERE o.created_at >= now() - interval '30 days'\n  AND o.status <> 'refunded'\nGROUP BY r.name\nORDER BY revenue DESC;";
+const COMPARE_SQL: &str = "SELECT r.name AS region,\n       sum(o.total) FILTER (WHERE o.created_at >= now() - interval '30 days') AS revenue,\n       sum(o.total) FILTER (WHERE o.created_at < now() - interval '30 days') AS previous\nFROM orders o\nJOIN regions r ON r.id = o.region_id\nWHERE o.created_at >= now() - interval '60 days'\n  AND o.status <> 'refunded'\nGROUP BY r.name;";
+const MERGE_UPDATE_SQL: &str = "UPDATE orders o\nSET customer_id = d.keep_id\nFROM customer_dupes d\nWHERE o.customer_id = ANY (d.duplicate_ids);";
+const MERGE_DELETE_SQL: &str =
+    "DELETE FROM customers c\nUSING customer_dupes d\nWHERE c.id = ANY (d.duplicate_ids);";
+
+/// A step and its run state: (title, sql, rationale, status).
+type StepSpec = (&'static str, &'static str, &'static str, StepStatus);
+
+/// A thread on `profile` with one turn built from `steps` under `mode`'s policy.
+fn sample_thread(
+    profile: &ConnectionProfile,
+    mode: AgentMode,
+    title: &str,
+    question: &str,
+    summary: &str,
+    steps: Vec<StepSpec>,
+) -> AgentThread {
+    let env = profile.environment;
+    let mode = ds_agent::effective_mode(mode, env);
+    let plan_steps: Vec<PlanStep> = steps
+        .iter()
+        .enumerate()
+        .map(|(i, (t, sql, why, _))| {
+            PlanStep::new(
+                i,
+                (*t).to_string(),
+                (*sql).to_string(),
+                Some((*why).to_string()),
+            )
+        })
+        .collect();
+    let runs = plan_steps
+        .iter()
+        .zip(steps)
+        .map(|(s, (_, _, _, status))| StepRun {
+            policy: ds_agent::step_policy(s, mode, env, profile.readonly),
+            status,
+            show_sql: false,
+        })
+        .collect();
+    AgentThread {
+        id: Uuid::new_v4(),
+        title: title.to_string(),
+        profile_id: Some(profile.id),
+        agent: AgentKind::ClaudeCode,
+        mode,
+        created_at: chrono::Utc::now(),
+        turns: vec![ThreadTurn {
+            id: Uuid::new_v4(),
+            question: question.to_string(),
+            asked_at: chrono::Utc::now(),
+            status: TurnStatus::Ready,
+            plan: Some(AgentPlan {
+                summary: summary.to_string(),
+                answer: None,
+                steps: plan_steps,
+                follow_ups: Vec::new(),
+            }),
+            steps: runs,
+            summary: None,
+            summary_follow_ups: Vec::new(),
+            planning_tables: Some(7),
+        }],
+    }
+}
+
+/// Sidebar-only thread: `review` waits on a write, `busy` is still planning.
+fn side_thread(title: &str, review: bool, busy: bool) -> AgentThread {
+    let step = PlanStep::new(
+        0,
+        "Step".to_string(),
+        if review {
+            MERGE_UPDATE_SQL.to_string()
+        } else {
+            "SELECT 1".to_string()
+        },
+        None,
+    );
+    AgentThread {
+        id: Uuid::new_v4(),
+        title: title.to_string(),
+        profile_id: None,
+        agent: AgentKind::ClaudeCode,
+        mode: AgentMode::Plan,
+        created_at: chrono::Utc::now(),
+        turns: vec![ThreadTurn {
+            id: Uuid::new_v4(),
+            question: title.to_string(),
+            asked_at: chrono::Utc::now(),
+            status: if busy {
+                TurnStatus::Planning
+            } else {
+                TurnStatus::Ready
+            },
+            plan: Some(AgentPlan {
+                summary: String::new(),
+                answer: None,
+                steps: vec![step],
+                follow_ups: Vec::new(),
+            }),
+            steps: vec![StepRun {
+                policy: if review {
+                    StepPolicy::NeedsApproval
+                } else {
+                    StepPolicy::AutoRun
+                },
+                status: if review {
+                    StepStatus::Proposed
+                } else {
+                    StepStatus::Skipped
+                },
+                show_sql: false,
+            }],
+            summary: None,
+            summary_follow_ups: Vec::new(),
+            planning_tables: None,
+        }],
     }
 }
 
@@ -467,12 +661,22 @@ impl StudioShell {
         self.vm.explorer.objects.insert(
             (orders, "public".to_string()),
             vec![
-                table("orders", 48_210),
-                table("customers", 9_874),
-                table("order_items", 131_502),
+                table("orders", 12_480),
+                table("customers", 3_210),
+                table("order_items", 41_902),
                 table("regions", 12),
+                table("invoices", 11_870),
+                table("payments", 12_044),
+                table("products", 486),
             ],
         );
+        self.vm.ask.threads = vec![
+            side_thread("Revenue by region, last 30 days", false, false),
+            side_thread("Merge duplicate customers", true, false),
+            side_thread("Why did sign-ups dip on 24/11?", false, true),
+            side_thread("Explain the invoices schema", false, false),
+            side_thread("Speed up invoices_by_month", false, false),
+        ];
         let now = chrono::Utc::now();
         self.vm.history = vec![
             QueryHistoryEntry {
@@ -520,108 +724,203 @@ impl StudioShell {
         ];
     }
 
-    fn preview_plan_thread(&mut self, profile_idx: usize, mode: AgentMode) -> AgentThread {
-        let profile = &self.vm.profiles[profile_idx];
-        let env = profile.environment;
-        let readonly = profile.readonly;
-        let plan = AgentPlan {
-            summary: "I’ll total last month’s paid orders by region, compare them with the month before, and you can keep the result as a reporting view if it looks right.".to_string(),
-            answer: None,
-            steps: vec![
-                PlanStep::new(
-                    0,
-                    "Revenue by region, last 30 days".to_string(),
-                    "SELECT r.name AS region, count(*) AS orders, sum(o.total) AS revenue_gbp\nFROM orders o\nJOIN regions r ON r.id = o.region_id\nWHERE o.status = 'paid' AND o.created_at >= now() - interval '30 days'\nGROUP BY r.name\nORDER BY revenue_gbp DESC\nLIMIT 200".to_string(),
-                    Some("Joins orders to regions and sums paid totals.".to_string()),
-                ),
-                PlanStep::new(
-                    1,
-                    "Compare with the previous 30 days".to_string(),
-                    "SELECT r.name AS region, sum(o.total) AS revenue_gbp\nFROM orders o JOIN regions r ON r.id = o.region_id\nWHERE o.status = 'paid'\n  AND o.created_at >= now() - interval '60 days'\n  AND o.created_at < now() - interval '30 days'\nGROUP BY r.name\nLIMIT 200".to_string(),
-                    Some("Same totals for the month before, so the change is visible.".to_string()),
-                ),
-                PlanStep::new(
-                    2,
-                    "Save the result as a reporting view".to_string(),
-                    "CREATE VIEW reporting.revenue_by_region_30d AS\nSELECT r.name AS region, sum(o.total) AS revenue_gbp\nFROM orders o JOIN regions r ON r.id = o.region_id\nWHERE o.status = 'paid' AND o.created_at >= now() - interval '30 days'\nGROUP BY r.name".to_string(),
-                    Some("Optional: lets dashboards reuse the numbers.".to_string()),
-                ),
-            ],
-            follow_ups: vec![
-                "Which products drove London’s revenue?".to_string(),
-                "Show the weekly trend for the top three regions".to_string(),
-            ],
-        };
-        let steps = plan
-            .steps
-            .iter()
-            .enumerate()
-            .map(|(i, s)| StepRun {
-                policy: ds_agent::step_policy(
-                    s,
-                    ds_agent::effective_mode(mode, env),
-                    env,
-                    readonly,
-                ),
-                status: if i == 0 {
-                    StepStatus::Done(Box::new(region_result()))
-                } else {
-                    StepStatus::Proposed
-                },
-                show_sql: s.access == StepAccess::Write || i == 0,
-            })
-            .collect::<Vec<_>>();
-        AgentThread {
-            id: Uuid::new_v4(),
-            title: "Revenue by region, last 30 days".to_string(),
-            profile_id: Some(profile.id),
-            agent: AgentKind::ClaudeCode,
-            mode: ds_agent::effective_mode(mode, env),
-            created_at: chrono::Utc::now(),
-            turns: vec![ThreadTurn {
-                id: Uuid::new_v4(),
-                question: "What was revenue by region over the last 30 days, and how does it compare with the month before?".to_string(),
-                asked_at: chrono::Utc::now(),
-                status: TurnStatus::Ready,
-                plan: Some(plan),
-                steps,
-                summary: None,
-                summary_follow_ups: Vec::new(),
-                planning_tables: None,
-            }],
+    /// Replaces the first sidebar thread with `thread` and opens it.
+    fn preview_open(&mut self, index: usize, thread: AgentThread) {
+        self.vm.ask.active_thread_id = Some(thread.id);
+        if index < self.vm.ask.threads.len() {
+            self.vm.ask.threads[index] = thread;
+        } else {
+            self.vm.ask.threads.push(thread);
         }
     }
 
+    fn preview_revenue_thread(
+        &self,
+        mode: AgentMode,
+        steps: Vec<StepSpec>,
+        summary: &str,
+    ) -> AgentThread {
+        sample_thread(
+            &self.vm.profiles[0],
+            mode,
+            "Revenue by region, last 30 days",
+            "What was revenue by region over the last 30 days, and how does it compare with the 30 days before?",
+            summary,
+            steps,
+        )
+    }
+
+    /// Thread "Plan ready": two reads waiting for approval.
     fn preview_thread(&mut self, window: &mut Window, cx: &mut gpui_kit::Context<Self>) {
         self.preview_home(window, cx);
-        let thread = self.preview_plan_thread(0, AgentMode::Plan);
-        self.vm.ask.active_thread_id = Some(thread.id);
+        let thread = self.preview_revenue_thread(
+            AgentMode::Plan,
+            vec![
+                (
+                    "Revenue by region, last 30 days",
+                    REVENUE_SQL,
+                    "Sums orders.total by region for the last 30 days.",
+                    StepStatus::Proposed,
+                ),
+                (
+                    "Compare with the previous 30 days",
+                    COMPARE_SQL,
+                    "Same totals, split into this window and the one before.",
+                    StepStatus::Proposed,
+                ),
+            ],
+            "Here is the plan: two reads on orders and regions. Refunded orders are left out. Nothing runs until you say so.",
+        );
+        self.preview_open(0, thread);
+    }
+
+    fn preview_act_running(&mut self, window: &mut Window, cx: &mut gpui_kit::Context<Self>) {
+        self.preview_home(window, cx);
+        self.vm.ask.mode = AgentMode::Act;
+        let thread = self.preview_revenue_thread(
+            AgentMode::Act,
+            vec![
+                (
+                    "Revenue by region, last 30 days",
+                    REVENUE_SQL,
+                    "Sums orders.total by region for the last 30 days.",
+                    StepStatus::Done(Box::new(revenue_result())),
+                ),
+                (
+                    "Compare with the previous 30 days",
+                    COMPARE_SQL,
+                    "Same totals, split into this window and the one before.",
+                    StepStatus::Running,
+                ),
+            ],
+            "Two reads: this month by region, then the same window a month earlier. Refunded orders are left out.",
+        );
+        self.preview_open(0, thread);
+    }
+
+    fn preview_answered(&mut self, window: &mut Window, cx: &mut gpui_kit::Context<Self>) {
+        self.preview_home(window, cx);
+        let mut thread = self.preview_revenue_thread(
+            AgentMode::Plan,
+            vec![
+                (
+                    "Revenue by region, last 30 days",
+                    REVENUE_SQL,
+                    "Sums orders.total by region for the last 30 days.",
+                    StepStatus::Done(Box::new(revenue_result())),
+                ),
+                (
+                    "Compare with the previous 30 days",
+                    COMPARE_SQL,
+                    "Same totals, split into this window and the one before.",
+                    StepStatus::Done(Box::new(comparison_result())),
+                ),
+            ],
+            "Two reads: this month by region, then the same window a month earlier. Refunded orders are left out.",
+        );
+        if let Some(plan) = thread.turns[0].plan.as_mut() {
+            plan.answer = Some("Revenue is up in every region, 6.6 % overall. London leads with £48,210 from 312 orders, and Birmingham grew least at 2.4 %.".to_string());
+            plan.follow_ups = vec![
+                "Break London down by week".to_string(),
+                "Chart this".to_string(),
+                "Which products drove Leeds?".to_string(),
+            ];
+        }
+        self.preview_open(0, thread);
+    }
+
+    /// "Merge duplicate customers": a read with a result, then two writes to review.
+    fn preview_merge_thread(
+        &mut self,
+        mode: AgentMode,
+        window: &mut Window,
+        cx: &mut gpui_kit::Context<Self>,
+    ) {
+        self.preview_home(window, cx);
+        self.vm.ask.mode = mode;
+        let thread = sample_thread(
+            &self.vm.profiles[0],
+            mode,
+            "Merge duplicate customers",
+            "Merge customers that share an email. Keep the oldest record and move their orders to it.",
+            "I found the duplicates with a read, then planned two writes. Writes always wait for your review, even in Act mode.",
+            vec![
+                (
+                    "Find customers that share an email",
+                    "SELECT lower(email) AS email, min(id) AS keep_id,\n       array_agg(id) FILTER (WHERE id <> min(id)) AS duplicate_ids,\n       count(o.id) AS orders\nFROM customers c LEFT JOIN orders o ON o.customer_id = c.id\nGROUP BY lower(email) HAVING count(*) > 1;",
+                    "Groups customers by lower(email) and keeps the lowest id in each group.",
+                    StepStatus::Done(Box::new(duplicates_result())),
+                ),
+                (
+                    "Move orders to the kept customer",
+                    MERGE_UPDATE_SQL,
+                    "Re-points orders.customer_id from each duplicate to the kept id. Touches 23 orders.",
+                    StepStatus::Proposed,
+                ),
+                (
+                    "Delete the duplicate customer rows",
+                    MERGE_DELETE_SQL,
+                    "Removes 16 rows from customers once no order points at them.",
+                    StepStatus::Proposed,
+                ),
+            ],
+        );
+        self.preview_open(1, thread);
+    }
+
+    fn preview_select_production(&mut self) {
+        let prod = self.vm.profiles[1].id;
+        self.vm.selected_profile_id = Some(prod);
+        self.vm.active_profile_ids.push(prod);
+        self.vm.explorer.objects.insert(
+            (prod, "public".to_string()),
+            vec![table("payments", 182_340), table("invoices", 96_120)],
+        );
         self.vm.ask.threads = vec![
-            thread,
-            sample_side_thread("Merge duplicate customers", true),
-            sample_side_thread("Why did sign-ups dip on 24/11?", false),
+            side_thread("Failed payments this week", false, false),
+            side_thread("Which invoices are overdue?", false, false),
+            side_thread("Refund volume by card brand", false, false),
         ];
     }
 
     fn preview_production(&mut self, window: &mut Window, cx: &mut gpui_kit::Context<Self>) {
         self.preview_home(window, cx);
-        let prod = self.vm.profiles[1].id;
-        self.vm.selected_profile_id = Some(prod);
-        self.vm.active_profile_ids.push(prod);
+        self.preview_select_production();
         self.vm.ask.mode = AgentMode::Act;
-        let thread = self.preview_plan_thread(1, AgentMode::Act);
-        self.vm.ask.active_thread_id = Some(thread.id);
-        self.vm.ask.threads = vec![thread];
+        let thread = sample_thread(
+            &self.vm.profiles[1],
+            AgentMode::Act,
+            "Which invoices are overdue?",
+            "Which invoices are more than 30 days overdue? Void the three test ones from last week.",
+            "billing-prod is production, so I am in Plan mode: the read waits for you, and the write is blocked.",
+            vec![
+                (
+                    "List invoices overdue by more than 30 days",
+                    "SELECT id, customer_id, total, due_on\nFROM invoices\nWHERE status = 'open'\n  AND due_on < current_date - 30\nORDER BY due_on;",
+                    "Reads invoices with status open and a due date before 29/10/2026.",
+                    StepStatus::Proposed,
+                ),
+                (
+                    "Void the three test invoices",
+                    "UPDATE invoices\nSET status = 'void'\nWHERE number IN ('INV-20931', 'INV-20932', 'INV-20940');",
+                    "Sets status to void for INV-20931, INV-20932, and INV-20940.",
+                    StepStatus::Proposed,
+                ),
+            ],
+        );
+        self.preview_open(1, thread);
     }
 }
 
 impl StudioShell {
     /// Replaces the active preview thread's turns with one turn in `status`.
     fn preview_push_turn(&mut self, status: TurnStatus, tables: Option<usize>) {
-        if let Some(t) = self.vm.ask.threads.first_mut() {
+        let Some(id) = self.vm.ask.active_thread_id else {
+            return;
+        };
+        if let Some(t) = self.vm.ask.threads.iter_mut().find(|t| t.id == id) {
             let mut turn = t.turns[0].clone();
             turn.id = Uuid::new_v4();
-            turn.question = "Which customers ordered more than five times?".to_string();
             turn.status = status;
             turn.plan = None;
             turn.steps.clear();
@@ -631,69 +930,26 @@ impl StudioShell {
         }
     }
 
-    /// A thread whose only turn proposes one write step, with the review dialog open on it.
-    fn preview_write_review(
+    /// The merge thread with the review dialog open on step `step`.
+    fn preview_merge_review(
         &mut self,
-        sql: &str,
-        title: &str,
+        step: usize,
+        rows: u64,
         window: &mut Window,
         cx: &mut gpui_kit::Context<Self>,
     ) {
-        self.preview_thread(window, cx);
-        let step = PlanStep::new(
-            0,
-            "Merge duplicate customers".to_string(),
-            sql.to_string(),
-            Some("Re-points the duplicates to the customer that is kept.".to_string()),
-        );
-        let env = self.vm.profiles[0].environment;
-        let policy = ds_agent::step_policy(&step, AgentMode::Act, env, false);
-        let profile_id = self.vm.profiles[0].id;
-        let thread = AgentThread {
-            id: Uuid::new_v4(),
-            title: title.to_string(),
-            profile_id: Some(profile_id),
-            agent: AgentKind::ClaudeCode,
-            mode: AgentMode::Act,
-            created_at: chrono::Utc::now(),
-            turns: vec![ThreadTurn {
-                id: Uuid::new_v4(),
-                question: "Merge the duplicate customers into the oldest record.".to_string(),
-                asked_at: chrono::Utc::now(),
-                status: TurnStatus::Ready,
-                plan: Some(AgentPlan {
-                    summary: String::new(),
-                    answer: None,
-                    steps: vec![step],
-                    follow_ups: Vec::new(),
-                }),
-                steps: vec![StepRun {
-                    policy,
-                    status: StepStatus::Proposed,
-                    show_sql: true,
-                }],
-                summary: None,
-                summary_follow_ups: Vec::new(),
-                planning_tables: Some(4),
-            }],
-        };
+        self.preview_merge_thread(AgentMode::Act, window, cx);
+        let thread = &self.vm.ask.threads[1];
         let (th, tu) = (thread.id, thread.turns[0].id);
-        self.vm.ask.active_thread_id = Some(th);
-        self.vm.ask.threads.insert(0, thread);
-        self.open_review(th, tu, 0, window, cx);
+        self.open_review(th, tu, step, window, cx);
+        // Sample planner estimate for the fictitious Acme database.
+        if let Some(r) = self.vm.ask.review.as_mut() {
+            r.estimate = RowEstimate::Rows(rows);
+        }
     }
 
     fn preview_update_review(&mut self, window: &mut Window, cx: &mut gpui_kit::Context<Self>) {
-        self.preview_write_review(
-            "UPDATE orders o\nSET customer_id = d.keep_id\nFROM customer_dupes d\nWHERE o.customer_id = ANY (d.duplicate_ids)",
-            "Merge duplicate customers",
-            window,
-            cx,
-        );
-        // Sample planner estimate for the fictitious Acme database.
-        if let Some(r) = self.vm.ask.review.as_mut() {
-            r.estimate = RowEstimate::Rows(23);
-        }
+        self.preview_merge_review(1, 23, window, cx);
     }
 
     fn preview_destructive_review(
@@ -701,14 +957,23 @@ impl StudioShell {
         window: &mut Window,
         cx: &mut gpui_kit::Context<Self>,
     ) {
-        self.preview_write_review(
-            "DELETE FROM customers c\nUSING customer_dupes d\nWHERE c.id = ANY (d.duplicate_ids)",
-            "Merge duplicate customers",
-            window,
-            cx,
-        );
-        if let Some(r) = self.vm.ask.review.as_mut() {
-            r.estimate = RowEstimate::Rows(16);
+        self.preview_merge_review(2, 16, window, cx);
+    }
+
+    fn preview_type_confirmation(
+        &mut self,
+        text: &str,
+        window: &mut Window,
+        cx: &mut gpui_kit::Context<Self>,
+    ) {
+        if let Some(input) = self
+            .vm
+            .ask
+            .review
+            .as_ref()
+            .and_then(|r| r.confirm_input.clone())
+        {
+            input.update(cx, |i, cx| i.set_value(text, window, cx));
         }
     }
 
@@ -728,16 +993,58 @@ impl StudioShell {
         }
     }
 
+    /// SQL editor with a finished result.
+    fn preview_editor_results(&mut self, window: &mut Window, cx: &mut gpui_kit::Context<Self>) {
+        self.preview_home(window, cx);
+        let pid = self.vm.profiles[0].id;
+        self.open_new_sql_tab(pid, window, cx);
+        let sql = "-- Revenue by region, last 30 days (paid GBP orders)\nSELECT\n  region,\n  count(*) AS orders,\n  sum(total) AS revenue\nFROM orders\nWHERE status = 'paid'\nGROUP BY region\nORDER BY revenue DESC;\n";
+        self.sql_input
+            .update(cx, |i, cx| i.set_value(sql, window, cx));
+        let tab_id = self.vm.active_tab_id.expect("sql tab");
+        if let Some(tab) = self.vm.tabs.iter_mut().find(|t| t.id == tab_id) {
+            tab.title = "Revenue by region.sql".to_string();
+            tab.sql_text = sql.to_string();
+            tab.query_result = Some(revenue_result());
+        }
+    }
+
+    /// A DELETE in the editor waiting for confirmation (the real check sets the reason).
+    fn preview_editor_destructive(
+        &mut self,
+        window: &mut Window,
+        cx: &mut gpui_kit::Context<Self>,
+    ) {
+        self.preview_editor_results(window, cx);
+        let sql = "-- Remove test orders created by the load script\nDELETE FROM public.orders\nWHERE created_by = 'load-test';\n";
+        self.sql_input
+            .update(cx, |i, cx| i.set_value(sql, window, cx));
+        if let Some(tab) = self.active_tab_mut() {
+            tab.sql_text = sql.to_string();
+            tab.query_result = None;
+        }
+        self.execute_active_sql(false, false, cx);
+    }
+
+    fn preview_editor_running(&mut self, window: &mut Window, cx: &mut gpui_kit::Context<Self>) {
+        self.preview_editor_results(window, cx);
+        if let Some(tab) = self.active_tab_mut() {
+            tab.query_result = None;
+            tab.running_query = true;
+        }
+    }
+
     fn preview_drafts(&mut self) {
         let pid = self.vm.profiles[0].id;
         self.vm.palette_drafts = vec![ds_domain::WorkspaceTab {
             id: Uuid::new_v4(),
             profile_id: pid,
-            title: "Orders by region".to_string(),
+            title: "Revenue by region.sql".to_string(),
             kind: ds_domain::TabKind::Sql,
             namespace: None,
             object_name: None,
-            sql_draft: "SELECT region, count(*) FROM orders GROUP BY region".to_string(),
+            sql_draft: "SELECT region, sum(total) AS revenue FROM orders GROUP BY region"
+                .to_string(),
             dirty: false,
         }];
     }
@@ -746,7 +1053,7 @@ impl StudioShell {
         self.preview_home(window, cx);
         let pid = self.vm.profiles[0].id;
         self.open_new_sql_tab(pid, window, cx);
-        let original = "-- Revenue by region, last 30 days (paid GBP orders)\nSELECT\n  regoin,\n  count(*) AS orders,\n  sum(total) AS revenue\nFROM orders\nWHERE status = 'paid'\nGROUP BY region\nORDER BY revenue DESC;\n";
+        let original = "-- Revenue by region, last 30 days (paid GBP orders)\nSELECT\n  regoin,\n  count(*)               AS orders,\n  sum(total)             AS revenue,\n  round(avg(total), 2)   AS avg_order\nFROM orders\nWHERE status = 'paid'\n  AND currency = 'GBP'\n  AND created_at >= now() - interval '30 days'\nGROUP BY region\nORDER BY revenue DESC;\n\n-- Raw rows behind the totals\nSELECT id, customer_id, region, total, created_at\nFROM orders\nWHERE status = 'paid' AND created_at >= now() - interval '30 days';";
         let fixed = original.replace("  regoin,", "  region,");
         self.sql_input
             .update(cx, |i, cx| i.set_value(original, window, cx));
@@ -755,16 +1062,19 @@ impl StudioShell {
             "column \"regoin\" does not exist",
         )
         .with_error_code("42703")
-        .with_remediation("Check the column name, or let the agent propose a fix. Nothing was changed in the database.");
+        .with_detail("HINT:  Perhaps you meant to reference the column \"orders.region\".")
+        .with_remediation("correct the column name on line 3, or let the agent propose a fix. Nothing was changed in the database.");
         let tab_id = self.vm.active_tab_id.expect("sql tab");
         if let Some(tab) = self.vm.tabs.iter_mut().find(|t| t.id == tab_id) {
+            tab.title = "Revenue by region.sql".to_string();
+            tab.dirty = true;
             tab.sql_text = original.to_string();
             tab.query_result = Some(QueryExecutionResult {
                 job_id: Uuid::new_v4(),
                 status: QueryStatus::Failed,
                 result_sets: Vec::new(),
                 metrics: QueryMetrics {
-                    elapsed_ms: 4,
+                    elapsed_ms: 12,
                     rows_received: 0,
                     affected_rows: None,
                     preview_capped: false,
@@ -780,62 +1090,12 @@ impl StudioShell {
                 original: original.to_string(),
                 fix: ds_agent::EditorFix {
                     explanation:
-                        "orders has a column named region; regoin on line 3 looks like a typo."
+                        "`orders` has a column named `region`. `regoin` on line 3 looks like a typo."
                             .to_string(),
                     new_sql: fixed,
                 },
                 asked_at: chrono::Utc::now(),
             },
         );
-    }
-}
-
-fn sample_side_thread(title: &str, waiting_write: bool) -> AgentThread {
-    let step = PlanStep::new(
-        0,
-        "Merge duplicates".to_string(),
-        if waiting_write {
-            "UPDATE orders SET customer_id = 17 WHERE customer_id = 42".to_string()
-        } else {
-            "SELECT 1".to_string()
-        },
-        None,
-    );
-    let policy = if waiting_write {
-        StepPolicy::NeedsApproval
-    } else {
-        StepPolicy::AutoRun
-    };
-    AgentThread {
-        id: Uuid::new_v4(),
-        title: title.to_string(),
-        profile_id: None,
-        agent: AgentKind::ClaudeCode,
-        mode: AgentMode::Plan,
-        created_at: chrono::Utc::now(),
-        turns: vec![ThreadTurn {
-            id: Uuid::new_v4(),
-            question: title.to_string(),
-            asked_at: chrono::Utc::now(),
-            status: TurnStatus::Ready,
-            plan: Some(AgentPlan {
-                summary: String::new(),
-                answer: None,
-                steps: vec![step],
-                follow_ups: Vec::new(),
-            }),
-            steps: vec![StepRun {
-                policy,
-                status: if waiting_write {
-                    StepStatus::Proposed
-                } else {
-                    StepStatus::Skipped
-                },
-                show_sql: false,
-            }],
-            summary: None,
-            summary_follow_ups: Vec::new(),
-            planning_tables: None,
-        }],
     }
 }

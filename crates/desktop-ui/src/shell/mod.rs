@@ -12,7 +12,7 @@ use ds_cloud::run_staged_diagnostics;
 use ds_db_core::{analyze_destructive_sql, synthesize_table_ddl};
 use ds_design_system::{
     AstryxTokens, SemanticTone, card_surface, cell_inspector_panel, diagnostic_stage_row,
-    env_badge, env_symbol, keycap, layout, radii, section_header, state_banner, status_pill,
+    env_badge, env_symbol, layout, radii, section_header, state_banner, status_pill,
     sync_gpui_component_theme,
 };
 use ds_domain::{
@@ -101,6 +101,8 @@ pub struct StudioShell {
     profile_search_input: Entity<InputState>,
     palette_input: Entity<InputState>,
     ask_input: Entity<InputState>,
+    /// Placeholder last applied to `ask_input` (it changes between home and thread).
+    ask_placeholder: String,
     cell_edit_input: Entity<InputState>,
     filter_input: Entity<InputState>,
     // Wizard input entities
@@ -145,7 +147,7 @@ impl StudioShell {
         let profile_search_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("Filter connections..."));
         let palette_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder("Search, jump, or ask the agent…"));
+            cx.new(|cx| InputState::new(window, cx).placeholder("Search, jump, or ask the agent"));
         let ask_input = cx.new(|cx| {
             InputState::new(window, cx).placeholder("Ask about your data, or describe a change…")
         });
@@ -258,6 +260,7 @@ impl StudioShell {
             profile_search_input,
             palette_input,
             ask_input,
+            ask_placeholder: String::new(),
             cell_edit_input,
             filter_input,
             wiz_name,
@@ -390,6 +393,13 @@ impl Render for StudioShell {
         let tokens = self.tokens(window);
         let t = &tokens;
         let route = self.vm.route.unwrap_or(AppRoute::Ask);
+        // The composer input is shared by the home composer and the follow-up pill.
+        let placeholder = self.composer_placeholder();
+        if self.ask_placeholder != placeholder {
+            self.ask_placeholder = placeholder.clone();
+            self.ask_input
+                .update(cx, |i, cx| i.set_placeholder(placeholder, window, cx));
+        }
 
         let main_view: AnyElement = match route {
             AppRoute::Ask => self.render_ask(t, cx),
@@ -645,6 +655,11 @@ pub fn launch_desktop_app(services: Arc<AppServices>, tokio: TokioHandle) {
                         px(layout::MIN_WINDOW_WIDTH_PT),
                         px(layout::MIN_WINDOW_HEIGHT_PT),
                     )),
+                    titlebar: Some(gpui_kit::TitlebarOptions {
+                        // Centre the traffic lights in the 44 pt title bar, 16 pt from the edge.
+                        traffic_light_position: Some(gpui_kit::point(px(16.0), px(14.0))),
+                        ..TitleBar::title_bar_options()
+                    }),
                     ..TitleBar::window_options()
                 },
                 cx,

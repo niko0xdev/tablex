@@ -60,13 +60,17 @@ pub struct AstryxTokens {
     pub prod_bg: Hsla,
     pub prod_fg: Hsla,
     pub prod_border: Hsla,
+    /// Solid fill for a confirmed destructive action (`Delete 16 rows`).
+    pub danger_solid: Hsla,
+    pub on_danger: Hsla,
+    /// Border of a write step card that still waits for review.
+    pub warning_border: Hsla,
     /// Tree-sitter SQL palette (Astryx Neutral syntax tokens).
     pub syntax_keyword: Hsla,
     pub syntax_string: Hsla,
     pub syntax_number: Hsla,
     pub syntax_function: Hsla,
     pub syntax_comment: Hsla,
-    shadow_alpha: f32,
     shadow_ring: Option<Hsla>,
 }
 
@@ -81,7 +85,7 @@ impl AstryxTokens {
             surface_hover: rgba(0x0000000D).into(),
             popover: rgb(0xFFFFFF).into(),
             sunken: rgb(0xF7F7F7).into(),
-            scrim: rgba(0x00000066).into(),
+            scrim: rgba(0x00000052).into(),
             border: rgba(0x00000014).into(),
             border_subtle: rgba(0x0000000D).into(),
             border_strong: rgb(0xD4D4D4).into(),
@@ -108,12 +112,14 @@ impl AstryxTokens {
             prod_bg: rgb(0xFFE7E4).into(),
             prod_fg: rgb(0x8A0011).into(),
             prod_border: rgb(0xFFAEA7).into(),
+            danger_solid: rgb(0xB01F26).into(),
+            on_danger: rgb(0xFFFFFF).into(),
+            warning_border: rgb(0xE9C46A).into(),
             syntax_keyword: rgb(0x6B187C).into(),
             syntax_string: rgb(0x0B5615).into(),
             syntax_number: rgb(0x733100).into(),
             syntax_function: rgb(0x00458C).into(),
             syntax_comment: rgb(0x525252).into(),
-            shadow_alpha: 1.0,
             shadow_ring: None,
         }
     }
@@ -128,7 +134,7 @@ impl AstryxTokens {
             surface_hover: rgba(0xFFFFFF0D).into(),
             popover: rgb(0x303030).into(),
             sunken: rgb(0x1F1F1F).into(),
-            scrim: rgba(0x000000B3).into(),
+            scrim: rgba(0x00000099).into(),
             border: rgba(0xFFFFFF1A).into(),
             border_subtle: rgba(0xFFFFFF0F).into(),
             border_strong: rgb(0x525252).into(),
@@ -155,12 +161,14 @@ impl AstryxTokens {
             prod_bg: rgb(0x5B2B28).into(),
             prod_fg: rgb(0xFFAEA7).into(),
             prod_border: rgb(0xFA6762).into(),
+            danger_solid: rgb(0xFFAEA7).into(),
+            on_danger: rgb(0x3A0A06).into(),
+            warning_border: rgb(0x7A6526).into(),
             syntax_keyword: rgb(0xEFA8FF).into(),
             syntax_string: rgb(0xA4D6A3).into(),
             syntax_number: rgb(0xFFB37E).into(),
             syntax_function: rgb(0xA1CAFF).into(),
             syntax_comment: rgb(0xB9B9B9).into(),
-            shadow_alpha: 3.5,
             shadow_ring: Some(rgba(0xFFFFFF14).into()),
         }
     }
@@ -179,7 +187,7 @@ impl AstryxTokens {
         }
     }
 
-    fn shadow(&self, layers: &[(f32, f32, f32)]) -> Vec<BoxShadow> {
+    fn shadow(&self, layers: &[(f32, f32, f32)], ring_alpha: f32) -> Vec<BoxShadow> {
         let mut out: Vec<BoxShadow> = layers
             .iter()
             .map(|&(y, blur, alpha)| BoxShadow {
@@ -187,7 +195,7 @@ impl AstryxTokens {
                     h: 0.0,
                     s: 0.0,
                     l: 0.0,
-                    a: (alpha * self.shadow_alpha).min(0.8),
+                    a: alpha,
                 },
                 offset: point(px(0.0), px(y)),
                 blur_radius: px(blur),
@@ -197,7 +205,10 @@ impl AstryxTokens {
             .collect();
         if let Some(ring) = self.shadow_ring {
             out.push(BoxShadow {
-                color: ring,
+                color: Hsla {
+                    a: ring_alpha,
+                    ..ring
+                },
                 offset: point(px(0.0), px(0.0)),
                 blur_radius: px(0.0),
                 spread_radius: px(1.0),
@@ -209,17 +220,29 @@ impl AstryxTokens {
 
     /// `shadow-low`: resting cards and the floating main panel.
     pub fn shadow_low(&self) -> Vec<BoxShadow> {
-        self.shadow(&[(1.0, 2.0, 0.04), (2.0, 8.0, 0.06)])
+        if self.is_dark {
+            self.shadow(&[(1.0, 2.0, 0.30), (2.0, 8.0, 0.35)], 0.08)
+        } else {
+            self.shadow(&[(1.0, 2.0, 0.04), (2.0, 6.0, 0.06)], 0.0)
+        }
     }
 
     /// `shadow-med`: the composer and hovered cards.
     pub fn shadow_med(&self) -> Vec<BoxShadow> {
-        self.shadow(&[(2.0, 4.0, 0.05), (4.0, 12.0, 0.10)])
+        if self.is_dark {
+            self.shadow(&[(2.0, 4.0, 0.35), (6.0, 16.0, 0.45)], 0.10)
+        } else {
+            self.shadow(&[(2.0, 4.0, 0.05), (6.0, 16.0, 0.08)], 0.0)
+        }
     }
 
     /// `shadow-high`: popovers and dialogs.
     pub fn shadow_high(&self) -> Vec<BoxShadow> {
-        self.shadow(&[(4.0, 6.0, 0.10), (12.0, 24.0, 0.15)])
+        if self.is_dark {
+            self.shadow(&[(4.0, 8.0, 0.45), (16.0, 40.0, 0.60)], 0.12)
+        } else {
+            self.shadow(&[(4.0, 8.0, 0.08), (16.0, 40.0, 0.14)], 0.0)
+        }
     }
 }
 
@@ -308,12 +331,12 @@ fn astryx_highlight_theme(tokens: &AstryxTokens, base: &HighlightTheme) -> Optio
     let syntax: SyntaxColors = serde_json::from_value(syntax).ok()?;
     let mut theme = base.clone();
     theme.style.syntax = syntax;
-    theme.style.editor_background = Some(tokens.surface);
+    theme.style.editor_background = Some(tokens.sunken);
     theme.style.editor_foreground = Some(tokens.text_primary);
     theme.style.editor_active_line = Some(tokens.surface_hover);
     theme.style.editor_line_number = Some(tokens.text_disabled);
     theme.style.editor_active_line_number = Some(tokens.text_secondary);
-    theme.style.editor_gutter_background = Some(tokens.surface);
+    theme.style.editor_gutter_background = Some(tokens.sunken);
     Some(theme)
 }
 
@@ -372,6 +395,7 @@ pub mod layout {
     pub const THREAD_MAX_WIDTH_PT: f32 = 760.0;
     pub const COMPOSER_MAX_WIDTH_PT: f32 = 720.0;
     pub const NARROW_BREAKPOINT_PT: f32 = 1100.0;
+    pub const TITLE_BAR_HEIGHT_PT: f32 = 44.0;
     pub const MIN_WINDOW_WIDTH_PT: f32 = 900.0;
     pub const MIN_WINDOW_HEIGHT_PT: f32 = 600.0;
 }
