@@ -15,7 +15,7 @@ const SEARCH_KEY: &str = "activity-search";
 const OMITTED_SQL: &str = "[SQL omitted by the production privacy policy]";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-enum ActivityFilter {
+pub(super) enum ActivityFilter {
     #[default]
     All,
     Reads,
@@ -66,8 +66,8 @@ fn filter_matches(
 
 /// Page-local state for the Activity page.
 #[derive(Default, Clone)]
-struct ActivityUi {
-    filter: ActivityFilter,
+pub(super) struct ActivityUi {
+    pub(super) filter: ActivityFilter,
     confirm_purge: bool,
 }
 

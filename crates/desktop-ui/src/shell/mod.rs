@@ -51,6 +51,8 @@ mod ops;
 mod palette;
 #[cfg(feature = "preview")]
 pub mod preview;
+#[cfg(feature = "preview")]
+mod preview_data;
 mod schema;
 mod settings;
 
