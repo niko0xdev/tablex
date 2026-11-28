@@ -36,6 +36,8 @@ pub enum ModalKind {
         turn_id: Uuid,
         step: usize,
     },
+    /// Find a database through a linked cloud account's CLI sign-in.
+    CloudPicker,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

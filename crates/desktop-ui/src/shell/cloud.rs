@@ -17,28 +17,39 @@ use ds_domain::{
 use gpui_kit::{Div, Global};
 use std::collections::{HashMap, HashSet};
 
-/// Page-local state for confirmations and in-flight cloud checks.
+/// Page-local state for confirmations and in-flight cloud checks, shared with the cloud dialog.
 #[derive(Default, Clone)]
-struct ConnectionsUi {
+pub(super) struct ConnectionsUi {
     confirm_delete: Option<Uuid>,
     confirm_unlink: Option<Uuid>,
-    verifying: HashSet<Uuid>,
+    pub(super) verifying: HashSet<Uuid>,
     /// Accounts whose CLI sign-in has expired: `(message, remediation)`.
-    expired: HashMap<Uuid, (String, Option<String>)>,
+    pub(super) expired: HashMap<Uuid, (String, Option<String>)>,
     /// The account the current discovery results came from.
-    discovery_account: Option<Uuid>,
+    pub(super) discovery_account: Option<Uuid>,
+    /// The resource chosen in the cloud dialog, cleared when discovery runs again.
+    pub(super) picked: Option<PickedResource>,
+    /// The account chosen in the cloud dialog.
+    pub(super) picker_account: Option<Uuid>,
+}
+
+/// A discovered resource selected in the cloud dialog, by list and position.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum PickedResource {
+    Database(usize),
+    JumpHost(usize),
 }
 
 impl Global for ConnectionsUi {}
 
-enum AccountState {
+pub(super) enum AccountState {
     Verifying,
     Expired(String),
     Verified(CloudIdentityInfo),
     Unverified,
 }
 
-fn provider_short(p: CloudProvider) -> &'static str {
+pub(super) fn provider_short(p: CloudProvider) -> &'static str {
     match p {
         CloudProvider::Aws => "AWS",
         CloudProvider::Gcp => "GCP",
@@ -89,7 +100,7 @@ fn account_field_labels(p: CloudProvider) -> [(&'static str, &'static str); 4] {
 
 /// Short, explicit name for where the identity came from. Google Cloud says whether
 /// Application Default Credentials (ADC) are set up, since the Cloud SQL proxy needs them.
-fn auth_source_label(info: &CloudIdentityInfo) -> String {
+pub(super) fn auth_source_label(info: &CloudIdentityInfo) -> String {
     if info.provider == CloudProvider::Gcp {
         if info.auth_source.contains("(ADC)") {
             return "gcloud CLI + ADC".to_string();
@@ -332,7 +343,7 @@ fn route_summary(p: &ConnectionProfile) -> String {
     format!("{hops} · {}", tls_short(p.tls_policy.mode))
 }
 
-fn engine_from_hint(hint: Option<&str>) -> Option<EngineKind> {
+pub(super) fn engine_from_hint(hint: Option<&str>) -> Option<EngineKind> {
     let h = hint?.to_ascii_lowercase();
     if h.contains("maria") {
         Some(EngineKind::MariaDb)
@@ -359,7 +370,7 @@ fn azure_bastion_parts(resource_id: &str) -> (String, String) {
 }
 
 /// Draft for a discovered database. Only fields the discovery actually returned are used.
-fn draft_from_database(
+pub(super) fn draft_from_database(
     r: &DiscoveredResource,
     account: Option<&CloudAccount>,
 ) -> ConnectionWizardDraft {
@@ -394,7 +405,7 @@ fn draft_from_database(
 }
 
 /// Draft that routes through a discovered jump host, opened on the connectivity step.
-fn draft_from_jump(
+pub(super) fn draft_from_jump(
     r: &DiscoveredResource,
     account: Option<&CloudAccount>,
 ) -> ConnectionWizardDraft {
@@ -434,6 +445,122 @@ fn draft_from_jump(
     d
 }
 
+/// A draft for entering a cloud resource by hand, opened on the connectivity step with the
+/// provider's usual route selected.
+pub(super) fn manual_resource_draft(
+    provider: CloudProvider,
+    account: Option<&CloudAccount>,
+) -> ConnectionWizardDraft {
+    ConnectionWizardDraft {
+        tab: WizardTab::Connectivity,
+        cloud_account_id: account.map(|a| a.id),
+        transport_kind: match provider {
+            CloudProvider::Aws => TransportKindChoice::AwsSsm,
+            CloudProvider::Gcp => TransportKindChoice::GcpCloudSql,
+            CloudProvider::Azure => TransportKindChoice::AzureBastionSsh,
+        },
+        ..ConnectionWizardDraft::default()
+    }
+}
+
+impl StudioShell {
+    /// Asks the account's CLI who is signed in. An expired sign-in is remembered per account
+    /// so Connections and the cloud dialog can explain it.
+    pub(super) fn verify_cloud_account(&mut self, acc: CloudAccount, cx: &mut Context<Self>) {
+        let acc_id = acc.id;
+        let ui = cx.default_global::<ConnectionsUi>();
+        if !ui.verifying.insert(acc_id) {
+            return;
+        }
+        ui.expired.remove(&acc_id);
+        cx.notify();
+        let clouds = self.services.clouds.clone();
+        let handle = self.tokio.clone();
+        cx.spawn(async move |this, cx| {
+            let res = handle
+                .spawn(async move { clouds.resolve_identity(&acc).await })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                let ui = cx.default_global::<ConnectionsUi>();
+                ui.verifying.remove(&acc_id);
+                match res {
+                    Ok(Ok(info)) => {
+                        this.vm.cloud.verified_identities.insert(acc_id, info);
+                    }
+                    Ok(Err(e)) if e.category == ErrorCategory::AuthExpired => {
+                        this.vm.cloud.verified_identities.remove(&acc_id);
+                        ui.expired.insert(acc_id, (e.message, e.remediation));
+                    }
+                    Ok(Err(e)) => {
+                        this.vm.banner_error = Some((e.message, e.remediation));
+                    }
+                    Err(e) => {
+                        this.vm.banner_error = Some((e.to_string(), None));
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Lists databases and jump hosts with the account's CLI sign-in. Read-only.
+    pub(super) fn discover_cloud_account(&mut self, acc: CloudAccount, cx: &mut Context<Self>) {
+        if self.vm.cloud.loading {
+            return;
+        }
+        let acc_id = acc.id;
+        let clouds = self.services.clouds.clone();
+        let handle = self.tokio.clone();
+        self.vm.cloud.loading = true;
+        self.vm.cloud.discovered_dbs.clear();
+        self.vm.cloud.discovered_jumps.clear();
+        self.vm.cloud.permission_warning = None;
+        let ui = cx.default_global::<ConnectionsUi>();
+        ui.discovery_account = Some(acc_id);
+        ui.picked = None;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let res = handle
+                .spawn(async move {
+                    let dp = clouds.discovery_provider(acc.provider);
+                    let dbs = dp.discover_databases(&acc, None).await?;
+                    let jumps = dp.discover_jump_targets(&acc, None).await?;
+                    Ok::<_, ds_domain::AppError>((dbs, jumps))
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.vm.cloud.loading = false;
+                match res {
+                    Ok(Ok((dbs, jumps))) => {
+                        this.vm.cloud.discovered_dbs = dbs.items;
+                        this.vm.cloud.discovered_jumps = jumps.items;
+                        this.vm.cloud.permission_warning =
+                            dbs.permission_warning.or(jumps.permission_warning);
+                    }
+                    Ok(Err(e)) if e.category == ErrorCategory::AuthExpired => {
+                        this.vm.cloud.verified_identities.remove(&acc_id);
+                        cx.default_global::<ConnectionsUi>()
+                            .expired
+                            .insert(acc_id, (e.message, e.remediation));
+                    }
+                    Ok(Err(e)) => {
+                        if e.category == ErrorCategory::PermissionDenied {
+                            this.vm.cloud.permission_warning = Some(e.message.clone());
+                        }
+                        this.vm.banner_error = Some((e.message, e.remediation));
+                    }
+                    Err(e) => {
+                        this.vm.banner_error = Some((e.to_string(), None));
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+}
+
 impl StudioShell {
     pub(super) fn render_cloud_accounts(
         &self,
@@ -446,19 +573,38 @@ impl StudioShell {
             .cloned()
             .unwrap_or_default();
 
-        let new_button = icon_label_button(
-            t,
-            ButtonTone::Primary,
-            ButtonSize::Medium,
-            IconName::Plus,
-            "New connection",
-            false,
-        )
-        .id("conn-new")
-        .on_click(cx.listener(|this, _, window, cx| {
-            this.open_wizard_with_draft(ConnectionWizardDraft::default(), window, cx);
-        }))
-        .into_any_element();
+        let new_button = div()
+            .flex()
+            .gap(px(8.0))
+            .child(
+                icon_label_button(
+                    t,
+                    ButtonTone::Secondary,
+                    ButtonSize::Medium,
+                    IconName::Cloud,
+                    "Find in the cloud",
+                    false,
+                )
+                .id("conn-find-cloud")
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.open_cloud_picker(cx);
+                })),
+            )
+            .child(
+                icon_label_button(
+                    t,
+                    ButtonTone::Primary,
+                    ButtonSize::Medium,
+                    IconName::Plus,
+                    "New connection",
+                    false,
+                )
+                .id("conn-new")
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.open_wizard_with_draft(ConnectionWizardDraft::default(), window, cx);
+                })),
+            )
+            .into_any_element();
 
         let column = page_column()
             .child(page_header(
@@ -498,6 +644,20 @@ impl StudioShell {
                 .id("conn-new-empty")
                 .on_click(cx.listener(|this, _, window, cx| {
                     this.open_wizard_with_draft(ConnectionWizardDraft::default(), window, cx);
+                })),
+            )
+            .child(
+                icon_label_button(
+                    t,
+                    ButtonTone::Ghost,
+                    ButtonSize::Medium,
+                    IconName::Cloud,
+                    "Find in the cloud",
+                    false,
+                )
+                .id("conn-find-cloud-empty")
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.open_cloud_picker(cx);
                 })),
             );
         }
@@ -952,7 +1112,7 @@ impl StudioShell {
         section.child(self.render_discovery(t, ui, cx))
     }
 
-    fn account_state(&self, ui: &ConnectionsUi, acc: &CloudAccount) -> AccountState {
+    pub(super) fn account_state(&self, ui: &ConnectionsUi, acc: &CloudAccount) -> AccountState {
         if ui.verifying.contains(&acc.id) {
             return AccountState::Verifying;
         }
@@ -1054,41 +1214,7 @@ impl StudioShell {
         )
         .id(SharedString::from(format!("cverify-{acc_id}")))
         .on_click(cx.listener(move |this, _, _, cx| {
-            let ui = cx.default_global::<ConnectionsUi>();
-            if !ui.verifying.insert(acc_id) {
-                return;
-            }
-            ui.expired.remove(&acc_id);
-            cx.notify();
-            let clouds = this.services.clouds.clone();
-            let handle = this.tokio.clone();
-            let a = acc_verify.clone();
-            cx.spawn(async move |this, cx| {
-                let res = handle
-                    .spawn(async move { clouds.resolve_identity(&a).await })
-                    .await;
-                let _ = this.update(cx, |this, cx| {
-                    let ui = cx.default_global::<ConnectionsUi>();
-                    ui.verifying.remove(&acc_id);
-                    match res {
-                        Ok(Ok(info)) => {
-                            this.vm.cloud.verified_identities.insert(acc_id, info);
-                        }
-                        Ok(Err(e)) if e.category == ErrorCategory::AuthExpired => {
-                            this.vm.cloud.verified_identities.remove(&acc_id);
-                            ui.expired.insert(acc_id, (e.message, e.remediation));
-                        }
-                        Ok(Err(e)) => {
-                            this.vm.banner_error = Some((e.message, e.remediation));
-                        }
-                        Err(e) => {
-                            this.vm.banner_error = Some((e.to_string(), None));
-                        }
-                    }
-                    cx.notify();
-                });
-            })
-            .detach();
+            this.verify_cloud_account(acc_verify.clone(), cx);
         }));
 
         let discover = icon_label_button(
@@ -1101,56 +1227,7 @@ impl StudioShell {
         )
         .id(SharedString::from(format!("cdisc-{acc_id}")))
         .on_click(cx.listener(move |this, _, _, cx| {
-            if this.vm.cloud.loading {
-                return;
-            }
-            let clouds = this.services.clouds.clone();
-            let handle = this.tokio.clone();
-            let a = acc_discover.clone();
-            this.vm.cloud.loading = true;
-            this.vm.cloud.discovered_dbs.clear();
-            this.vm.cloud.discovered_jumps.clear();
-            this.vm.cloud.permission_warning = None;
-            cx.default_global::<ConnectionsUi>().discovery_account = Some(acc_id);
-            cx.notify();
-            cx.spawn(async move |this, cx| {
-                let res = handle
-                    .spawn(async move {
-                        let dp = clouds.discovery_provider(a.provider);
-                        let dbs = dp.discover_databases(&a, None).await?;
-                        let jumps = dp.discover_jump_targets(&a, None).await?;
-                        Ok::<_, ds_domain::AppError>((dbs, jumps))
-                    })
-                    .await;
-                let _ = this.update(cx, |this, cx| {
-                    this.vm.cloud.loading = false;
-                    match res {
-                        Ok(Ok((dbs, jumps))) => {
-                            this.vm.cloud.discovered_dbs = dbs.items;
-                            this.vm.cloud.discovered_jumps = jumps.items;
-                            this.vm.cloud.permission_warning =
-                                dbs.permission_warning.or(jumps.permission_warning);
-                        }
-                        Ok(Err(e)) if e.category == ErrorCategory::AuthExpired => {
-                            this.vm.cloud.verified_identities.remove(&acc_id);
-                            cx.default_global::<ConnectionsUi>()
-                                .expired
-                                .insert(acc_id, (e.message, e.remediation));
-                        }
-                        Ok(Err(e)) => {
-                            if e.category == ErrorCategory::PermissionDenied {
-                                this.vm.cloud.permission_warning = Some(e.message.clone());
-                            }
-                            this.vm.banner_error = Some((e.message, e.remediation));
-                        }
-                        Err(e) => {
-                            this.vm.banner_error = Some((e.to_string(), None));
-                        }
-                    }
-                    cx.notify();
-                });
-            })
-            .detach();
+            this.discover_cloud_account(acc_discover.clone(), cx);
         }));
 
         let unlink = soft_button(t, ButtonTone::Ghost, ButtonSize::Small, "Unlink", false)
@@ -1370,16 +1447,7 @@ impl StudioShell {
                                     .map(|a| a.provider)
                                     .or(this.vm.cloud.selected_provider)
                                     .unwrap_or(CloudProvider::Aws);
-                                let draft = ConnectionWizardDraft {
-                                    tab: WizardTab::Connectivity,
-                                    cloud_account_id: manual_account.as_ref().map(|a| a.id),
-                                    transport_kind: match provider {
-                                        CloudProvider::Aws => TransportKindChoice::AwsSsm,
-                                        CloudProvider::Gcp => TransportKindChoice::GcpCloudSql,
-                                        CloudProvider::Azure => TransportKindChoice::AzureBastionSsh,
-                                    },
-                                    ..ConnectionWizardDraft::default()
-                                };
+                                let draft = manual_resource_draft(provider, manual_account.as_ref());
                                 this.open_wizard_with_draft(draft, window, cx);
                             })),
                         ),
@@ -1478,7 +1546,7 @@ impl StudioShell {
 }
 
 /// One discovered resource: icon, name, details, a Private or Public text pill, and an action.
-fn resource_row(
+pub(super) fn resource_row(
     t: &AstryxTokens,
     first: bool,
     icon: IconName,
