@@ -18,6 +18,9 @@ const MAX_TURN_CHARS: usize = 1_500;
 const MAX_NAME_CHARS: usize = 128;
 const MAX_CELL_CHARS: usize = 200;
 const MAX_SQL_CHARS: usize = 8_000;
+/// Longest editor text sent for an inline fix. Longer text would be truncated in the prompt, and
+/// a whole-text replacement built from a truncated copy would lose the rest, so the UI refuses.
+pub const MAX_EDITOR_FIX_CHARS: usize = MAX_SQL_CHARS;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -138,6 +141,45 @@ pub fn build_fix_prompt(sql: &str, error_message: &str, schema: &SchemaContext) 
     render_schema(&mut p, schema);
     p.push_str("\nFailed statement:\n");
     p.push_str(&truncate_chars(sql.trim(), MAX_SQL_CHARS));
+    p.push_str("\n\nDatabase error:\n");
+    p.push_str(&one_line(error_message, MAX_TURN_CHARS));
+    p.push('\n');
+    p
+}
+
+/// Builds the prompt asking the agent to correct the whole SQL editor text after an error.
+///
+/// The reply's single step carries the complete corrected editor text (every statement and
+/// comment kept, only what is needed changed) and a one-sentence explanation as its rationale.
+/// Nothing is executed: the user applies the text to the editor and runs it themselves.
+pub fn build_editor_fix_prompt(sql: &str, error_message: &str, schema: &SchemaContext) -> String {
+    let mut p = String::with_capacity(2_048);
+    p.push_str(
+        "You are the SQL assistant inside Database Studio, a desktop database client.\n\
+         You cannot execute anything and you have no access to data: you only see the schema below.\n\n\
+         The SQL editor text below failed with the database error shown. Propose a corrected version of the WHOLE editor text.\n",
+    );
+    let _ = writeln!(
+        p,
+        "- Use the {} dialect and only the tables and columns listed in the schema.",
+        schema.dialect()
+    );
+    p.push_str(
+        "- Return exactly one step whose \"sql\" is the complete corrected editor text: keep every other statement, comment, and line break unchanged, and change only what is needed to fix the error.\n\
+         - Put a one-sentence explanation of the fix in that step's \"rationale\".\n\
+         - Keep the intent of the original text. If it cannot be fixed from this schema, return \"steps\": [] and explain why in \"answer\".\n",
+    );
+    if schema.writes_blocked() {
+        p.push_str(
+            "- This connection is production or read-only: do not turn reads into writes.\n",
+        );
+    }
+    p.push_str("\nReply with ONE JSON object only, no Markdown fences and no other text, in exactly this shape:\n");
+    p.push_str(PLAN_CONTRACT);
+    p.push_str("\n\n");
+    render_schema(&mut p, schema);
+    p.push_str("\nEditor text:\n");
+    p.push_str(&truncate_chars(sql.trim_end(), MAX_EDITOR_FIX_CHARS));
     p.push_str("\n\nDatabase error:\n");
     p.push_str(&one_line(error_message, MAX_TURN_CHARS));
     p.push('\n');

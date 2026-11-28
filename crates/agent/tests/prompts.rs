@@ -2,7 +2,7 @@
 
 use ds_agent::{
     ColumnContext, ConversationTurn, SchemaContext, StepResultForSummary, TableContext, TurnRole,
-    build_fix_prompt, build_plan_prompt, build_summary_prompt,
+    build_editor_fix_prompt, build_fix_prompt, build_plan_prompt, build_summary_prompt,
 };
 use ds_domain::{ColumnSchema, EngineKind, Environment, SchemaObject, SchemaObjectKind, TableMeta};
 
@@ -148,6 +148,25 @@ fn prompts_carry_no_row_data() {
     assert!(fix.contains("column \"emial\" does not exist"));
     assert!(fix.contains("single step"));
     assert!(fix.contains("\"steps\""));
+}
+
+#[test]
+fn editor_fix_prompt_asks_for_the_whole_text() {
+    let ctx = schema(EngineKind::Postgres, Environment::Staging, false);
+    let text = "-- report\nSELECT regoin FROM orders;\n\nSELECT 1;\n";
+    let p = build_editor_fix_prompt(text, "column \"regoin\" does not exist", &ctx);
+    assert!(p.contains("WHOLE editor text"));
+    assert!(p.contains("complete corrected editor text"));
+    assert!(p.contains("-- report\nSELECT regoin FROM orders;\n\nSELECT 1;"));
+    assert!(p.contains("column \"regoin\" does not exist"));
+    assert!(p.contains("PostgreSQL"));
+    assert!(!p.contains("do not turn reads into writes"));
+    let prod = build_editor_fix_prompt(
+        "SELECT 1",
+        "e",
+        &schema(EngineKind::Postgres, Environment::Production, true),
+    );
+    assert!(prod.contains("do not turn reads into writes"));
 }
 
 #[test]
