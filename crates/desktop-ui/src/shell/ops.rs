@@ -280,6 +280,7 @@ impl StudioShell {
                         preview_row_cap: row_cap,
                         preview_byte_cap: byte_cap,
                         timeout_secs: conn.profile.query_timeout_secs,
+                        source: Some(ds_domain::QuerySource::User),
                         ..Default::default()
                     };
                     let result = services

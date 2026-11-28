@@ -30,6 +30,8 @@ pub struct ExecuteOptions {
     pub preview_row_cap: usize,
     pub preview_byte_cap: usize,
     pub timeout_secs: u64,
+    /// Who started the query, recorded in Activity. `None` when unknown.
+    pub source: Option<crate::workspace::QuerySource>,
 }
 
 impl Default for ExecuteOptions {
@@ -42,6 +44,7 @@ impl Default for ExecuteOptions {
             preview_row_cap: 10_000,
             preview_byte_cap: 32 * 1024 * 1024,
             timeout_secs: 60,
+            source: None,
         }
     }
 }
