@@ -619,9 +619,7 @@ impl StudioShell {
                     + usize::from(had_password);
                 let mut msg = format!("Filled {filled} fields from the string.");
                 if had_password {
-                    msg.push_str(
-                        " The password fills the password field only; it is remembered only if you turn that on.",
-                    );
+                    msg.push_str(" The password is kept for this session only.");
                 }
                 (true, msg)
             }
@@ -841,11 +839,9 @@ impl StudioShell {
             .flex()
             .flex_col()
             .gap(px(16.0))
-            .pt(px(4.0))
             .pb(px(12.0))
             .child(
                 div()
-                    .mt(px(-14.0))
                     .text_size(px(type_scale::CODE))
                     .line_height(px(18.0))
                     .text_color(t.text_secondary)

@@ -264,7 +264,6 @@ impl StudioShell {
             .pb(px(16.0))
             .child(
                 div()
-                    .mt(px(-12.0))
                     .flex()
                     .flex_wrap()
                     .items_center()

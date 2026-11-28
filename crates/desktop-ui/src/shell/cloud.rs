@@ -198,17 +198,11 @@ fn connecting_status(t: &AstryxTokens, progress: Option<&ConnectProgress>) -> Di
 
 /// Confirmation copy for deleting a profile. It only mentions the Keychain when the profile
 /// has a saved password there.
-fn delete_confirm_copy(p: &ConnectionProfile) -> String {
+fn delete_confirm_copy(p: &ConnectionProfile) -> &'static str {
     if p.remember_secret || p.auth_secret_ref.is_some() {
-        format!(
-            "Delete {}? Its saved password is removed from Keychain too. This cannot be undone.",
-            p.name
-        )
+        "Its saved password is removed from Keychain too. This cannot be undone."
     } else {
-        format!(
-            "Delete {}? It is disconnected and removed from this Mac. This cannot be undone.",
-            p.name
-        )
+        "It is disconnected and removed from this Mac. This cannot be undone."
     }
 }
 
@@ -654,7 +648,7 @@ impl StudioShell {
                             .text_center()
                             .text_size(px(type_scale::BODY))
                             .text_color(t.text_secondary)
-                            .child("Add a database to start asking questions about it. Passwords go to your Keychain, never to the agent."),
+                            .child("Add a database to start asking questions about it. Passwords stay on this Mac and never go to the agent."),
                     ),
             )
             .child(
@@ -678,7 +672,7 @@ impl StudioShell {
                     .child(
                         card(
                             "conn-empty-sqlite",
-                            IconName::HardDrive,
+                            IconName::File,
                             "SQLite file",
                             "Open a .db or .sqlite file on this Mac. Nothing leaves the file.",
                         )
@@ -1800,9 +1794,7 @@ impl StudioShell {
 
 /// Two-letter monogram from a profile name: `orders-db` -> `OD`.
 fn profile_monogram(name: &str) -> String {
-    let mut parts = name
-        .split(|c: char| c == '-' || c == '_' || c == ' ' || c == '.')
-        .filter(|s| !s.is_empty());
+    let mut parts = name.split(['-', '_', ' ', '.']).filter(|s| !s.is_empty());
     let first = parts.next().and_then(|s| s.chars().next());
     let second = parts
         .next()
@@ -2009,8 +2001,7 @@ mod tests {
         assert!(!delete_confirm_copy(&p).contains("Keychain"));
         p.remember_secret = true;
         assert!(
-            delete_confirm_copy(&p)
-                .starts_with("Delete local? Its saved password is removed from Keychain too.")
+            delete_confirm_copy(&p).starts_with("Its saved password is removed from Keychain too.")
         );
     }
 

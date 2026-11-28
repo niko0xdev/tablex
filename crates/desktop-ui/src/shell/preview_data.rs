@@ -395,6 +395,27 @@ fn opt_text(s: Option<&str>) -> TypedValue {
     s.map_or(TypedValue::Null, |s| TypedValue::Text(s.to_string()))
 }
 
+/// `(id, customer_id, region, status, total, currency, created_at)`.
+type OrderRow = (
+    i64,
+    i64,
+    Option<&'static str>,
+    &'static str,
+    Option<&'static str>,
+    &'static str,
+    &'static str,
+);
+/// `(id, customer_id, number, status, amount_due, currency, issued_at)`.
+type InvoiceRow = (
+    i64,
+    i64,
+    Option<&'static str>,
+    &'static str,
+    &'static str,
+    &'static str,
+    &'static str,
+);
+
 /// Fourteen sample orders, newest first.
 fn order_rows() -> (Vec<ColumnMeta>, Vec<Row>) {
     let columns = vec![
@@ -406,7 +427,7 @@ fn order_rows() -> (Vec<ColumnMeta>, Vec<Row>) {
         col_meta("currency", "char(3)"),
         col_meta("created_at", "timestamptz"),
     ];
-    let raw: [(i64, i64, Option<&str>, &str, Option<&str>, &str, &str); 14] = [
+    let raw: [OrderRow; 14] = [
         (
             12480,
             3187,
@@ -562,7 +583,7 @@ fn invoice_rows() -> (Vec<ColumnMeta>, Vec<Row>) {
         col_meta("currency", "char(3)"),
         col_meta("issued_at", "timestamptz"),
     ];
-    let raw: [(i64, i64, Option<&str>, &str, &str, &str, &str); 14] = [
+    let raw: [InvoiceRow; 14] = [
         (
             11902,
             3187,
@@ -881,7 +902,8 @@ impl StudioShell {
             d,
             Some((
                 true,
-                "Filled 6 fields from the string. The password fills the password field only; it is remembered only if you turn that on.".to_string(),
+                "Filled 6 fields from the string. The password is kept for this session only."
+                    .to_string(),
             )),
             window,
             cx,

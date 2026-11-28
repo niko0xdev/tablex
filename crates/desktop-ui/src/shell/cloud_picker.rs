@@ -322,7 +322,6 @@ impl StudioShell {
             .pb(px(18.0))
             .child(
                 div()
-                    .mt(px(-12.0))
                     .text_size(px(type_scale::LABEL))
                     .text_color(t.text_secondary)
                     .child("Reuses the sign-in you already have in the AWS, Google Cloud, and Azure CLIs. No cloud passwords or keys are stored."),
@@ -960,9 +959,7 @@ impl StudioShell {
                 .take(2)
                 .collect::<Vec<_>>()
                 .join(" ");
-            let code = code
-                .trim_end_matches(|c: char| c == '.' || c == ',')
-                .to_string();
+            let code = code.trim_end_matches(['.', ',']).to_string();
             section = section
                 .child(
                     div()

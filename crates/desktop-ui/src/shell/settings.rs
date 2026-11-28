@@ -1537,7 +1537,7 @@ impl StudioShell {
                     .child(
                         div()
                             .flex_1()
-                            .min_w(px(240.0))
+                            .min_w(px(200.0))
                             .flex()
                             .flex_col()
                             .child(
