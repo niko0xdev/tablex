@@ -489,3 +489,190 @@ pub struct ResolvedEndpoint {
     pub tls_boundary_note: Option<String>,
     pub lease_id: Option<Uuid>,
 }
+
+/// One step the connection orchestrator actually performs while connecting a profile.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ConnectStageKind {
+    /// Asking the linked cloud account's CLI who is signed in.
+    CloudSignIn,
+    /// Starting the tunnels or proxies on the route (skipped for a direct route).
+    Route,
+    /// Reading the saved password or requesting a cloud database token.
+    Credential,
+    /// Opening the database session (TCP, TLS, and authentication, or the SQLite file).
+    Database,
+}
+
+/// A stage with a short, present-tense label such as `Opening SSH tunnel`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConnectStage {
+    pub kind: ConnectStageKind,
+    pub label: String,
+}
+
+/// Progress reported while connecting: stage `index` (1-based) of `total`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConnectProgress {
+    pub index: usize,
+    pub total: usize,
+    pub label: String,
+}
+
+fn hop_phrase(hop: &TransportHop) -> Option<&'static str> {
+    match hop {
+        TransportHop::Direct => None,
+        TransportHop::Ssh { .. } => Some("SSH tunnel"),
+        TransportHop::Socks5 { .. } => Some("SOCKS5 proxy route"),
+        TransportHop::KubernetesPortForward { .. } => Some("Kubernetes port-forward"),
+        TransportHop::AwsSsm { .. } => Some("AWS SSM port forward"),
+        TransportHop::GcpCloudSqlProxy { .. } => Some("Cloud SQL Auth Proxy"),
+        TransportHop::GcpIapTunnel { .. } => Some("GCP IAP tunnel"),
+        TransportHop::AzureBastion { .. } => Some("Azure Bastion tunnel"),
+    }
+}
+
+/// The stages connecting `profile` goes through, in order. Derived from the profile only, so
+/// the count shown while connecting is the real number of steps, never an estimate.
+/// `uses_cloud_identity` is true when a linked cloud account will be resolved first.
+pub fn connect_stages(profile: &ConnectionProfile, uses_cloud_identity: bool) -> Vec<ConnectStage> {
+    let mut stages = Vec::new();
+    if uses_cloud_identity {
+        stages.push(ConnectStage {
+            kind: ConnectStageKind::CloudSignIn,
+            label: "Checking cloud sign-in".to_string(),
+        });
+    }
+    if !profile.engine.is_file_based() {
+        let hops: Vec<&str> = profile
+            .transport
+            .hops
+            .iter()
+            .filter_map(hop_phrase)
+            .collect();
+        if !hops.is_empty() {
+            stages.push(ConnectStage {
+                kind: ConnectStageKind::Route,
+                label: format!("Opening {}", hops.join(" and ")),
+            });
+        }
+    }
+    let credential = match profile.auth_method {
+        AuthMethod::None => None,
+        AuthMethod::Password => Some("Reading the saved password"),
+        AuthMethod::AwsRdsIam | AuthMethod::GcpCloudSqlIam | AuthMethod::AzureEntra => {
+            Some("Requesting a database sign-in token")
+        }
+    };
+    if let Some(label) = credential {
+        stages.push(ConnectStage {
+            kind: ConnectStageKind::Credential,
+            label: label.to_string(),
+        });
+    }
+    let database = if profile.engine.is_file_based() {
+        "Opening the SQLite file".to_string()
+    } else if matches!(
+        profile.tls_policy.mode,
+        TlsMode::VerifyFull | TlsMode::VerifyCa | TlsMode::Require
+    ) {
+        format!(
+            "Connecting to {} and checking TLS",
+            profile.engine.display_name()
+        )
+    } else {
+        format!("Connecting to {}", profile.engine.display_name())
+    };
+    stages.push(ConnectStage {
+        kind: ConnectStageKind::Database,
+        label: database,
+    });
+    stages
+}
+
+#[cfg(test)]
+mod connect_stage_tests {
+    use super::*;
+
+    fn network(env: Environment) -> ConnectionProfile {
+        ConnectionProfile::new_network(
+            "orders-db",
+            EngineKind::Postgres,
+            "db.example.com",
+            5432,
+            "orders",
+            "app",
+            env,
+        )
+    }
+
+    #[test]
+    fn ssh_password_profile_has_three_real_stages() {
+        let mut p = network(Environment::Staging);
+        p.transport.hops = vec![TransportHop::Ssh {
+            host: "bastion".into(),
+            port: 22,
+            username: "ubuntu".into(),
+            identity_file: None,
+            use_agent: true,
+            passphrase_secret_ref: None,
+            password_secret_ref: None,
+        }];
+        let stages = connect_stages(&p, false);
+        let labels: Vec<&str> = stages.iter().map(|s| s.label.as_str()).collect();
+        assert_eq!(
+            labels,
+            [
+                "Opening SSH tunnel",
+                "Reading the saved password",
+                "Connecting to PostgreSQL and checking TLS"
+            ]
+        );
+        assert_eq!(connect_stages(&p, true).len(), 4);
+        assert_eq!(
+            connect_stages(&p, true)[0].kind,
+            ConnectStageKind::CloudSignIn
+        );
+    }
+
+    #[test]
+    fn direct_and_file_profiles_skip_the_route_stage() {
+        let p = network(Environment::Dev);
+        assert!(
+            connect_stages(&p, false)
+                .iter()
+                .all(|s| s.kind != ConnectStageKind::Route)
+        );
+        let mut sqlite = ConnectionProfile::new_sqlite("local", "/tmp/a.sqlite3".into());
+        sqlite.auth_method = AuthMethod::None;
+        let stages = connect_stages(&sqlite, false);
+        assert_eq!(stages.len(), 1);
+        assert_eq!(stages[0].label, "Opening the SQLite file");
+    }
+
+    #[test]
+    fn two_hop_routes_name_both_hops() {
+        let mut p = network(Environment::Production);
+        p.auth_method = AuthMethod::GcpCloudSqlIam;
+        p.transport.hops = vec![
+            TransportHop::GcpIapTunnel {
+                cloud_account_id: None,
+                project: "acme".into(),
+                zone: "europe-west2-a".into(),
+                instance_name: "vm".into(),
+                remote_port: 22,
+            },
+            TransportHop::Ssh {
+                host: "127.0.0.1".into(),
+                port: 22,
+                username: "ubuntu".into(),
+                identity_file: None,
+                use_agent: true,
+                passphrase_secret_ref: None,
+                password_secret_ref: None,
+            },
+        ];
+        let stages = connect_stages(&p, false);
+        assert_eq!(stages[0].label, "Opening GCP IAP tunnel and SSH tunnel");
+        assert_eq!(stages[1].label, "Requesting a database sign-in token");
+    }
+}

@@ -11,7 +11,8 @@ use ds_design_system::{
     ButtonSize, ButtonTone, icon_button_base, monogram, soft_button, type_scale,
 };
 use ds_domain::{
-    CloudIdentityInfo, DiscoveredResource, DiscoveredResourceKind, ErrorCategory, TransportHop,
+    CloudIdentityInfo, ConnectProgress, DiscoveredResource, DiscoveredResourceKind, ErrorCategory,
+    TransportHop,
 };
 use gpui_kit::{Div, Global};
 use std::collections::{HashMap, HashSet};
@@ -113,6 +114,57 @@ fn expired_remediation(acc: &CloudAccount) -> String {
         CloudProvider::Gcp => "Run `gcloud auth login` in Terminal, then verify again.".into(),
         CloudProvider::Azure => "Run `az login` in Terminal, then verify again.".into(),
     }
+}
+
+/// `Opening SSH tunnel… 2 of 4`, or the uncounted phase the orchestrator is in. Before the
+/// first report it only says `Connecting…`; no step count is ever invented.
+fn connecting_text(progress: Option<&ConnectProgress>) -> String {
+    match progress {
+        Some(p) if p.total > 0 => format!("{}… {} of {}", p.label, p.index, p.total),
+        Some(p) => format!("{}…", p.label),
+        None => "Connecting…".to_string(),
+    }
+}
+
+/// Status line for a card that is connecting: spinner glyph, text, and one segment per stage.
+fn connecting_status(t: &AstryxTokens, progress: Option<&ConnectProgress>) -> Div {
+    let mut row = div()
+        .flex()
+        .items_center()
+        .gap(px(8.0))
+        .min_w_0()
+        .child(lucide(IconName::LoaderCircle, 12.0, t.info))
+        .child(
+            div()
+                .min_w_0()
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .text_ellipsis()
+                .text_size(px(type_scale::CAPTION))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(t.info)
+                .child(connecting_text(progress)),
+        );
+    if let Some(p) = progress.filter(|p| p.total > 0) {
+        row = row.child(
+            div()
+                .flex()
+                .flex_shrink_0()
+                .gap(px(3.0))
+                .children((1..=p.total).map(|i| {
+                    div()
+                        .w(px(14.0))
+                        .h(px(4.0))
+                        .rounded_full()
+                        .bg(if i <= p.index {
+                            t.info
+                        } else {
+                            t.surface_raised
+                        })
+                })),
+        );
+    }
+    row
 }
 
 /// Confirmation copy for deleting a profile. It only mentions the Keychain when the profile
@@ -378,30 +430,34 @@ impl StudioShell {
         let prof_edit = p.clone();
         let prof_delete = p.clone();
 
-        let status = div()
-            .flex()
-            .items_center()
-            .gap(px(6.0))
-            .child(
-                div()
-                    .size(px(8.0))
-                    .rounded_full()
-                    .when(connected, |el| el.bg(t.success))
-                    .when(!connected, |el| {
-                        el.border_1().border_color(t.text_secondary)
-                    }),
-            )
-            .child(
-                div()
-                    .text_size(px(type_scale::CAPTION))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(t.text_secondary)
-                    .child(if connected {
-                        "Connected"
-                    } else {
-                        "Not connected"
-                    }),
-            );
+        let connecting = self.vm.connecting.get(&pid).cloned();
+        let status = match &connecting {
+            Some(progress) => connecting_status(t, progress.as_ref()),
+            None => div()
+                .flex()
+                .items_center()
+                .gap(px(6.0))
+                .child(
+                    div()
+                        .size(px(8.0))
+                        .rounded_full()
+                        .when(connected, |el| el.bg(t.success))
+                        .when(!connected, |el| {
+                            el.border_1().border_color(t.text_secondary)
+                        }),
+                )
+                .child(
+                    div()
+                        .text_size(px(type_scale::CAPTION))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(t.text_secondary)
+                        .child(if connected {
+                            "Connected"
+                        } else {
+                            "Not connected"
+                        }),
+                ),
+        };
 
         let top = div()
             .flex()
@@ -473,11 +529,20 @@ impl StudioShell {
                     } else {
                         IconName::Plug
                     },
-                    if connected { "Disconnect" } else { "Connect" },
-                    false,
+                    if connecting.is_some() {
+                        "Connecting…"
+                    } else if connected {
+                        "Disconnect"
+                    } else {
+                        "Connect"
+                    },
+                    connecting.is_some(),
                 )
                 .id(SharedString::from(format!("conn-toggle-{pid}")))
                 .on_click(cx.listener(move |this, _, _, cx| {
+                    if this.vm.connecting.contains_key(&pid) {
+                        return;
+                    }
                     if this.vm.active_profile_ids.contains(&pid) {
                         this.disconnect_profile(pid, cx);
                     } else {
@@ -1377,8 +1442,8 @@ fn resource_row(
 #[cfg(test)]
 mod tests {
     use super::{
-        azure_bastion_parts, delete_confirm_copy, draft_from_database, engine_from_hint,
-        route_summary,
+        azure_bastion_parts, connecting_text, delete_confirm_copy, draft_from_database,
+        engine_from_hint, route_summary,
     };
     use crate::state::TransportKindChoice;
     use ds_domain::{
@@ -1452,5 +1517,23 @@ mod tests {
             delete_confirm_copy(&p)
                 .starts_with("Delete local? Its saved password is removed from Keychain too.")
         );
+    }
+
+    #[test]
+    fn connecting_text_only_counts_reported_stages() {
+        use ds_domain::ConnectProgress;
+        assert_eq!(connecting_text(None), "Connecting…");
+        let p = ConnectProgress {
+            index: 2,
+            total: 4,
+            label: "Opening SSH tunnel".into(),
+        };
+        assert_eq!(connecting_text(Some(&p)), "Opening SSH tunnel… 2 of 4");
+        let schema = ConnectProgress {
+            index: 0,
+            total: 0,
+            label: "Reading the schema list".into(),
+        };
+        assert_eq!(connecting_text(Some(&schema)), "Reading the schema list…");
     }
 }

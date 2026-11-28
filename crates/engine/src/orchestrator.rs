@@ -4,9 +4,9 @@
 use ds_cloud::CloudRegistry;
 use ds_db_drivers::DriverRegistry;
 use ds_domain::{
-    AppError, AppResult, AuthMethod, CloudAccount, ConnectionProfile, ConnectionState,
-    DatabaseSession, ErrorCategory, ReadOnlyEnforcement, ResolvedEndpoint, SecretStore,
-    SecretString, TransportProvider,
+    AppError, AppResult, AuthMethod, CloudAccount, ConnectProgress, ConnectStageKind,
+    ConnectionProfile, ConnectionState, DatabaseSession, ErrorCategory, ReadOnlyEnforcement,
+    ResolvedEndpoint, SecretStore, SecretString, TransportProvider,
 };
 use ds_local_storage::LocalRepository;
 use ds_transport::DefaultTransportProvider;
@@ -62,6 +62,18 @@ impl ConnectionOrchestrator {
         profile: &ConnectionProfile,
         ephemeral_secret: Option<&SecretString>,
     ) -> AppResult<ActiveConnection> {
+        self.connect_profile_with_progress(profile, ephemeral_secret, &|_| {})
+            .await
+    }
+
+    /// Connects like [`Self::connect_profile`] and calls `progress` as each real stage starts
+    /// (see [`ds_domain::connect_stages`]). An already-connected profile reports nothing.
+    pub async fn connect_profile_with_progress(
+        &self,
+        profile: &ConnectionProfile,
+        ephemeral_secret: Option<&SecretString>,
+        progress: &(dyn Fn(ConnectProgress) + Send + Sync),
+    ) -> AppResult<ActiveConnection> {
         profile.validate()?;
 
         {
@@ -94,8 +106,20 @@ impl ConnectionOrchestrator {
             None
         };
 
+        let stages = ds_domain::connect_stages(profile, cloud_account.is_some());
+        let report = |kind: ConnectStageKind| {
+            if let Some(i) = stages.iter().position(|s| s.kind == kind) {
+                progress(ConnectProgress {
+                    index: i + 1,
+                    total: stages.len(),
+                    label: stages[i].label.clone(),
+                });
+            }
+        };
+
         let mut principal = "local".to_string();
         if let Some(ref acc) = cloud_account {
+            report(ConnectStageKind::CloudSignIn);
             let info = self.clouds.resolve_identity(acc).await?;
             principal = info.principal;
         }
@@ -111,6 +135,7 @@ impl ConnectionOrchestrator {
                 lease_id: None,
             }
         } else {
+            report(ConnectStageKind::Route);
             let lease = self
                 .transport
                 .acquire(&profile.transport, &principal, generation)
@@ -126,6 +151,7 @@ impl ConnectionOrchestrator {
         };
 
         // Resolve DB credential (never from SQLite; Keychain, ephemeral memory, or fresh cloud token)
+        report(ConnectStageKind::Credential);
         let secret: Option<SecretString> = match profile.auth_method {
             AuthMethod::None => None,
             AuthMethod::Password => {
@@ -147,6 +173,7 @@ impl ConnectionOrchestrator {
         };
 
         let driver = self.drivers.get(profile.engine)?;
+        report(ConnectStageKind::Database);
         let session = match driver.connect(profile, &endpoint, secret.as_ref()).await {
             Ok(s) => s,
             Err(e) => {

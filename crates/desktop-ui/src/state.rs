@@ -583,6 +583,8 @@ pub struct AppViewModel {
     pub banner_error: Option<(String, Option<String>)>,
     pub banner_info: Option<String>,
     pub last_query_ms: Option<u64>,
+    /// Profiles being connected: `None` until the orchestrator reports its first stage.
+    pub connecting: HashMap<Uuid, Option<ds_domain::ConnectProgress>>,
 }
 
 #[cfg(test)]
