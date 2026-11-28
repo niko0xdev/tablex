@@ -390,6 +390,8 @@ impl StudioShell {
                 statement_hash: "a1".to_string(),
                 sql_text: Some("SELECT r.name AS region, count(*) AS orders FROM orders o JOIN regions r ON r.id = o.region_id GROUP BY r.name".to_string()),
                 favourite: false,
+                source: None,
+                access: None,
             },
             QueryHistoryEntry {
                 id: Uuid::new_v4(),
@@ -402,6 +404,8 @@ impl StudioShell {
                 statement_hash: "b2".to_string(),
                 sql_text: None,
                 favourite: false,
+                source: None,
+                access: None,
             },
             QueryHistoryEntry {
                 id: Uuid::new_v4(),
@@ -414,6 +418,8 @@ impl StudioShell {
                 statement_hash: "c3".to_string(),
                 sql_text: Some("SELECT total FROM invoices".to_string()),
                 favourite: false,
+                source: None,
+                access: None,
             },
         ];
     }
