@@ -370,6 +370,18 @@ fn sample_agents() -> Vec<DetectedAgent> {
             version: None,
             sign_in: SignInState::NotSignedIn,
         },
+        DetectedAgent {
+            kind: AgentKind::Pi,
+            path: Some(PathBuf::from("/Users/me/.local/bin/pi")),
+            version: Some("1.5.0".to_string()),
+            sign_in: SignInState::Ready,
+        },
+        DetectedAgent {
+            kind: AgentKind::Goose,
+            path: None,
+            version: None,
+            sign_in: SignInState::Ready,
+        },
     ]
 }
 

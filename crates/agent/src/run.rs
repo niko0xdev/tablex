@@ -36,6 +36,9 @@ pub const APP_BUNDLE_ID: &str = "dev.databasestudio.app";
 const CODEX_OUTPUT_FILE: &str = "codex-last-message.txt";
 const GEMINI_INSTRUCTION: &str =
     "Follow the instructions in the input exactly and reply with the JSON object only.";
+/// Pi prepends piped stdin to its first message, so the prompt travels on stdin and this
+/// short instruction is the message.
+const PI_INSTRUCTION: &str = GEMINI_INSTRUCTION;
 
 /// Environment variables passed through to agents when present. Everything else is cleared.
 const ENV_ALLOWLIST: &[&str] = &[
@@ -55,6 +58,8 @@ const ENV_ALLOWLIST: &[&str] = &[
     "GOOGLE_CLOUD_PROJECT",
     "GOOGLE_GENAI_USE_VERTEXAI",
     "GOOGLE_GENAI_USE_GCA",
+    "GOOSE_PROVIDER",
+    "GOOSE_MODEL",
 ];
 
 const SYSTEM_PATH_DIRS: &[&str] = &["/usr/bin", "/bin", "/usr/sbin", "/sbin"];
@@ -68,6 +73,8 @@ pub struct AgentInvocation {
     pub stdin: Option<String>,
     /// File the agent writes its final reply to (preferred over stdout when present).
     pub output_file: Option<PathBuf>,
+    /// Fixed, non-secret variables set for this agent on top of the allowlist.
+    pub env: Vec<(&'static str, &'static str)>,
 }
 
 impl fmt::Debug for AgentInvocation {
@@ -77,6 +84,7 @@ impl fmt::Debug for AgentInvocation {
             .field("arg_count", &self.args.len())
             .field("stdin_bytes", &self.stdin.as_ref().map(String::len))
             .field("output_file", &self.output_file)
+            .field("env", &self.env)
             .finish()
     }
 }
@@ -142,6 +150,12 @@ async fn wait_cancelled(cancel: Option<&AgentCancel>) {
 ///
 /// The prompt travels on stdin for every agent except OpenCode, whose CLI only accepts the
 /// message as an argument (acceptable because prompts carry schema and the question only).
+///
+/// - Pi runs in print mode with no tools, extensions, skills, MCP servers, context files, or
+///   saved session.
+/// - Goose runs one recipe-free `run` that reads the prompt from stdin, keeps no session, and
+///   prints only the model's reply. `GOOSE_MODE=approve` makes any tool call wait for an
+///   approval that never comes (stdin is closed), so nothing runs without the user.
 pub fn invocation_for(
     kind: AgentKind,
     binary: &Path,
@@ -164,6 +178,7 @@ pub fn invocation_for(
             ]),
             stdin: Some(prompt.to_string()),
             output_file: None,
+            env: Vec::new(),
         },
         AgentKind::CodexCli => {
             let output_file = sandbox.join(CODEX_OUTPUT_FILE);
@@ -182,6 +197,7 @@ pub fn invocation_for(
                 args,
                 stdin: Some(prompt.to_string()),
                 output_file: Some(output_file),
+                env: Vec::new(),
             }
         }
         AgentKind::OpenCode => AgentInvocation {
@@ -193,6 +209,7 @@ pub fn invocation_for(
             ],
             stdin: None,
             output_file: None,
+            env: Vec::new(),
         },
         AgentKind::GeminiCli => AgentInvocation {
             program,
@@ -206,6 +223,47 @@ pub fn invocation_for(
             ]),
             stdin: Some(prompt.to_string()),
             output_file: None,
+            env: Vec::new(),
+        },
+        AgentKind::Pi => AgentInvocation {
+            program,
+            args: owned(&[
+                "-p",
+                "--mode",
+                "text",
+                "--no-session",
+                "--no-tools",
+                "--no-extensions",
+                "--no-skills",
+                "--no-prompt-templates",
+                "--no-context-files",
+                "--no-mcp",
+                "--no-approve",
+                "--offline",
+                "--",
+                PI_INSTRUCTION,
+            ]),
+            stdin: Some(prompt.to_string()),
+            output_file: None,
+            env: Vec::new(),
+        },
+        AgentKind::Goose => AgentInvocation {
+            program,
+            args: owned(&[
+                "run",
+                "--no-session",
+                "--quiet",
+                "--output-format",
+                "text",
+                "--instructions",
+                "-",
+            ]),
+            stdin: Some(prompt.to_string()),
+            output_file: None,
+            env: vec![
+                ("GOOSE_MODE", "approve"),
+                ("GOOSE_DISABLE_SESSION_NAMING", "true"),
+            ],
         },
     }
 }
@@ -376,7 +434,8 @@ pub async fn run_agent_cancellable(
         .unwrap_or_default();
 
     let mut cmd = sanitised_command(&invocation.program, sandbox);
-    cmd.args(&invocation.args)
+    cmd.envs(invocation.env.iter().copied())
+        .args(&invocation.args)
         .stdin(if invocation.stdin.is_some() {
             Stdio::piped()
         } else {
@@ -662,6 +721,36 @@ mod tests {
             ["--approval-mode", "plan", "-o", "text", "-p"]
         );
         assert_eq!(gm.stdin.as_deref(), Some("P"));
+
+        let pi = invocation_for(AgentKind::Pi, Path::new("/bin/pi"), "P", sandbox);
+        assert_eq!(&pi.args[..4], ["-p", "--mode", "text", "--no-session"]);
+        for flag in [
+            "--no-tools",
+            "--no-extensions",
+            "--no-mcp",
+            "--no-context-files",
+        ] {
+            assert!(pi.args.iter().any(|a| a == flag), "{flag}");
+        }
+        assert_eq!(pi.args[pi.args.len() - 2], "--");
+        assert_eq!(pi.stdin.as_deref(), Some("P"));
+        assert!(!pi.args.iter().any(|a| a == "P"));
+
+        let goose = invocation_for(AgentKind::Goose, Path::new("/bin/goose"), "P", sandbox);
+        assert_eq!(
+            goose.args,
+            [
+                "run",
+                "--no-session",
+                "--quiet",
+                "--output-format",
+                "text",
+                "--instructions",
+                "-"
+            ]
+        );
+        assert_eq!(goose.stdin.as_deref(), Some("P"));
+        assert!(goose.env.contains(&("GOOSE_MODE", "approve")));
     }
 
     #[test]

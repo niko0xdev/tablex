@@ -100,7 +100,7 @@ impl StudioShell {
             self.vm.banner_error = Some((
                 "No local agent found on this Mac.".to_string(),
                 Some(
-                    "Install Claude Code, Codex CLI, OpenCode, or Gemini CLI, sign in with its own CLI, then re-scan in Settings › AI & agents."
+                    "Install Claude Code, Codex CLI, OpenCode, Gemini CLI, Pi, or Goose, sign in with its own CLI, then re-scan in Settings › AI & agents."
                         .to_string(),
                 ),
             ));
@@ -959,7 +959,7 @@ impl StudioShell {
                         "The editor text is longer than {MAX_EDITOR_FIX_CHARS} characters, so an inline fix could drop part of it."
                     ),
                     remediation: Some(
-                        "Continue in a thread instead, or keep only the failing statement in this tab."
+                        "Continue in a chat instead, or keep only the failing statement in this tab."
                             .to_string(),
                     ),
                 },
@@ -1012,7 +1012,7 @@ impl StudioShell {
                             agent: kind,
                             message,
                             remediation: Some(
-                                "Edit the SQL yourself, or continue in a thread to ask follow-up questions."
+                                "Edit the SQL yourself, or continue in a chat to ask follow-up questions."
                                     .to_string(),
                             ),
                         },

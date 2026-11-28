@@ -2,11 +2,12 @@
 //!
 //! Soft, monochrome-first building blocks: pill chips, tinted status pills, quiet cards,
 //! and calm banners. Accessibility rule: never rely on colour alone, so every status or
-//! environment indicator carries text and a symbol as well as a tint.
+//! environment indicator carries text and a Lucide icon as well as a tint.
 
 use ds_domain::{DiagnosticStageResult, Environment, StageOutcome, TypedValue};
+use gpui_kit::assets::IconName;
 use gpui_kit::{
-    Div, FontWeight, Hsla, InteractiveElement as _, ParentElement as _, Styled as _, div, px,
+    Div, FontWeight, Hsla, InteractiveElement as _, ParentElement as _, Styled as _, div, px, svg,
 };
 
 use crate::tokens::{AstryxTokens, radii, sizes, type_scale};
@@ -33,7 +34,26 @@ pub fn tone_colours(tokens: &AstryxTokens, tone: SemanticTone) -> (Hsla, Hsla) {
     }
 }
 
-/// Environment symbol used everywhere an environment is shown (shape + text, never colour alone).
+/// A Lucide icon at `size` points, tinted `colour`.
+pub fn lucide_icon(icon: IconName, size: f32, colour: Hsla) -> gpui_kit::Svg {
+    svg()
+        .path(icon.path())
+        .size(px(size))
+        .flex_shrink_0()
+        .text_color(colour)
+}
+
+/// Lucide icon for an environment, shown with its name wherever an environment appears.
+pub fn env_icon(env: Environment) -> IconName {
+    match env {
+        Environment::Local => IconName::Laptop,
+        Environment::Dev => IconName::CodeXml,
+        Environment::Staging => IconName::FlaskConical,
+        Environment::Production => IconName::ShieldAlert,
+    }
+}
+
+/// Text symbol for an environment, for plain-text contexts where an icon cannot go.
 pub fn env_symbol(env: Environment) -> &'static str {
     match env {
         Environment::Local => "○",
@@ -60,8 +80,39 @@ pub fn env_badge(tokens: &AstryxTokens, env: Environment) -> Div {
         .bg(bg)
         .text_size(px(type_scale::CAPTION))
         .font_weight(FontWeight::SEMIBOLD)
+        .gap(px(4.0))
         .text_color(fg)
-        .child(format!("{} {}", env_symbol(env), env.label()))
+        .child(lucide_icon(env_icon(env), 11.0, fg))
+        .child(env.label())
+}
+
+/// A status pill led by a Lucide icon.
+pub fn status_pill_icon(
+    tokens: &AstryxTokens,
+    icon: IconName,
+    label: impl Into<String>,
+    tone: SemanticTone,
+) -> Div {
+    let (bg, fg) = tone_colours(tokens, tone);
+    pill_with_icon(icon, label.into(), bg, fg)
+}
+
+/// A tinted pill: Lucide icon, then label.
+pub fn pill_with_icon(icon: IconName, label: impl Into<String>, bg: Hsla, fg: Hsla) -> Div {
+    div()
+        .flex_shrink_0()
+        .flex()
+        .items_center()
+        .gap(px(4.0))
+        .h(px(20.0))
+        .px(px(8.0))
+        .rounded_full()
+        .bg(bg)
+        .text_size(px(type_scale::CAPTION))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(fg)
+        .child(lucide_icon(icon, 11.0, fg))
+        .child(label.into())
 }
 
 pub fn status_pill(tokens: &AstryxTokens, label: impl Into<String>, tone: SemanticTone) -> Div {
@@ -348,12 +399,12 @@ pub fn state_banner(
 
 pub fn diagnostic_stage_row(tokens: &AstryxTokens, stage: &DiagnosticStageResult) -> Div {
     let (badge, tone, symbol) = match stage.outcome {
-        StageOutcome::Pending => ("Pending", SemanticTone::Neutral, "○"),
-        StageOutcome::Running => ("Running", SemanticTone::Accent, "◌"),
-        StageOutcome::Passed => ("Pass", SemanticTone::Success, "✓"),
-        StageOutcome::Warning => ("Warn", SemanticTone::Warning, "!"),
-        StageOutcome::Failed => ("Fail", SemanticTone::Danger, "✕"),
-        StageOutcome::Skipped => ("Skip", SemanticTone::Neutral, "–"),
+        StageOutcome::Pending => ("Pending", SemanticTone::Neutral, IconName::Circle),
+        StageOutcome::Running => ("Running", SemanticTone::Accent, IconName::LoaderCircle),
+        StageOutcome::Passed => ("Pass", SemanticTone::Success, IconName::Check),
+        StageOutcome::Warning => ("Warn", SemanticTone::Warning, IconName::TriangleAlert),
+        StageOutcome::Failed => ("Fail", SemanticTone::Danger, IconName::X),
+        StageOutcome::Skipped => ("Skip", SemanticTone::Neutral, IconName::Minus),
     };
     let (dot_bg, dot_fg) = tone_colours(tokens, tone);
 
@@ -376,9 +427,7 @@ pub fn diagnostic_stage_row(tokens: &AstryxTokens, stage: &DiagnosticStageResult
                 .flex()
                 .items_center()
                 .justify_center()
-                .text_size(px(type_scale::SMALL))
-                .font_weight(FontWeight::BOLD)
-                .child(symbol),
+                .child(lucide_icon(symbol, 14.0, dot_fg)),
         );
 
     let mut body = div()

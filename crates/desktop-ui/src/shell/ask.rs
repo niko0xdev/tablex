@@ -8,13 +8,15 @@ use super::*;
 use crate::state::{AgentThread, RowEstimate, StepStatus, ThreadTurn, TurnStatus};
 use ds_agent::{StepAccess, StepPolicy, effective_mode};
 use ds_design_system::{
-    engine_badge, engine_glyph, icon_button_sized, monogram_tinted, type_scale,
+    engine_badge, engine_glyph, env_badge, icon_button_sized, monogram_tinted, type_scale,
 };
 use ds_domain::{AgentMode, Environment};
 use gpui_kit::{Animation, AnimationExt as _, ElementId, Transformation, percentage};
 
 const RESULT_PREVIEW_ROWS: usize = 8;
 const RESULT_PREVIEW_COLS: usize = 6;
+/// A reader this close to the bottom of a chat keeps following new messages.
+const FOLLOW_SLACK_PT: f32 = 96.0;
 
 impl StudioShell {
     pub(super) fn render_ask(&self, tokens: &AstryxTokens, cx: &mut Context<Self>) -> AnyElement {
@@ -124,10 +126,10 @@ impl StudioShell {
                                 .text_color(t.prod_fg)
                                 .child(
                                     gpui_kit::StyledText::new(format!(
-                                        "■ {name} is production. The session is read-only and the agent stays in Plan mode, so every step waits for you."
+                                        "{name} is production. The session is read-only and the agent stays in Plan mode, so every step waits for you."
                                     ))
                                     .with_highlights([(
-                                        0..name.len() + "■  is production.".len(),
+                                        0..name.len() + " is production.".len(),
                                         gpui_kit::HighlightStyle {
                                             font_weight: Some(FontWeight::SEMIBOLD),
                                             ..Default::default()
@@ -1147,7 +1149,8 @@ impl StudioShell {
         for turn in &thread.turns {
             col = col.child(self.render_turn(t, thread, turn, cx));
         }
-        let profile_id = thread.profile_id;
+        let thread_id = thread.id;
+        let show_context = self.context_fits && !self.vm.ask.hide_context;
 
         div()
             .size_full()
@@ -1197,60 +1200,489 @@ impl StudioShell {
                                 thread.mode.label()
                             )),
                     )
-                    .child(
-                        div()
-                            .id("thread-open-editor")
-                            .flex_shrink_0()
-                            .flex()
-                            .items_center()
-                            .gap(px(6.0))
-                            .h(px(32.0))
-                            .px(px(10.0))
-                            .rounded(px(radii::ELEMENT))
-                            .cursor_pointer()
-                            .hover(|s| s.bg(t.surface_hover))
-                            .text_size(px(type_scale::BODY))
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(t.text_secondary)
-                            .child(lucide(IconName::SquareTerminal, 16.0, t.text_secondary))
-                            .child("Open SQL editor")
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                this.open_sql_in_editor(profile_id, String::new(), window, cx);
-                            })),
-                    )
-                    .child(
-                        // Reserved for thread actions (rename, delete); inert until they exist.
-                        div()
-                            .flex_shrink_0()
-                            .size(px(32.0))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .child(lucide(IconName::Ellipsis, 16.0, t.text_secondary)),
-                    ),
+                    .when(!show_context, |el| {
+                        el.child(
+                            div()
+                                .id("thread-open-editor")
+                                .flex_shrink_0()
+                                .flex()
+                                .items_center()
+                                .gap(px(6.0))
+                                .h(px(32.0))
+                                .px(px(10.0))
+                                .rounded(px(radii::ELEMENT))
+                                .cursor_pointer()
+                                .hover(|s| s.bg(t.surface_hover))
+                                .text_size(px(type_scale::BODY))
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(t.text_secondary)
+                                .child(lucide(IconName::SquareTerminal, 16.0, t.text_secondary))
+                                .child("Open SQL editor")
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.open_thread_in_editor(thread_id, window, cx);
+                                })),
+                        )
+                    })
+                    .when(self.context_fits, |el| {
+                        el.child(
+                            icon_button_sized(t, 32.0, show_context)
+                                .id("thread-toggle-context")
+                                .child(lucide(
+                                    if show_context {
+                                        IconName::PanelRightClose
+                                    } else {
+                                        IconName::PanelRightOpen
+                                    },
+                                    16.0,
+                                    t.text_secondary,
+                                ))
+                                .tooltip(move |window, cx| {
+                                    gpui_kit::component::tooltip::Tooltip::new(if show_context {
+                                        "Hide context"
+                                    } else {
+                                        "Show context"
+                                    })
+                                    .build(window, cx)
+                                })
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.vm.ask.hide_context = !this.vm.ask.hide_context;
+                                    cx.notify();
+                                })),
+                        )
+                    }),
             )
             .child(
                 div()
-                    .id("thread-scroll")
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .h_full()
+                            .flex()
+                            .flex_col()
+                            .child(
+                                div()
+                                    .id("thread-scroll")
+                                    .flex_1()
+                                    .min_h_0()
+                                    .overflow_y_scroll()
+                                    .track_scroll(&self.thread_scroll)
+                                    .flex()
+                                    .flex_col()
+                                    .items_center()
+                                    .px(px(28.0))
+                                    .child(col),
+                            )
+                            .child(
+                                div()
+                                    .flex_shrink_0()
+                                    .flex()
+                                    .justify_center()
+                                    .px(px(28.0))
+                                    .pb(px(16.0))
+                                    .pt(px(4.0))
+                                    .child(self.render_follow_up_composer(t, cx)),
+                            ),
+                    )
+                    .when(show_context, |el| {
+                        el.child(self.render_thread_context(t, thread, cx))
+                    }),
+            )
+    }
+
+    /// Keeps the open chat on its newest message: a new question or another chat always
+    /// scrolls down; other changes (plans, results, summaries) follow only while the reader
+    /// is already near the bottom, so scrolling back to read is never interrupted.
+    pub(super) fn follow_thread(&mut self) {
+        let Some(th) = self.vm.ask.active_thread() else {
+            self.thread_scroll_seen = (None, 0, 0);
+            return;
+        };
+        let seen = (Some(th.id), th.turns.len(), thread_fingerprint(th));
+        if seen == self.thread_scroll_seen {
+            return;
+        }
+        let (prev_id, prev_turns, _) = self.thread_scroll_seen;
+        let switched = prev_id != Some(th.id);
+        let asked = th.turns.len() > prev_turns;
+        let offset = self.thread_scroll.offset().y;
+        let max = self.thread_scroll.max_offset().y;
+        let near_bottom = max + offset <= px(FOLLOW_SLACK_PT);
+        if switched || asked || near_bottom {
+            self.thread_scroll.scroll_to_bottom();
+        }
+        self.thread_scroll_seen = seen;
+    }
+
+    /// The chat's Context panel: the connection, the agent, the tables and queries the chat
+    /// has touched, and a button that expands them into the SQL editor.
+    fn render_thread_context(
+        &self,
+        t: &AstryxTokens,
+        thread: &AgentThread,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let thread_id = thread.id;
+        let profile = thread
+            .profile_id
+            .and_then(|id| self.vm.profiles.iter().find(|p| p.id == id));
+        let ctx = ThreadContext::of(thread);
+
+        let section = |title: &'static str, count: Option<usize>| {
+            div()
+                .flex()
+                .items_center()
+                .gap(px(6.0))
+                .pt(px(4.0))
+                .child(
+                    div()
+                        .text_size(px(type_scale::SMALL))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(t.text_muted)
+                        .child(title),
+                )
+                .when_some(count, |el, n| {
+                    el.child(
+                        div()
+                            .text_size(px(type_scale::CAPTION))
+                            .text_color(t.text_muted)
+                            .child(n.to_string()),
+                    )
+                })
+        };
+        let muted = |text: String| {
+            div()
+                .text_size(px(type_scale::SMALL))
+                .line_height(px(18.0))
+                .text_color(t.text_muted)
+                .child(text)
+        };
+
+        // Connection
+        let connection: AnyElement = match profile {
+            Some(p) => {
+                let connected = self.vm.active_profile_ids.contains(&p.id);
+                let target = match &p.sqlite_path {
+                    Some(path) => tilde_home(&path.to_string_lossy()),
+                    None => format!("{}:{}/{}", p.host, p.port, p.database),
+                };
+                div()
+                    .flex()
+                    .items_start()
+                    .gap(px(10.0))
+                    .child(engine_badge(t, p.engine, 28.0))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .gap(px(3.0))
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(6.0))
+                                    .child(
+                                        div()
+                                            .min_w_0()
+                                            .overflow_hidden()
+                                            .whitespace_nowrap()
+                                            .text_ellipsis()
+                                            .text_size(px(type_scale::BODY))
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(t.text_primary)
+                                            .child(p.name.clone()),
+                                    )
+                                    .child(env_badge(t, p.environment)),
+                            )
+                            .child(
+                                div()
+                                    .overflow_hidden()
+                                    .whitespace_nowrap()
+                                    .text_ellipsis()
+                                    .font_family(type_scale::MONO_FAMILY)
+                                    .text_size(px(type_scale::CAPTION))
+                                    .text_color(t.text_secondary)
+                                    .child(target),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(5.0))
+                                    .text_size(px(type_scale::CAPTION))
+                                    .text_color(t.text_secondary)
+                                    .child(lucide(
+                                        if connected {
+                                            IconName::Plug
+                                        } else {
+                                            IconName::Unplug
+                                        },
+                                        12.0,
+                                        if connected { t.success } else { t.text_muted },
+                                    ))
+                                    .child(if connected {
+                                        "Connected"
+                                    } else {
+                                        "Not connected"
+                                    })
+                                    .when(p.readonly || p.environment.is_production(), |el| {
+                                        el.child(lucide(IconName::Lock, 12.0, t.text_muted))
+                                            .child("Read-only")
+                                    }),
+                            ),
+                    )
+                    .into_any_element()
+            }
+            None => {
+                muted("No connection: the agent sees no schema.".to_string()).into_any_element()
+            }
+        };
+
+        // Agent
+        let agent = div()
+            .flex()
+            .items_center()
+            .gap(px(8.0))
+            .child(lucide(IconName::Bot, 16.0, t.text_secondary))
+            .child(
+                div()
+                    .flex_1()
+                    .text_size(px(type_scale::BODY))
+                    .text_color(t.text_primary)
+                    .child(thread.agent.label()),
+            )
+            .child(
+                div()
+                    .px(px(7.0))
+                    .h(px(20.0))
+                    .flex()
+                    .items_center()
+                    .rounded_full()
+                    .bg(t.surface_raised)
+                    .text_size(px(type_scale::CAPTION))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(t.text_secondary)
+                    .child(format!("{} mode", thread.mode.label())),
+            );
+
+        // Tables
+        let mut tables = div().flex().flex_wrap().gap(px(6.0));
+        for name in &ctx.tables {
+            tables = tables.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(5.0))
+                    .h(px(24.0))
+                    .px(px(8.0))
+                    .rounded(px(radii::ELEMENT))
+                    .bg(t.surface_raised)
+                    .child(lucide(IconName::Table2, 12.0, t.text_secondary))
+                    .child(
+                        div()
+                            .font_family(type_scale::MONO_FAMILY)
+                            .text_size(px(type_scale::CAPTION))
+                            .text_color(t.text_primary)
+                            .child(name.clone()),
+                    ),
+            );
+        }
+        let schema_note = ctx.schema_tables.map(|n| {
+            format!(
+                "The agent planned from {} {} of schema.",
+                group_thousands(n as u64),
+                if n == 1 { "table" } else { "tables" }
+            )
+        });
+
+        // Queries
+        let mut queries = div().flex().flex_col().gap(px(6.0));
+        for (i, q) in ctx.queries.iter().enumerate() {
+            let sql = q.sql.clone();
+            let profile_id = thread.profile_id;
+            let (icon, fg) = match q.state {
+                QueryState::Done => (IconName::CircleCheck, t.success),
+                QueryState::Failed => (IconName::CircleX, t.danger),
+                QueryState::Running => (IconName::LoaderCircle, t.info),
+                QueryState::Skipped => (IconName::CircleMinus, t.text_muted),
+                QueryState::Waiting => (IconName::CircleDashed, t.text_secondary),
+            };
+            queries = queries.child(
+                div()
+                    .id(SharedString::from(format!("ctx-query-{thread_id}-{i}")))
+                    .flex()
+                    .flex_col()
+                    .gap(px(4.0))
+                    .px(px(10.0))
+                    .py(px(8.0))
+                    .rounded(px(radii::ELEMENT))
+                    .bg(t.surface_raised)
+                    .cursor_pointer()
+                    .hover(|s| s.bg(t.surface_hover))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(6.0))
+                            .child(lucide(icon, 13.0, fg))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .overflow_hidden()
+                                    .whitespace_nowrap()
+                                    .text_ellipsis()
+                                    .text_size(px(type_scale::SMALL))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(t.text_primary)
+                                    .child(q.title.clone()),
+                            )
+                            .child(
+                                div()
+                                    .flex_shrink_0()
+                                    .text_size(px(type_scale::CAPTION))
+                                    .text_color(t.text_muted)
+                                    .child(q.state.label()),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .text_ellipsis()
+                            .font_family(type_scale::MONO_FAMILY)
+                            .text_size(px(type_scale::CAPTION))
+                            .text_color(t.text_secondary)
+                            .child(first_line(&q.sql)),
+                    )
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.open_sql_in_editor(profile_id, sql.clone(), window, cx);
+                    })),
+            );
+        }
+
+        div()
+            .w(px(layout::CONTEXT_PANEL_PT))
+            .flex_shrink_0()
+            .h_full()
+            .flex()
+            .flex_col()
+            .border_l_1()
+            .border_color(t.border_subtle)
+            .child(
+                div()
+                    .id("thread-context-scroll")
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
                     .flex()
                     .flex_col()
-                    .items_center()
-                    .px(px(28.0))
-                    .child(col),
+                    .gap(px(10.0))
+                    .px(px(16.0))
+                    .py(px(14.0))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(8.0))
+                            .child(lucide(IconName::Layers, 15.0, t.text_secondary))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .text_size(px(type_scale::LABEL))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(t.text_primary)
+                                    .child("Context"),
+                            )
+                            .child(
+                                icon_button_sized(t, 28.0, false)
+                                    .id("ctx-expand")
+                                    .child(lucide(IconName::Maximize2, 14.0, t.text_secondary))
+                                    .tooltip(|window, cx| {
+                                        gpui_kit::component::tooltip::Tooltip::new(
+                                            "Expand in SQL editor",
+                                        )
+                                        .build(window, cx)
+                                    })
+                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                        this.open_thread_in_editor(thread_id, window, cx);
+                                    })),
+                            ),
+                    )
+                    .child(section("Connection", None))
+                    .child(connection)
+                    .child(section("Agent", None))
+                    .child(agent)
+                    .child(section("Tables", Some(ctx.tables.len())))
+                    .when(ctx.tables.is_empty(), |el| {
+                        el.child(muted("No tables mentioned yet.".to_string()))
+                    })
+                    .when(!ctx.tables.is_empty(), |el| el.child(tables))
+                    .when_some(schema_note, |el, n| el.child(muted(n)))
+                    .child(section("Queries", Some(ctx.queries.len())))
+                    .when(ctx.queries.is_empty(), |el| {
+                        el.child(muted(
+                            "Queries the agent proposes appear here. Click one to open it."
+                                .to_string(),
+                        ))
+                    })
+                    .when(!ctx.queries.is_empty(), |el| el.child(queries)),
             )
             .child(
                 div()
                     .flex_shrink_0()
-                    .flex()
-                    .justify_center()
-                    .px(px(28.0))
+                    .px(px(16.0))
                     .pb(px(16.0))
-                    .pt(px(4.0))
-                    .child(self.render_follow_up_composer(t, cx)),
+                    .pt(px(8.0))
+                    .child(
+                        div()
+                            .id("ctx-open-editor")
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .gap(px(8.0))
+                            .h(px(34.0))
+                            .rounded(px(radii::ELEMENT))
+                            .border_1()
+                            .border_color(t.border)
+                            .bg(t.surface)
+                            .cursor_pointer()
+                            .hover(|s| s.bg(t.surface_hover))
+                            .text_size(px(type_scale::BODY))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(t.text_primary)
+                            .child(lucide(IconName::SquareTerminal, 15.0, t.text_primary))
+                            .child(if ctx.queries.is_empty() {
+                                "Open SQL editor"
+                            } else {
+                                "Expand queries in SQL editor"
+                            })
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.open_thread_in_editor(thread_id, window, cx);
+                            })),
+                    ),
             )
+    }
+
+    /// Opens the chat's queries in a new SQL editor tab on its connection (an empty tab when
+    /// it has none yet). Nothing runs until the user runs it there.
+    pub(super) fn open_thread_in_editor(
+        &mut self,
+        thread_id: Uuid,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(thread) = self.vm.ask.threads.iter().find(|t| t.id == thread_id) else {
+            return;
+        };
+        let profile_id = thread.profile_id;
+        let sql = ThreadContext::of(thread).editor_script();
+        self.open_sql_in_editor(profile_id, sql, window, cx);
     }
 
     fn render_turn(
@@ -1436,7 +1868,7 @@ impl StudioShell {
                                 .text_color(t.danger)
                                 .child(lucide(IconName::CircleX, 16.0, t.danger))
                                 .child(format!(
-                                    "✕ {} stopped before it made a plan",
+                                    "{} stopped before it made a plan",
                                     thread.agent.label()
                                 )),
                         )
@@ -1577,19 +2009,37 @@ impl StudioShell {
         } else {
             ("Read", t.surface_raised, t.text_secondary)
         };
-        let (status_label, st_bg, st_fg): (&str, _, _) = match &run.status {
+        let (status_icon, status_label, st_bg, st_fg): (Option<IconName>, &str, _, _) = match &run
+            .status
+        {
             StepStatus::Proposed => match &run.policy {
-                StepPolicy::Blocked { .. } => ("■ Blocked", t.prod_bg, t.prod_fg),
-                _ if is_write => ("! Needs review", t.warning_bg, t.warning),
-                StepPolicy::AutoRun => ("◔ Queued", t.info_bg, t.info),
-                StepPolicy::NeedsApproval => {
-                    ("◌ Waiting for you", t.surface_raised, t.text_secondary)
+                StepPolicy::Blocked { .. } => {
+                    (Some(IconName::ShieldAlert), "Blocked", t.prod_bg, t.prod_fg)
                 }
+                _ if is_write => (
+                    Some(IconName::TriangleAlert),
+                    "Needs review",
+                    t.warning_bg,
+                    t.warning,
+                ),
+                StepPolicy::AutoRun => (Some(IconName::Clock), "Queued", t.info_bg, t.info),
+                StepPolicy::NeedsApproval => (
+                    Some(IconName::CircleDashed),
+                    "Waiting for you",
+                    t.surface_raised,
+                    t.text_secondary,
+                ),
             },
-            StepStatus::Running => ("Running", t.info_bg, t.info),
-            StepStatus::Done(_) => ("✓ Done", t.success_bg, t.success),
-            StepStatus::Failed(_) => ("✕ Failed", t.danger_bg, t.danger),
-            StepStatus::Skipped => ("– Skipped", t.surface_raised, t.text_secondary),
+            // The spinner is the icon while a step runs.
+            StepStatus::Running => (None, "Running", t.info_bg, t.info),
+            StepStatus::Done(_) => (Some(IconName::CircleCheck), "Done", t.success_bg, t.success),
+            StepStatus::Failed(_) => (Some(IconName::CircleX), "Failed", t.danger_bg, t.danger),
+            StepStatus::Skipped => (
+                Some(IconName::CircleMinus),
+                "Skipped",
+                t.surface_raised,
+                t.text_secondary,
+            ),
         };
         let running = matches!(run.status, StepStatus::Running);
         let pill = |label: SharedString, bg: gpui_kit::Hsla, fg: gpui_kit::Hsla| {
@@ -1631,14 +2081,20 @@ impl StudioShell {
                     .child(step.title.clone()),
             )
             .child(pill(kind_label.into(), kind_bg, kind_fg))
-            .child(pill(status_label.into(), st_bg, st_fg).when(running, |el| {
-                el.child(spinner(
-                    SharedString::from(format!("step-spin-{turn_id}-{idx}")),
-                    10.0,
-                    st_fg,
-                ))
-                .flex_row_reverse()
-            }));
+            .child(
+                pill(status_label.into(), st_bg, st_fg)
+                    .when_some(status_icon, |el, icon| {
+                        el.child(lucide(icon, 11.0, st_fg)).flex_row_reverse()
+                    })
+                    .when(running, |el| {
+                        el.child(spinner(
+                            SharedString::from(format!("step-spin-{turn_id}-{idx}")),
+                            10.0,
+                            st_fg,
+                        ))
+                        .flex_row_reverse()
+                    }),
+            );
 
         let mut card = div()
             .flex()
@@ -2045,7 +2501,11 @@ impl StudioShell {
                             .text_size(px(type_scale::BODY))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(t.danger)
-                            .child(format!("✕ {}", outcome.title())),
+                            .flex()
+                            .items_center()
+                            .gap(px(8.0))
+                            .child(lucide(IconName::CircleX, 16.0, t.danger))
+                            .child(outcome.title().to_string()),
                     )
                     .child(
                         div()
@@ -2092,7 +2552,11 @@ impl StudioShell {
                         .text_size(px(type_scale::BODY))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(t.danger)
-                        .child(format!("✕ {headline}")),
+                        .flex()
+                        .items_center()
+                        .gap(px(8.0))
+                        .child(lucide(IconName::CircleX, 16.0, t.danger))
+                        .child(headline),
                 )
                 .child(
                     div()
@@ -2160,13 +2624,13 @@ impl StudioShell {
         if let StepPolicy::Blocked { reason } = &run.policy {
             let (lead, rest) = match profile {
                 Some(p) if p.environment.is_production() => (
-                    "■ Blocked on production.".to_string(),
+                    "Blocked on production.".to_string(),
                     format!(
                         "{} opens read-only, so this write cannot run from Database Studio. Copy the SQL into your change process instead.",
                         p.name
                     ),
                 ),
-                _ => ("■ Blocked.".to_string(), reason.clone()),
+                _ => ("Blocked.".to_string(), reason.clone()),
             };
             let text = format!("{lead} {rest}");
             content = content.child(
@@ -2256,7 +2720,7 @@ impl StudioShell {
                     this.cancel_running_write(profile_id, cx);
                 }))
         } else {
-            dialog_button(t, ActionKind::Secondary, "Back to thread", false)
+            dialog_button(t, ActionKind::Secondary, "Back to chat", false)
                 .id("review-cancel")
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.vm.modal = None;
@@ -2598,13 +3062,15 @@ pub(super) fn env_pill(
         Environment::Local => (t.surface_raised, t.text_secondary),
     };
     let label = match suffix {
-        Some(s) => format!("{} {} {s}", env_symbol(env), env.label()),
-        None => format!("{} {}", env_symbol(env), env.label()),
+        Some(s) => format!("{} {s}", env.label()),
+        None => env.label().to_string(),
     };
     div()
         .flex_shrink_0()
         .flex()
         .items_center()
+        .gap(px(4.0))
+        .child(lucide(env_icon(env), 11.0, fg))
         .h(px(height))
         .px(px(8.0))
         .rounded_full()
@@ -2758,6 +3224,149 @@ pub(super) fn referenced_tables(sql: &str) -> Vec<String> {
         i += 1;
     }
     out
+}
+
+/// What a chat has touched so far, for its Context panel and the SQL editor.
+#[derive(Debug, Default, PartialEq)]
+pub(super) struct ThreadContext {
+    /// Tables named in the chat's queries, in first-mention order.
+    pub tables: Vec<String>,
+    /// Tables in the schema the agent last planned from, once known.
+    pub schema_tables: Option<usize>,
+    pub queries: Vec<ContextQuery>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct ContextQuery {
+    pub title: String,
+    pub sql: String,
+    pub state: QueryState,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum QueryState {
+    Waiting,
+    Running,
+    Done,
+    Failed,
+    Skipped,
+}
+
+impl QueryState {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Waiting => "Proposed",
+            Self::Running => "Running",
+            Self::Done => "Done",
+            Self::Failed => "Failed",
+            Self::Skipped => "Skipped",
+        }
+    }
+}
+
+impl ThreadContext {
+    pub(super) fn of(thread: &AgentThread) -> Self {
+        let mut ctx = Self::default();
+        for turn in &thread.turns {
+            if turn.planning_tables.is_some() {
+                ctx.schema_tables = turn.planning_tables;
+            }
+            let Some(plan) = &turn.plan else { continue };
+            for (i, step) in plan.steps.iter().enumerate() {
+                for name in touched_tables(&step.sql) {
+                    if !ctx.tables.contains(&name) {
+                        ctx.tables.push(name);
+                    }
+                }
+                let state = match turn.steps.get(i).map(|r| &r.status) {
+                    Some(StepStatus::Running) => QueryState::Running,
+                    Some(StepStatus::Done(_)) => QueryState::Done,
+                    Some(StepStatus::Failed(_)) => QueryState::Failed,
+                    Some(StepStatus::Skipped) => QueryState::Skipped,
+                    Some(StepStatus::Proposed) | None => QueryState::Waiting,
+                };
+                ctx.queries.push(ContextQuery {
+                    title: step.title.clone(),
+                    sql: step.sql.clone(),
+                    state,
+                });
+            }
+        }
+        ctx
+    }
+
+    /// Every query as one editor script, each under a comment naming its step.
+    pub(super) fn editor_script(&self) -> String {
+        self.queries
+            .iter()
+            .map(|q| {
+                let title = q.title.replace(['\n', '\r'], " ");
+                let sql = q.sql.trim().trim_end_matches(';');
+                format!("-- {title}\n{sql};")
+            })
+            .collect::<Vec<_>>()
+            .join("\n\n")
+    }
+}
+
+/// Tables a statement reads or writes: `FROM` / `JOIN` targets plus `INTO`, `UPDATE`, and
+/// `TABLE` targets, in order and without duplicates.
+pub(super) fn touched_tables(sql: &str) -> Vec<String> {
+    use ds_design_system::SqlTokenKind as K;
+    let mut out = referenced_tables(sql);
+    let toks: Vec<(String, K)> = ds_design_system::sql_tokens(sql)
+        .into_iter()
+        .filter(|(_, k)| *k != K::Whitespace && *k != K::Comment)
+        .map(|(r, k)| (sql[r].to_string(), k))
+        .collect();
+    for (i, (word, kind)) in toks.iter().enumerate() {
+        let target = *kind == K::Keyword
+            && ["INTO", "UPDATE", "TABLE"]
+                .iter()
+                .any(|k| word.eq_ignore_ascii_case(k));
+        if !target {
+            continue;
+        }
+        if let Some((name, K::Identifier)) = toks.get(i + 1) {
+            let mut name = name.clone();
+            if let (Some((dot, K::Punctuation)), Some((tbl, K::Identifier))) =
+                (toks.get(i + 2), toks.get(i + 3))
+                && dot == "."
+            {
+                name = tbl.clone();
+            }
+            if !out.contains(&name) {
+                out.push(name);
+            }
+        }
+    }
+    out
+}
+
+/// A cheap fingerprint of everything in a chat that changes its height.
+fn thread_fingerprint(th: &AgentThread) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    for turn in &th.turns {
+        std::mem::discriminant(&turn.status).hash(&mut h);
+        turn.plan.as_ref().map(|p| p.steps.len()).hash(&mut h);
+        turn.summary.as_ref().map(String::len).hash(&mut h);
+        turn.summary_follow_ups.len().hash(&mut h);
+        turn.planning_tables.hash(&mut h);
+        for step in &turn.steps {
+            std::mem::discriminant(&step.status).hash(&mut h);
+            step.show_sql.hash(&mut h);
+        }
+    }
+    h.finish()
+}
+
+fn first_line(sql: &str) -> String {
+    sql.lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty())
+        .unwrap_or("")
+        .to_string()
 }
 
 fn suggestion_card(

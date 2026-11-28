@@ -14,15 +14,19 @@ pub enum AgentKind {
     CodexCli,
     OpenCode,
     GeminiCli,
+    Pi,
+    Goose,
 }
 
 impl AgentKind {
     /// Every supported agent, in the order they are offered in the UI.
-    pub const ALL: [AgentKind; 4] = [
+    pub const ALL: [AgentKind; 6] = [
         AgentKind::ClaudeCode,
         AgentKind::CodexCli,
         AgentKind::OpenCode,
         AgentKind::GeminiCli,
+        AgentKind::Pi,
+        AgentKind::Goose,
     ];
 
     /// Human-readable product name.
@@ -32,6 +36,8 @@ impl AgentKind {
             Self::CodexCli => "Codex CLI",
             Self::OpenCode => "OpenCode",
             Self::GeminiCli => "Gemini CLI",
+            Self::Pi => "Pi",
+            Self::Goose => "Goose",
         }
     }
 
@@ -42,6 +48,8 @@ impl AgentKind {
             Self::CodexCli => "codex",
             Self::OpenCode => "opencode",
             Self::GeminiCli => "gemini",
+            Self::Pi => "pi",
+            Self::Goose => "goose",
         }
     }
 
@@ -52,6 +60,8 @@ impl AgentKind {
             Self::CodexCli => "CX",
             Self::OpenCode => "OC",
             Self::GeminiCli => "GM",
+            Self::Pi => "PI",
+            Self::Goose => "GS",
         }
     }
 }
@@ -110,7 +120,7 @@ mod tests {
 
     #[test]
     fn agent_kind_metadata_is_consistent() {
-        assert_eq!(AgentKind::ALL.len(), 4);
+        assert_eq!(AgentKind::ALL.len(), 6);
         for kind in AgentKind::ALL {
             assert!(!kind.label().is_empty());
             assert_eq!(kind.monogram().len(), 2);
@@ -123,6 +133,12 @@ mod tests {
             "\"claude_code\""
         );
         assert_eq!(AgentKind::GeminiCli.binary_name(), "gemini");
+        assert_eq!(AgentKind::Pi.binary_name(), "pi");
+        assert_eq!(AgentKind::Goose.binary_name(), "goose");
+        assert_eq!(
+            serde_json::to_string(&AgentKind::Goose).unwrap(),
+            "\"goose\""
+        );
         assert_eq!(AgentKind::CodexCli.label(), "Codex CLI");
     }
 

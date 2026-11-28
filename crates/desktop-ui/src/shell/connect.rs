@@ -1096,11 +1096,17 @@ impl StudioShell {
                     .whitespace_nowrap()
                     .text_size(px(type_scale::SMALL))
                     .font_weight(FontWeight::SEMIBOLD)
+                    .gap(px(6.0))
                     .when(on, |el| el.bg(bg).shadow(t.shadow_low()).text_color(fg))
                     .when(!on, |el| {
                         el.text_color(t.text_secondary).hover(move |s| s.bg(hover))
                     })
-                    .child(format!("{} {}", env_symbol(env), env.label()))
+                    .child(lucide(
+                        env_icon(env),
+                        13.0,
+                        if on { fg } else { t.text_secondary },
+                    ))
+                    .child(env.label())
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.vm.wizard.environment = env;
                         if env.is_production() {

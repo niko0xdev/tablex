@@ -402,7 +402,9 @@ impl StudioShell {
                                         .text_size(px(10.5))
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .text_color(t.danger)
-                                        .child("✕ 1"),
+                                        .gap(px(3.0))
+                                        .child(lucide(IconName::X, 10.0, t.danger))
+                                        .child("1"),
                                 )
                             }),
                     ),
@@ -508,7 +510,11 @@ impl StudioShell {
                                         .text_size(px(type_scale::BODY))
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .text_color(t.danger)
-                                        .child("✕ Query failed"),
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(6.0))
+                                        .child(lucide(IconName::CircleX, 15.0, t.danger))
+                                        .child("Query failed"),
                                 )
                                 .child(
                                     div()
@@ -849,7 +855,7 @@ impl StudioShell {
                 t,
                 ButtonTone::Ghost,
                 Some(IconName::MessageSquare),
-                "Continue in a thread",
+                "Continue in a chat",
                 None,
                 false,
             )

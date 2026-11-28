@@ -312,6 +312,34 @@ fn status_value_pill(t: &AstryxTokens, column: &str, v: &TypedValue) -> Option<D
 }
 
 /// Tinted pill: `label` on `bg` in `fg`, at a font size, line height, and side padding.
+/// [`tint_pill`] led by a Lucide icon.
+pub(super) fn tint_pill_icon(
+    icon: IconName,
+    label: impl Into<String>,
+    bg: Hsla,
+    fg: Hsla,
+    size: f32,
+    line: f32,
+    pad: f32,
+) -> Div {
+    div()
+        .flex_shrink_0()
+        .flex()
+        .items_center()
+        .gap(px(5.0))
+        .h(px(line))
+        .px(px(pad))
+        .rounded_full()
+        .bg(bg)
+        .text_size(px(size))
+        .line_height(px(line))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(fg)
+        .whitespace_nowrap()
+        .child(lucide(icon, size, fg))
+        .child(label.into())
+}
+
 pub(super) fn tint_pill(
     label: impl Into<String>,
     bg: Hsla,

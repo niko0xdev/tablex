@@ -548,6 +548,8 @@ pub struct AskState {
     pub review: Option<ReviewState>,
     /// How each reviewed write ended, by (turn id, step index).
     pub write_outcomes: HashMap<(Uuid, usize), WriteOutcome>,
+    /// The user closed the chat's Context panel.
+    pub hide_context: bool,
 }
 
 impl AskState {

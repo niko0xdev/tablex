@@ -218,6 +218,7 @@ async fn garbage_output_is_invalid_reply_and_empty_output_is_rejected() {
         args: vec![],
         stdin: Some("q".to_string()),
         output_file: None,
+        env: Vec::new(),
     };
     assert!(matches!(
         run_agent(&inv, sandbox.path(), Duration::from_secs(20)).await,
@@ -235,6 +236,7 @@ async fn slow_agent_times_out_and_is_killed() {
         args: vec![],
         stdin: Some("q".to_string()),
         output_file: None,
+        env: Vec::new(),
     };
     let started = Instant::now();
     let err = run_agent(&inv, sandbox.path(), Duration::from_millis(500))
@@ -278,6 +280,7 @@ async fn sandbox_is_created_with_owner_only_permissions() {
         args: vec![],
         stdin: Some("q".to_string()),
         output_file: None,
+        env: Vec::new(),
     };
     run_agent(&inv, &sandbox, Duration::from_secs(20))
         .await
@@ -316,6 +319,7 @@ async fn cancelling_stops_the_agent_and_its_children() {
         args: vec![],
         stdin: Some("q".to_string()),
         output_file: None,
+        env: Vec::new(),
     };
     let cancel = AgentCancel::new();
     let trigger = cancel.clone();

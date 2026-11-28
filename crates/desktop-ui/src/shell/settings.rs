@@ -318,6 +318,11 @@ fn agent_install(kind: AgentKind) -> (&'static str, &'static str) {
             "npm install -g @google/gemini-cli",
             "https://github.com/google-gemini/gemini-cli",
         ),
+        AgentKind::Pi => (
+            "npm install -g @earendil-works/pi-coding-agent",
+            "https://github.com/earendil-works/pi",
+        ),
+        AgentKind::Goose => ("brew install block-goose-cli", "https://goose-docs.ai"),
     }
 }
 
@@ -1233,7 +1238,7 @@ impl StudioShell {
         .child(settings_row(
             t,
             "Default agent",
-            "Used for new threads. Each thread keeps the agent it started with.",
+            "Used for new chats. Each chat keeps the agent it started with.",
             false,
             default_box,
         ))
