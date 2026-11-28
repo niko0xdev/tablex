@@ -6,6 +6,7 @@ use ds_db_core::{split_statements, statement_at_cursor, statement_hash};
 use ds_domain::{
     AppError, AppResult, ColumnMeta, ConnectionProfile, DatabaseSession, ErrorCategory,
     ExecuteOptions, QueryAccess, QueryEvent, QueryHistoryEntry, QueryMetrics, QueryStatus, Row,
+    TypedValue,
 };
 use ds_local_storage::LocalRepository;
 use std::sync::Arc;
@@ -43,6 +44,95 @@ pub fn classify_statements(statements: &[String]) -> QueryAccess {
     } else {
         QueryAccess::Read
     }
+}
+
+/// How one statement ended.
+enum RunOutcome {
+    Done(QueryMetrics),
+    Failed(AppError),
+    /// The engine's timeout elapsed; the active query has been asked to cancel.
+    TimedOut,
+}
+
+/// One statement's streamed result and how it ended.
+struct StatementRun {
+    columns: Vec<ColumnMeta>,
+    rows: Vec<Row>,
+    affected: Option<u64>,
+    /// Status reported by the stream's own events (cancelled or failed mid-stream).
+    event_status: QueryStatus,
+    event_error: Option<AppError>,
+    notices: Vec<String>,
+    outcome: RunOutcome,
+}
+
+fn timeout_error(timeout_secs: u64) -> AppError {
+    AppError::new(
+        ErrorCategory::Timeout,
+        format!("Query exceeded timeout of {timeout_secs}s"),
+    )
+}
+
+/// Streams one statement with the engine timeout (clamped to 5 s – 1 h), cancelling the
+/// active query when it elapses. `Err` only when the worker task itself failed.
+async fn run_statement(
+    session: &Arc<dyn DatabaseSession>,
+    sql: &str,
+    params: &[TypedValue],
+    opts: ExecuteOptions,
+) -> AppResult<StatementRun> {
+    let (tx, mut rx) = mpsc::channel(4);
+    let sess = session.clone();
+    let sql_owned = sql.to_string();
+    let params_owned = params.to_vec();
+    let timeout = std::time::Duration::from_secs(opts.timeout_secs.clamp(5, 3600));
+    let exec_handle = tokio::spawn(async move {
+        tokio::time::timeout(
+            timeout,
+            sess.execute_stream(&sql_owned, &params_owned, opts, tx),
+        )
+        .await
+    });
+
+    let mut run = StatementRun {
+        columns: Vec::new(),
+        rows: Vec::new(),
+        affected: None,
+        event_status: QueryStatus::Completed,
+        event_error: None,
+        notices: Vec::new(),
+        outcome: RunOutcome::TimedOut,
+    };
+    while let Some(ev) = rx.recv().await {
+        match ev {
+            QueryEvent::Columns { columns, .. } => run.columns = columns,
+            QueryEvent::Batch { batch, .. } => run.rows.extend(batch.rows),
+            QueryEvent::Notice { message, .. } => run.notices.push(message),
+            QueryEvent::ResultEnd { affected_rows, .. } => run.affected = affected_rows,
+            QueryEvent::Cancelled { .. } => run.event_status = QueryStatus::Cancelled,
+            QueryEvent::Failed { error, .. } | QueryEvent::ConnectionLost { error, .. } => {
+                run.event_status = QueryStatus::Failed;
+                run.event_error = Some(error);
+            }
+            QueryEvent::Started { .. } | QueryEvent::Completed { .. } => {}
+        }
+    }
+
+    let joined = exec_handle.await.map_err(|e| {
+        AppError::new(
+            ErrorCategory::DbError,
+            format!("Query worker panicked: {e}"),
+        )
+    })?;
+    run.outcome = match joined {
+        Ok(Ok(metrics)) => RunOutcome::Done(metrics),
+        Ok(Err(err)) => RunOutcome::Failed(err),
+        Err(_) => {
+            let _ = session.cancel_active().await;
+            RunOutcome::TimedOut
+        }
+    };
+    Ok(run)
 }
 
 impl QueryService {
@@ -100,114 +190,62 @@ impl QueryService {
             let mut stmt_opts = options.clone();
             stmt_opts.job_id = Uuid::new_v4();
             stmt_opts.generation = generation;
-
-            let (tx, mut rx) = mpsc::channel(4);
-            let sess = session.clone();
-            let sql_clone = stmt_sql.clone();
-            let timeout = std::time::Duration::from_secs(stmt_opts.timeout_secs.clamp(5, 3600));
-
-            let exec_handle = tokio::spawn(async move {
-                tokio::time::timeout(timeout, sess.execute_stream(&sql_clone, &[], stmt_opts, tx))
-                    .await
-            });
-
-            let mut columns = Vec::new();
-            let mut rows = Vec::new();
-            let mut affected = None;
-            let mut stmt_status = QueryStatus::Completed;
-
-            while let Some(ev) = rx.recv().await {
-                match ev {
-                    QueryEvent::Columns { columns: cols, .. } => columns = cols,
-                    QueryEvent::Batch { batch, .. } => rows.extend(batch.rows),
-                    QueryEvent::Notice { message, .. } => warnings.push(message),
-                    QueryEvent::ResultEnd { affected_rows, .. } => affected = affected_rows,
-                    QueryEvent::Cancelled { .. } => stmt_status = QueryStatus::Cancelled,
-                    QueryEvent::Failed { error, .. } => {
-                        stmt_status = QueryStatus::Failed;
-                        final_err = Some(error);
-                    }
-                    QueryEvent::ConnectionLost { error, .. } => {
-                        stmt_status = QueryStatus::Failed;
-                        final_err = Some(error);
-                    }
-                    QueryEvent::Started { .. } | QueryEvent::Completed { .. } => {}
-                }
+            let run = run_statement(session, stmt_sql, &[], stmt_opts).await?;
+            warnings.extend(run.notices);
+            if let Some(err) = run.event_error {
+                final_err = Some(err);
             }
-
-            let joined = exec_handle.await.map_err(|e| {
-                AppError::new(
-                    ErrorCategory::DbError,
-                    format!("Query worker panicked: {e}"),
-                )
-            })?;
-
-            match joined {
-                Ok(Ok(metrics)) => {
+            match run.outcome {
+                RunOutcome::Done(metrics) => {
+                    let mut stmt_status = run.event_status;
                     total_elapsed_ms += metrics.elapsed_ms;
                     total_rows += metrics.rows_received;
-                    last_affected = metrics.affected_rows.or(affected);
+                    last_affected = metrics.affected_rows.or(run.affected);
                     preview_capped |= metrics.preview_capped;
                     warnings.extend(metrics.warnings);
                     if metrics.preview_capped {
                         stmt_status = QueryStatus::PartialCapReached;
                     }
                     all_sets.push(QueryResultSet {
-                        columns,
-                        rows,
+                        columns: run.columns,
+                        rows: run.rows,
                         affected_rows: last_affected,
                     });
                     final_status = stmt_status;
                 }
-                Ok(Err(err)) => {
+                RunOutcome::Failed(err) => {
                     final_status = if err.category == ErrorCategory::Cancelled {
                         QueryStatus::Cancelled
                     } else {
                         QueryStatus::Failed
                     };
-                    if !columns.is_empty() || !rows.is_empty() {
+                    if !run.columns.is_empty() || !run.rows.is_empty() {
                         all_sets.push(QueryResultSet {
-                            columns,
-                            rows,
+                            columns: run.columns,
+                            rows: run.rows,
                             affected_rows: None,
                         });
                     }
                     final_err = Some(err);
                     break;
                 }
-                Err(_) => {
-                    let _ = session.cancel_active().await;
+                RunOutcome::TimedOut => {
                     final_status = QueryStatus::Failed;
-                    final_err = Some(AppError::new(
-                        ErrorCategory::Timeout,
-                        format!("Query exceeded timeout of {}s", options.timeout_secs),
-                    ));
+                    final_err = Some(timeout_error(options.timeout_secs));
                     break;
                 }
             }
         }
 
         // Record query history honoring per-profile privacy policy (Production omits SQL text by default)
-        let joined_sql = statements.join(";\n");
-        let entry = QueryHistoryEntry {
-            id: Uuid::new_v4(),
-            profile_id: profile.id,
-            profile_name: profile.name.clone(),
-            executed_at: Utc::now(),
-            duration_ms: total_elapsed_ms,
-            status: final_status,
-            rows_affected_or_returned: last_affected.or(Some(total_rows as u64)),
-            statement_hash: statement_hash(&joined_sql),
-            sql_text: if profile.history_save_sql {
-                Some(joined_sql)
-            } else {
-                None
-            },
-            favourite: false,
-            source: options.source,
-            access: Some(classify_statements(&statements)),
-        };
-        let _ = self.repo.record_history(&entry);
+        self.record(
+            profile,
+            &statements,
+            final_status,
+            total_elapsed_ms,
+            last_affected.or(Some(total_rows as u64)),
+            options.source,
+        );
 
         Ok(QueryExecutionResult {
             job_id: options.job_id,
@@ -222,6 +260,121 @@ impl QueryService {
             },
             error: final_err,
         })
+    }
+
+    /// Runs one read-only, parameterised statement, as Record trace plans them. Refuses
+    /// anything that is not a single statement the conservative classifier proves read-only;
+    /// the session's own read-only enforcement still applies on top. Recorded in Activity
+    /// under `options.source`, honouring the profile's SQL text policy.
+    pub async fn execute_read(
+        &self,
+        profile: &ConnectionProfile,
+        session: &Arc<dyn DatabaseSession>,
+        generation: u64,
+        sql: &str,
+        params: &[TypedValue],
+        options: ExecuteOptions,
+    ) -> AppResult<QueryExecutionResult> {
+        let statements: Vec<String> = split_statements(profile.engine, sql)
+            .into_iter()
+            .map(|s| s.text)
+            .collect();
+        if statements.len() != 1 || classify_statements(&statements) != QueryAccess::Read {
+            return Err(AppError::permission_denied(
+                "Only a single read-only statement can run here.",
+            ));
+        }
+        let mut stmt_opts = options.clone();
+        stmt_opts.job_id = Uuid::new_v4();
+        stmt_opts.generation = generation;
+        let run = run_statement(session, &statements[0], params, stmt_opts).await?;
+        let mut warnings = run.notices;
+        let (status, metrics, error, result_sets) = match run.outcome {
+            RunOutcome::Done(metrics) => {
+                let status = if metrics.preview_capped {
+                    QueryStatus::PartialCapReached
+                } else {
+                    run.event_status
+                };
+                warnings.extend(metrics.warnings.iter().cloned());
+                let sets = vec![QueryResultSet {
+                    columns: run.columns,
+                    rows: run.rows,
+                    affected_rows: None,
+                }];
+                (status, Some(metrics), run.event_error, sets)
+            }
+            RunOutcome::Failed(err) => {
+                let status = if err.category == ErrorCategory::Cancelled {
+                    QueryStatus::Cancelled
+                } else {
+                    QueryStatus::Failed
+                };
+                (status, None, Some(err), Vec::new())
+            }
+            RunOutcome::TimedOut => (
+                QueryStatus::Failed,
+                None,
+                Some(timeout_error(options.timeout_secs)),
+                Vec::new(),
+            ),
+        };
+        let metrics = metrics.unwrap_or(QueryMetrics {
+            elapsed_ms: 0,
+            rows_received: 0,
+            affected_rows: None,
+            preview_capped: false,
+            warnings: Vec::new(),
+        });
+        self.record(
+            profile,
+            &statements,
+            status,
+            metrics.elapsed_ms,
+            Some(metrics.rows_received as u64),
+            options.source,
+        );
+        Ok(QueryExecutionResult {
+            job_id: options.job_id,
+            status,
+            result_sets,
+            metrics: QueryMetrics {
+                warnings,
+                ..metrics
+            },
+            error,
+        })
+    }
+
+    fn record(
+        &self,
+        profile: &ConnectionProfile,
+        statements: &[String],
+        status: QueryStatus,
+        duration_ms: u64,
+        rows: Option<u64>,
+        source: Option<ds_domain::QuerySource>,
+    ) {
+        let joined_sql = statements.join(";\n");
+        let entry = QueryHistoryEntry {
+            id: Uuid::new_v4(),
+            profile_id: profile.id,
+            profile_name: profile.name.clone(),
+            executed_at: Utc::now(),
+            duration_ms,
+            status,
+            rows_affected_or_returned: rows,
+            statement_hash: statement_hash(&joined_sql),
+            sql_text: if profile.history_save_sql {
+                Some(joined_sql)
+            } else {
+                None
+            },
+            favourite: false,
+            source,
+            access: Some(classify_statements(statements)),
+        };
+        let _ = self.repo.record_history(&entry);
     }
 
     /// Generates an EXPLAIN query safely (blocks EXPLAIN ANALYZE on Production profiles).

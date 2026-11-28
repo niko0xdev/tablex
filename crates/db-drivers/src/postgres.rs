@@ -21,6 +21,7 @@ use ds_domain::{
 use ds_transport::build_rustls_client_config;
 use futures::StreamExt;
 use rust_decimal::Decimal;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
@@ -185,6 +186,7 @@ impl DatabaseDriver for PostgresDriver {
             readonly_enforcement,
             tls_policy: profile.tls_policy.clone(),
             tx_state: Mutex::new(TransactionState::Idle),
+            statement_timeout_secs: AtomicU64::new(0),
         }))
     }
 }
@@ -195,6 +197,37 @@ pub struct PostgresSession {
     readonly_enforcement: ReadOnlyEnforcement,
     tls_policy: ds_domain::TlsPolicy,
     tx_state: Mutex<TransactionState>,
+    /// Server `statement_timeout` last set outside a transaction, in seconds (0 = unknown).
+    statement_timeout_secs: AtomicU64,
+}
+
+impl PostgresSession {
+    /// Sets the server-side statement timeout for the next statement. Outside a transaction
+    /// the value persists, so it is only sent when it changes; inside one it is sent every
+    /// time, because a rollback restores the previous value. Failure (for example in an
+    /// aborted transaction) is ignored: the engine's own timeout and cancel still apply.
+    async fn apply_statement_timeout(&self, timeout_secs: u64) {
+        let Some(sql) = crate::statement_timeout_sql(EngineKind::Postgres, timeout_secs) else {
+            return;
+        };
+        let secs = timeout_secs.clamp(5, 3600);
+        let idle = self.transaction_state() == TransactionState::Idle;
+        if idle && self.statement_timeout_secs.load(Ordering::Relaxed) == secs {
+            return;
+        }
+        match self.client.batch_execute(&sql).await {
+            Ok(()) => self
+                .statement_timeout_secs
+                .store(if idle { secs } else { 0 }, Ordering::Relaxed),
+            Err(e) => {
+                self.statement_timeout_secs.store(0, Ordering::Relaxed);
+                tracing::debug!(
+                    "PostgreSQL statement_timeout not applied: {}",
+                    redact(&e.to_string())
+                );
+            }
+        }
+    }
 }
 
 fn to_pg_params(params: &[TypedValue]) -> Vec<Box<dyn ToSql + Sync + Send>> {
@@ -362,6 +395,7 @@ impl DatabaseSession for PostgresSession {
             .await;
         seq += 1;
 
+        self.apply_statement_timeout(options.timeout_secs).await;
         let stmt = match self.client.prepare(sql).await {
             Ok(s) => s,
             Err(e) => {

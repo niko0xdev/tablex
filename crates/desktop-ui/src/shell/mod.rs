@@ -57,6 +57,7 @@ pub mod preview;
 mod preview_data;
 mod schema;
 mod settings;
+mod trace;
 
 use crate::state::{
     AppRoute, AppViewModel, ConnectionWizardDraft, ModalKind, OpenWorkspaceTab,
@@ -417,6 +418,7 @@ impl Render for StudioShell {
                         .child(self.render_workspace_center(t, cx)),
                 )
                 .into_any_element(),
+            AppRoute::Trace => self.render_trace(t, cx).into_any_element(),
             AppRoute::CloudAccounts => self.render_cloud_accounts(t, cx).into_any_element(),
             AppRoute::QueryHistory => self.render_history(t, cx).into_any_element(),
             AppRoute::Settings => self.render_settings(t, cx).into_any_element(),

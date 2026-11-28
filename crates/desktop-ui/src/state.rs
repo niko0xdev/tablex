@@ -21,6 +21,8 @@ pub enum AppRoute {
     Ask,
     /// Data, SQL, and structure canvases (tabs) with the schema explorer.
     Workspace,
+    /// Record lookup and foreign-key relation trace.
+    Trace,
     /// Connection profiles and cloud accounts.
     CloudAccounts,
     /// Query history.
@@ -748,6 +750,52 @@ pub struct AppViewModel {
     pub palette_selected_query: String,
     /// Saved SQL drafts, loaded when the palette opens (never read during rendering).
     pub palette_drafts: Vec<ds_domain::WorkspaceTab>,
+    /// Record trace state per connection profile.
+    pub trace_by_profile: HashMap<Uuid, TraceState>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum TraceLookupPhase {
+    #[default]
+    Idle,
+    Searching,
+    Done,
+    Failed(String),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum TraceSideTab {
+    #[default]
+    Timeline,
+    RowDetails,
+    Reads,
+}
+
+#[derive(Debug, Clone)]
+pub struct TraceLookupMatch {
+    pub candidate: ds_investigate::LookupCandidate,
+    pub rows: Vec<ds_investigate::TraceRow>,
+    pub more: bool,
+    pub elapsed_ms: u64,
+    pub sql: String,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct TraceState {
+    pub probe: String,
+    pub tables: Vec<TableMeta>,
+    pub relations: Vec<ds_investigate::Relation>,
+    pub phase: TraceLookupPhase,
+    pub searched_columns: usize,
+    pub matches: Vec<TraceLookupMatch>,
+    pub lookup_log: Vec<ds_investigate::QueryLogEntry>,
+    pub trace: Option<ds_investigate::Trace>,
+    pub selected_node: Option<usize>,
+    pub side_tab: TraceSideTab,
+    pub generation: u64,
+    pub lookup_seq: u64,
+    pub trace_seq: u64,
 }
 
 #[cfg(test)]

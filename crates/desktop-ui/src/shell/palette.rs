@@ -28,6 +28,7 @@ enum PaletteCommand {
     NewConnection,
     OpenSqlEditor,
     DataAndSql,
+    RecordTrace,
     Connections,
     Activity,
     Settings,
@@ -35,11 +36,12 @@ enum PaletteCommand {
 }
 
 impl PaletteCommand {
-    const ALL: [Self; 8] = [
+    const ALL: [Self; 9] = [
         Self::NewThread,
         Self::NewConnection,
         Self::OpenSqlEditor,
         Self::DataAndSql,
+        Self::RecordTrace,
         Self::Connections,
         Self::Activity,
         Self::Settings,
@@ -52,6 +54,7 @@ impl PaletteCommand {
             Self::NewConnection => "New connection",
             Self::OpenSqlEditor => "Open SQL editor",
             Self::DataAndSql => "Go to Data & SQL",
+            Self::RecordTrace => "Open Record trace",
             Self::Connections => "Go to Connections",
             Self::Activity => "Go to Activity",
             Self::Settings => "Open Settings",
@@ -65,6 +68,7 @@ impl PaletteCommand {
             Self::NewConnection => IconName::Plus,
             Self::OpenSqlEditor => IconName::SquareTerminal,
             Self::DataAndSql => IconName::Table2,
+            Self::RecordTrace => IconName::GitBranch,
             Self::Connections => IconName::Database,
             Self::Activity => IconName::Activity,
             Self::Settings => IconName::Settings2,
@@ -421,6 +425,10 @@ impl StudioShell {
                 }
                 PaletteCommand::DataAndSql => {
                     self.vm.route = Some(AppRoute::Workspace);
+                    cx.notify();
+                }
+                PaletteCommand::RecordTrace => {
+                    self.vm.route = Some(AppRoute::Trace);
                     cx.notify();
                 }
                 PaletteCommand::Connections => {

@@ -140,6 +140,23 @@ Gates on 29/11/2026: `cargo fmt --all -- --check` → PASS; `cargo clippy --work
 
 Gates: `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets --all-features -- -D warnings`, and `cargo test --workspace` → **PASS**. The preview example renders 76 scenarios.
 
+### Record trace (Phase 1) (29/11/2026)
+
+Branch `feat/db-investigation-phase1`.
+
+| Area | What changed | Evidence |
+|---|---|---|
+| `ds-investigate` crate | Pure planning/formatting logic for Record trace (`lookup`, `relations`, `trace`, `timeline`, `evidence`, `sql`): parses ticket probes, ranks indexed/key lookup candidates (indexed-only on Production), plans bounded parameterised `SELECT`s, walks parent/child foreign keys with cycle reuse & depth limit, orders timestamps chronologically, and renders secret-redacted Markdown evidence. | `cargo test -p ds-investigate` (29 passed, 0 failed) |
+| Engine & drivers | Server-side query timeouts in Postgres/MySQL drivers and `QueryService::execute_read` for single-statement parameterised read-only execution recorded in Activity under `QuerySource::Trace`. | `ds-db-drivers` & `ds-engine` unit tests |
+| Desktop UI | Wired `AppRoute::Trace`, connection rail item (`Record trace`), `⌘K` palette entry, Activity `QuerySource::Trace` chip, and `crates/desktop-ui/src/shell/trace.rs` (lookup search, candidate matches, expandable trace tree, Timeline / Row details / Reads inspector, and Copy evidence Markdown). | Quality gates below |
+
+Gates on `feat/db-investigation-phase1`:
+
+1. `cargo fmt --all -- --check` → **PASS** (exit 0)
+2. `cargo clippy --workspace --all-targets -- -D warnings` → **PASS** (exit 0)
+3. `cargo clippy -p ds-desktop-ui --features preview --all-targets -- -D warnings` → **PASS** (exit 0)
+4. `cargo test --workspace` → **PASS** (186 passed, 0 failed, 2 ignored live tests)
+
 ## Remaining External / Environment-Dependent Gates
 
 - **AC04 / AC05 / AC06 live cloud tests**: Require dedicated least-privilege AWS, GCP, and Azure test environments (no production credentials were used or fabricated).

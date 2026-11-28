@@ -129,6 +129,8 @@ pub enum QuerySource {
     User,
     /// A plan step proposed by a local agent and run by the app.
     Agent(AgentKind),
+    /// A bounded read planned by Record trace (lookup or a followed relation).
+    Trace,
 }
 
 impl QuerySource {
@@ -137,6 +139,7 @@ impl QuerySource {
         match self {
             Self::User => "You",
             Self::Agent(kind) => kind.label(),
+            Self::Trace => "Record trace",
         }
     }
 
@@ -178,7 +181,11 @@ mod tests {
 
     #[test]
     fn query_sources_round_trip_and_label() {
-        for source in [QuerySource::User, QuerySource::Agent(AgentKind::CodexCli)] {
+        for source in [
+            QuerySource::User,
+            QuerySource::Agent(AgentKind::CodexCli),
+            QuerySource::Trace,
+        ] {
             let json = serde_json::to_string(&source).unwrap();
             assert_eq!(serde_json::from_str::<QuerySource>(&json).unwrap(), source);
         }
@@ -188,6 +195,12 @@ mod tests {
             "Claude Code"
         );
         assert!(QuerySource::Agent(AgentKind::OpenCode).is_agent());
+        assert!(!QuerySource::Trace.is_agent());
+        assert_eq!(QuerySource::Trace.label(), "Record trace");
+        assert_eq!(
+            serde_json::to_string(&QuerySource::Trace).unwrap(),
+            r#"{"kind":"trace"}"#
+        );
         assert_eq!(
             serde_json::to_string(&QueryAccess::Write).unwrap(),
             "\"write\""

@@ -1774,6 +1774,7 @@ dependencies = [
  "ds-diagnostics",
  "ds-domain",
  "ds-engine",
+ "ds-investigate",
  "ds-local-storage",
  "gpui-kit",
  "rfd",
@@ -1834,6 +1835,16 @@ dependencies = [
  "tempfile",
  "tokio",
  "tracing",
+ "uuid",
+]
+
+[[package]]
+name = "ds-investigate"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "ds-db-core",
+ "ds-domain",
  "uuid",
 ]
 

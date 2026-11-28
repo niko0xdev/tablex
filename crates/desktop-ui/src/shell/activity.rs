@@ -141,12 +141,12 @@ fn ask_about_question(entry: &QueryHistoryEntry) -> Option<String> {
     })
 }
 
-/// Small source chip: a person for you, sparkles for an agent, always with its name.
+/// Small source chip: a person for you, sparkles for an agent, branch for Record trace, always with its name.
 fn source_chip(t: &AstryxTokens, source: QuerySource) -> Div {
-    let (bg, fg, icon) = if source.is_agent() {
-        (t.accent_secondary_bg, t.accent_secondary, IconName::Sparkle)
-    } else {
-        (t.surface_raised, t.text_secondary, IconName::User)
+    let (bg, fg, icon) = match source {
+        QuerySource::Agent(_) => (t.accent_secondary_bg, t.accent_secondary, IconName::Sparkle),
+        QuerySource::Trace => (t.info_bg, t.info, IconName::GitBranch),
+        QuerySource::User => (t.surface_raised, t.text_secondary, IconName::User),
     };
     div()
         .flex_shrink_0()
