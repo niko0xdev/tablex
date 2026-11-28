@@ -318,8 +318,20 @@ impl StudioShell {
             return;
         }
         let sql = self.sql_input.read(cx).value().to_string();
-        if !bypass_confirm && let Some(warn) = analyze_destructive_sql(&sql) {
-            self.vm.pending_destructive_confirm = Some(warn.reason);
+        let engine = self
+            .vm
+            .profiles
+            .iter()
+            .find(|p| p.id == tab.profile_id)
+            .map(|p| p.engine);
+        // MySQL and MariaDB commit DDL implicitly, so DDL there always asks first and says so.
+        let ddl_note = engine.and_then(|e| super::schema::ddl_run_note(e, &sql));
+        let confirm = match (analyze_destructive_sql(&sql).map(|w| w.reason), ddl_note) {
+            (Some(reason), Some(note)) => Some(format!("{reason} {note}")),
+            (reason, note) => reason.or(note),
+        };
+        if !bypass_confirm && let Some(reason) = confirm {
+            self.vm.pending_destructive_confirm = Some(reason);
             cx.notify();
             return;
         }
