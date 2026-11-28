@@ -2,7 +2,9 @@
 //! connection card), and soft toast notifications.
 
 use super::*;
-use ds_design_system::{icon_button_base, icon_button_sized, monogram_tinted, type_scale};
+use ds_design_system::{
+    engine_badge, icon_button_base, icon_button_sized, monogram_tinted, type_scale,
+};
 
 impl StudioShell {
     pub(super) fn render_title_bar(
@@ -328,52 +330,61 @@ impl StudioShell {
                 div()
                     .id("sidebar-conn")
                     .flex()
-                    .flex_col()
-                    .gap(px(2.0))
+                    .items_center()
+                    .gap(px(10.0))
                     .px(px(12.0))
                     .py(px(10.0))
                     .rounded(px(radii::CONTAINER))
                     .bg(t.surface)
                     .shadow(t.shadow_low())
                     .cursor_pointer()
+                    .child(engine_badge(t, p.engine, 32.0))
                     .child(
                         div()
+                            .flex_1()
+                            .min_w_0()
                             .flex()
-                            .items_center()
-                            .gap(px(8.0))
+                            .flex_col()
+                            .gap(px(2.0))
                             .child(
                                 div()
-                                    .flex_shrink_0()
-                                    .size(px(8.0))
-                                    .rounded_full()
-                                    .when(connected, |el| el.bg(t.success))
-                                    .when(!connected, |el| {
-                                        el.border_1().border_color(t.text_muted)
-                                    }),
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(8.0))
+                                    .child(
+                                        div()
+                                            .flex_shrink_0()
+                                            .size(px(8.0))
+                                            .rounded_full()
+                                            .when(connected, |el| el.bg(t.success))
+                                            .when(!connected, |el| {
+                                                el.border_1().border_color(t.text_muted)
+                                            }),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .overflow_hidden()
+                                            .whitespace_nowrap()
+                                            .text_ellipsis()
+                                            .text_size(px(type_scale::BODY))
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(t.text_primary)
+                                            .child(p.name.clone()),
+                                    )
+                                    .child(env_badge(t, p.environment)),
                             )
                             .child(
                                 div()
-                                    .flex_1()
-                                    .min_w_0()
+                                    .pl(px(16.0))
+                                    .text_size(px(type_scale::SMALL))
+                                    .text_color(t.text_secondary)
                                     .overflow_hidden()
                                     .whitespace_nowrap()
                                     .text_ellipsis()
-                                    .text_size(px(type_scale::BODY))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(t.text_primary)
-                                    .child(p.name.clone()),
-                            )
-                            .child(env_badge(t, p.environment)),
-                    )
-                    .child(
-                        div()
-                            .pl(px(16.0))
-                            .text_size(px(type_scale::SMALL))
-                            .text_color(t.text_secondary)
-                            .overflow_hidden()
-                            .whitespace_nowrap()
-                            .text_ellipsis()
-                            .child(detail),
+                                    .child(detail),
+                            ),
                     )
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if this.vm.active_profile_ids.contains(&pid) {

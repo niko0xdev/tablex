@@ -7,7 +7,9 @@
 use super::*;
 use crate::state::{AgentThread, RowEstimate, StepStatus, ThreadTurn, TurnStatus};
 use ds_agent::{StepAccess, StepPolicy, effective_mode};
-use ds_design_system::{icon_button_sized, monogram_tinted, type_scale};
+use ds_design_system::{
+    engine_badge, engine_glyph, icon_button_sized, monogram_tinted, type_scale,
+};
 use ds_domain::{AgentMode, Environment};
 use gpui_kit::{Animation, AnimationExt as _, ElementId, Transformation, percentage};
 
@@ -620,7 +622,10 @@ impl StudioShell {
                 .text_size(px(type_scale::BODY))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(t.text_primary)
-                .child(lucide(IconName::Database, 14.0, t.text_primary))
+                .child(match profile.as_ref() {
+                    Some(p) => engine_glyph(t, p.engine, 15.0).into_any_element(),
+                    None => lucide(IconName::Database, 14.0, t.text_primary).into_any_element(),
+                })
                 .child(
                     profile
                         .as_ref()
@@ -1054,6 +1059,7 @@ impl StudioShell {
                             .when(connected, |el| el.bg(t.success))
                             .when(!connected, |el| el.border_1().border_color(t.text_muted)),
                     )
+                    .child(engine_badge(t, p.engine, 28.0))
                     .child(
                         div()
                             .flex_1()
@@ -1171,7 +1177,12 @@ impl StudioShell {
                             .child(thread.title.clone()),
                     )
                     .when_some(profile, |el, p| {
-                        el.child(env_pill(t, p.environment, Some(p.name.clone()), 22.0))
+                        el.child(engine_glyph(t, p.engine, 16.0)).child(env_pill(
+                            t,
+                            p.environment,
+                            Some(p.name.clone()),
+                            22.0,
+                        ))
                     })
                     .child(div().flex_1())
                     .child(
@@ -1954,7 +1965,7 @@ impl StudioShell {
                         .py(px(10.0))
                         .rounded(px(radii::CONTAINER))
                         .bg(t.sunken)
-                        .child(lucide(IconName::Database, 16.0, t.text_secondary))
+                        .child(engine_badge(t, p.engine, 24.0))
                         .child(
                             div()
                                 .flex_shrink_0()

@@ -11,13 +11,13 @@ use crate::state::{
     TurnStatus, WriteOutcome,
 };
 use ds_agent::{AgentPlan, DetectedAgent, PlanStep, SignInState, StepPolicy};
+use ds_design_system::StudioAssets;
 use ds_domain::{
     AgentKind, AgentMode, ColumnMeta, ConnectionProfile, EngineKind, Environment, HelperStatus,
     NamespaceMeta, QueryHistoryEntry, QueryMetrics, QueryStatus, Row, SchemaObject,
     SchemaObjectKind, ThemeMode, TypedValue,
 };
 use ds_engine::{AppServices, QueryExecutionResult, query::QueryResultSet};
-use gpui_kit::assets::AllAssets;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{
     AppContext as _, Bounds, HeadlessAppContext, Window, WindowBounds, WindowOptions, px, size,
@@ -46,7 +46,7 @@ pub fn capture_previews(
     std::fs::create_dir_all(out_dir).map_err(|e| e.to_string())?;
     let mut cx = HeadlessAppContext::with_platform(
         gpui_kit::platform::current_platform(true).text_system(),
-        Arc::new(AllAssets),
+        Arc::new(StudioAssets),
         gpui_kit::platform::current_headless_renderer,
     );
     cx.update(gpui_kit::init);
