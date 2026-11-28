@@ -1173,14 +1173,14 @@ impl StudioShell {
                     .child(
                         div()
                             .flex()
-                            .items_center()
-                            .justify_between()
-                            .gap(px(10.0))
+                            .flex_col()
+                            .gap(px(8.0))
                             .child(
                                 div()
                                     .flex()
                                     .items_center()
                                     .gap(px(8.0))
+                                    .min_w_0()
                                     .child(
                                         div()
                                             .text_size(px(type_scale::LABEL))
@@ -1193,18 +1193,22 @@ impl StudioShell {
                                         div()
                                             .text_size(px(type_scale::SMALL))
                                             .text_color(t.text_secondary)
+                                            .min_w_0()
+                                            .overflow_hidden()
+                                            .whitespace_nowrap()
+                                            .text_ellipsis()
                                             .child("Staged locally, not committed. Parameterised SQL below."),
                                     ),
                             )
                             .child(
                                 div()
                                     .flex()
-                                    .flex_shrink_0()
                                     .items_center()
                                     .gap(px(6.0))
                                     .child(
                                         div()
-                                            .mr(px(4.0))
+                                            .flex_1()
+                                            .min_w_0()
                                             .text_size(px(type_scale::CAPTION))
                                             .text_color(t.text_secondary)
                                             .child(SAVE_IS_NOT_COMMIT),

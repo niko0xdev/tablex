@@ -307,7 +307,7 @@ impl StudioShell {
                 SemanticTone::Warning,
                 format!("△ {}", ddl_commit_title(engine)),
                 DDL_COMMIT_BODY,
-                Some("What to do: commit data changes first, then run each schema change as its own reviewed step.".to_string()),
+                Some("Commit data changes first, then run each schema change as its own reviewed step.".to_string()),
             ));
         } else if let Some(ref warn) = meta.ddl_warning {
             content = content.child(state_banner(

@@ -488,7 +488,7 @@ impl StudioShell {
                 SemanticTone::Warning,
                 "✕ Some resources could not be listed",
                 warn.clone(),
-                Some("What to do: ask your cloud administrator for list permissions for this role, or choose Enter a resource ID instead.".to_string()),
+                Some("Ask your cloud administrator for list permissions for this role, or choose Enter a resource ID instead.".to_string()),
             ));
         }
 

@@ -20,7 +20,7 @@ use std::collections::{HashMap, HashSet};
 /// Page-local state for confirmations and in-flight cloud checks, shared with the cloud dialog.
 #[derive(Default, Clone)]
 pub(super) struct ConnectionsUi {
-    confirm_delete: Option<Uuid>,
+    pub(super) confirm_delete: Option<Uuid>,
     confirm_unlink: Option<Uuid>,
     pub(super) verifying: HashSet<Uuid>,
     /// Accounts whose CLI sign-in has expired: `(message, remediation)`.
@@ -181,7 +181,7 @@ pub(super) fn expired_sign_in_banner(
                 .line_height(px(18.0))
                 .text_color(t.warning)
                 .child(format!(
-                    "{} has ended. Verify and Discover are paused until you sign in again. Sign in again in Terminal with this command, then choose Verify:",
+                    "{} has ended, so Discover is paused. Sign in again in Terminal with this command, then choose Verify:",
                     expired_subject(acc)
                 )),
         )
