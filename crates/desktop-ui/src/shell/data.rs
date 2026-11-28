@@ -167,6 +167,9 @@ pub(super) fn grid_value(t: &AstryxTokens, v: &TypedValue) -> Div {
 
 /// Soft button with an optional leading icon and a trailing shortcut hint, following the
 /// `soft_button` tones. Callers add `.id()` and, when enabled, `.on_click()`.
+/// Shown beside the commit actions: the draft shortcut never writes to the database.
+const SAVE_IS_NOT_COMMIT: &str = "⌘S saves drafts only – it never commits.";
+
 pub(super) fn action_button(
     t: &AstryxTokens,
     tone: ButtonTone,
@@ -1199,6 +1202,13 @@ impl StudioShell {
                                     .flex_shrink_0()
                                     .items_center()
                                     .gap(px(6.0))
+                                    .child(
+                                        div()
+                                            .mr(px(4.0))
+                                            .text_size(px(type_scale::CAPTION))
+                                            .text_color(t.text_secondary)
+                                            .child(SAVE_IS_NOT_COMMIT),
+                                    )
                                     .child(
                                         action_button(t, ButtonTone::Ghost, Some(IconName::Undo2), "Undo last", None, false)
                                             .id("pending-undo")
