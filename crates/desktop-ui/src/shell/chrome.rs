@@ -65,9 +65,8 @@ impl StudioShell {
                                 .child("Search, jump, or ask the agent"),
                         )
                         .child(keycap(t, "⌘K"))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.vm.show_command_palette = !this.vm.show_command_palette;
-                            cx.notify();
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.toggle_command_palette(window, cx);
                         })),
                 )
                 .child(div().flex_1())

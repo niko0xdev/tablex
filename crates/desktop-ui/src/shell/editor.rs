@@ -6,7 +6,9 @@ use super::data::{
     grid_value, grid_width, is_numeric,
 };
 use super::*;
-use ds_design_system::{ButtonTone, type_scale};
+use crate::state::EditorFixState;
+use ds_agent::DiffKind;
+use ds_design_system::{ButtonTone, monogram, type_scale};
 use ds_domain::QueryStatus;
 
 impl StudioShell {
@@ -361,7 +363,10 @@ impl StudioShell {
                                 .text_color(t.danger)
                                 .child(format!("What to do: {r}"))
                         }));
+                    let fix_state = self.vm.ask.editor_fixes.get(&tab.id).cloned();
+                    let asking = matches!(fix_state, Some(EditorFixState::Asking { .. }));
                     if let Some(label) = agent_label {
+                        let fix_message = fix_message.clone();
                         card = card.child(
                             div().flex().pt(px(2.0)).child(
                                 action_button(
@@ -370,19 +375,31 @@ impl StudioShell {
                                     Some(IconName::Sparkles),
                                     format!("Fix with {label}"),
                                     None,
-                                    false,
+                                    asking,
                                 )
                                 .id("sql-fix-with-agent")
-                                .on_click(cx.listener(
-                                    move |this, _, window, cx| {
+                                .when(!asking, |el| {
+                                    el.on_click(cx.listener(move |this, _, _, cx| {
                                         let sql = this.sql_input.read(cx).value().to_string();
-                                        this.ask_agent_to_fix(sql, fix_message.clone(), window, cx);
-                                    },
-                                )),
+                                        this.ask_agent_to_fix(sql, fix_message.clone(), cx);
+                                    }))
+                                }),
                             ),
                         );
                     }
-                    results = results.child(div().flex_shrink_0().p(px(12.0)).child(card));
+                    let fix_card = fix_state.map(|state| {
+                        self.render_fix_card(t, tab.id, state, fix_message.clone(), cx)
+                    });
+                    results = results.child(
+                        div()
+                            .flex_shrink_0()
+                            .flex()
+                            .flex_col()
+                            .gap(px(10.0))
+                            .p(px(12.0))
+                            .child(card)
+                            .children(fix_card),
+                    );
                 }
 
                 match res.result_sets.first() {
@@ -562,6 +579,262 @@ impl StudioShell {
         container.child(results)
     }
 }
+
+impl StudioShell {
+    /// The inline "Fix with agent" card under the error banner.
+    fn render_fix_card(
+        &self,
+        t: &AstryxTokens,
+        tab_id: Uuid,
+        state: EditorFixState,
+        fix_message: String,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let agent = match &state {
+            EditorFixState::Asking { agent, .. }
+            | EditorFixState::Ready { agent, .. }
+            | EditorFixState::Failed { agent, .. } => *agent,
+        };
+        let header = |title: String, trailing: Option<String>| {
+            div()
+                .flex()
+                .items_center()
+                .gap(px(8.0))
+                .child(monogram(t, agent.monogram(), 24.0))
+                .child(
+                    div()
+                        .text_size(px(type_scale::LABEL))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(t.text_primary)
+                        .child(title),
+                )
+                .child(
+                    div()
+                        .px(px(8.0))
+                        .py(px(1.0))
+                        .rounded_full()
+                        .bg(t.surface_raised)
+                        .text_size(px(type_scale::CAPTION))
+                        .text_color(t.text_secondary)
+                        .child("Schema only · no rows shared"),
+                )
+                .child(div().flex_1())
+                .children(trailing.map(|x| {
+                    div()
+                        .text_size(px(type_scale::CAPTION))
+                        .text_color(t.text_secondary)
+                        .child(x)
+                }))
+        };
+        let continue_link = {
+            let fix_message = fix_message.clone();
+            action_button(
+                t,
+                ButtonTone::Ghost,
+                Some(IconName::MessageSquare),
+                "Continue in a thread",
+                None,
+                false,
+            )
+            .id("sql-fix-thread")
+            .on_click(cx.listener(move |this, _, window, cx| {
+                let sql = this.sql_input.read(cx).value().to_string();
+                this.continue_fix_in_thread(sql, fix_message.clone(), window, cx);
+            }))
+        };
+        let dismiss = |label: &'static str| {
+            action_button(t, ButtonTone::Ghost, None, label, None, false)
+                .id("sql-fix-dismiss")
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.dismiss_editor_fix(tab_id, cx);
+                }))
+        };
+        let frame = div()
+            .flex()
+            .flex_col()
+            .gap(px(10.0))
+            .p(px(14.0))
+            .rounded(px(radii::CONTAINER))
+            .bg(t.surface)
+            .border_1()
+            .border_color(t.border)
+            .shadow(t.shadow_low());
+
+        match state {
+            EditorFixState::Asking { .. } => frame
+                .child(header(
+                    format!("{} is looking for a fix", agent.label()),
+                    None,
+                ))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.0))
+                        .text_size(px(type_scale::SMALL))
+                        .text_color(t.text_secondary)
+                        .child(super::ask::spinner("sql-fix-spin", 14.0, t.text_secondary))
+                        .child("Reading the error and the schema. Nothing runs."),
+                )
+                .child(div().flex().gap(px(6.0)).child(dismiss("Stop")))
+                .into_any_element(),
+            EditorFixState::Failed {
+                message,
+                remediation,
+                ..
+            } => frame
+                .child(header(
+                    format!("{} could not suggest a fix", agent.label()),
+                    None,
+                ))
+                .child(
+                    div()
+                        .text_size(px(type_scale::SMALL))
+                        .line_height(px(18.0))
+                        .text_color(t.text_primary)
+                        .child(message),
+                )
+                .children(remediation.map(|r| {
+                    div()
+                        .text_size(px(type_scale::SMALL))
+                        .text_color(t.text_secondary)
+                        .child(format!("What to do: {r}"))
+                }))
+                .child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .gap(px(6.0))
+                        .child(dismiss("Dismiss"))
+                        .child(continue_link),
+                )
+                .into_any_element(),
+            EditorFixState::Ready {
+                original,
+                fix,
+                asked_at,
+                ..
+            } => {
+                let changes = fix.changes(&original);
+                let shown = changes.len().min(FIX_DIFF_MAX_LINES);
+                let mut diff = div()
+                    .flex()
+                    .flex_col()
+                    .rounded(px(radii::ELEMENT))
+                    .border_1()
+                    .border_color(t.border_subtle)
+                    .overflow_hidden()
+                    .font_family(type_scale::MONO_FAMILY)
+                    .text_size(px(type_scale::CODE));
+                for line in changes.iter().take(shown) {
+                    let removed = line.kind == DiffKind::Removed;
+                    let (bg, fg, sign, label) = if removed {
+                        (t.danger_bg, t.danger, "\u{2212}", "Removed")
+                    } else {
+                        (t.success_bg, t.success, "+", "Added")
+                    };
+                    let number = line.old_line.or(line.new_line).unwrap_or(0);
+                    diff = diff.child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(8.0))
+                            .px(px(10.0))
+                            .py(px(3.0))
+                            .bg(bg)
+                            .child(
+                                div()
+                                    .w(px(28.0))
+                                    .text_color(t.text_secondary)
+                                    .child(number.to_string()),
+                            )
+                            .child(
+                                div()
+                                    .w(px(12.0))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(fg)
+                                    .child(sign),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .overflow_hidden()
+                                    .whitespace_nowrap()
+                                    .text_ellipsis()
+                                    .text_color(t.text_primary)
+                                    .child(if line.text.is_empty() {
+                                        format!("({label} blank line)")
+                                    } else {
+                                        line.text.clone()
+                                    }),
+                            ),
+                    );
+                }
+                let more = changes.len() - shown;
+                let tab_for_apply = tab_id;
+                frame
+                    .child(header(
+                        format!("{} suggests a fix", agent.label()),
+                        Some(asked_at.format("%H:%M UTC").to_string()),
+                    ))
+                    .child(
+                        div()
+                            .text_size(px(type_scale::SMALL + 0.5))
+                            .line_height(px(19.0))
+                            .text_color(t.text_primary)
+                            .child(fix.explanation.clone()),
+                    )
+                    .child(diff)
+                    .when(more > 0, |el| {
+                        el.child(
+                            div()
+                                .text_size(px(type_scale::CAPTION))
+                                .text_color(t.text_secondary)
+                                .child(format!(
+                                    "{more} more changed line{} not shown. Apply to see the full text in the editor.",
+                                    if more == 1 { "" } else { "s" }
+                                )),
+                        )
+                    })
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .items_center()
+                            .gap(px(6.0))
+                            .child(
+                                action_button(
+                                    t,
+                                    ButtonTone::Primary,
+                                    Some(IconName::Check),
+                                    "Apply to editor",
+                                    None,
+                                    false,
+                                )
+                                .id("sql-fix-apply")
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.apply_editor_fix(tab_for_apply, window, cx);
+                                })),
+                            )
+                            .child(dismiss("Dismiss"))
+                            .child(continue_link)
+                            .child(div().flex_1())
+                            .child(
+                                div()
+                                    .text_size(px(type_scale::CAPTION))
+                                    .text_color(t.text_secondary)
+                                    .child("Applying edits the editor only. Nothing runs until you press Run."),
+                            ),
+                    )
+                    .into_any_element()
+            }
+        }
+    }
+}
+
+/// Changed lines shown in the inline fix card before "N more" is used.
+const FIX_DIFF_MAX_LINES: usize = 14;
 
 /// Label and tone for a finished query.
 fn result_status(res: &ds_engine::QueryExecutionResult) -> (String, SemanticTone) {

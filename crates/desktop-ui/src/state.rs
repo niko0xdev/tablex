@@ -1,6 +1,6 @@
 //! Typed UI view-model state for Database Studio workspace, tabs, wizard, cloud accounts, and dialogs.
 
-use ds_agent::{AgentPlan, DetectedAgent, StepPolicy};
+use ds_agent::{AgentCancel, AgentPlan, DetectedAgent, EditorFix, StepPolicy};
 use ds_domain::{AgentKind, AgentMode};
 use ds_domain::{
     AppSettings, AuthMethod, CloudAccount, CloudIdentityInfo, CloudProvider, ConnectionProfile,
@@ -9,6 +9,8 @@ use ds_domain::{
     TransportPlan, TypedValue,
 };
 use ds_engine::{BrowsePage, PendingEditQueue, QueryExecutionResult};
+use gpui_kit::component::input::InputState;
+use gpui_kit::{Entity, Subscription};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use uuid::Uuid;
@@ -474,6 +476,8 @@ pub enum TurnStatus {
         message: String,
         remediation: Option<String>,
     },
+    /// The user stopped planning; the agent process was killed and nothing ran.
+    Stopped,
 }
 
 /// One question and the agent's plan for it.
@@ -487,6 +491,8 @@ pub struct ThreadTurn {
     pub steps: Vec<StepRun>,
     pub summary: Option<String>,
     pub summary_follow_ups: Vec<String>,
+    /// Tables in the schema context the agent is planning from, once it is known.
+    pub planning_tables: Option<usize>,
 }
 
 /// A conversation bound to one connection profile and one local agent.
@@ -532,6 +538,14 @@ pub struct AskState {
     pub active_thread_id: Option<Uuid>,
     pub show_agent_picker: bool,
     pub show_profile_picker: bool,
+    /// Stop handles for turns that are planning, by turn id.
+    pub planning_cancels: HashMap<Uuid, AgentCancel>,
+    /// Inline "Fix with agent" suggestions in SQL editor tabs, by tab id.
+    pub editor_fixes: HashMap<Uuid, EditorFixState>,
+    /// The open write review dialog.
+    pub review: Option<ReviewState>,
+    /// How each reviewed write ended, by (turn id, step index).
+    pub write_outcomes: HashMap<(Uuid, usize), WriteOutcome>,
 }
 
 impl AskState {
@@ -554,6 +568,147 @@ impl AskState {
             .and_then(|k| self.agent(k))
             .filter(|a| a.is_available())
             .or_else(|| self.agents.iter().find(|a| a.is_available()))
+    }
+}
+
+/// The agent's suggested fix for a failed SQL editor run.
+#[derive(Debug, Clone)]
+pub enum EditorFixState {
+    /// The agent is working on it; `cancel` stops it when the card is dismissed.
+    Asking {
+        agent: AgentKind,
+        cancel: AgentCancel,
+    },
+    /// A suggestion for the editor text the fix was asked for (`original`).
+    Ready {
+        agent: AgentKind,
+        original: String,
+        fix: EditorFix,
+        asked_at: chrono::DateTime<chrono::Utc>,
+    },
+    /// No usable suggestion.
+    Failed {
+        agent: AgentKind,
+        message: String,
+        remediation: Option<String>,
+    },
+}
+
+/// Row estimate shown in the review dialog. Never a guess: either the database planner's
+/// estimate or a plain "Not estimated" with the reason.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RowEstimate {
+    Pending,
+    Rows(u64),
+    NotEstimated(String),
+}
+
+/// How a reviewed write ended. Writes are never retried automatically.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WriteOutcome {
+    /// The statement failed inside a transaction that was then rolled back.
+    RolledBack { error: String },
+    /// The statement failed and rolling back also failed, so the state is unclear.
+    RollbackFailed {
+        error: String,
+        rollback_error: String,
+    },
+    /// The statement failed and did not run inside a transaction.
+    FailedWithoutTransaction { error: String, reason: String },
+    /// The statement ran but the commit was rejected.
+    CommitFailed { error: String },
+    /// The connection dropped during COMMIT: the outcome is unknown.
+    CommitUnknown { error: String },
+    /// Nothing ran (not connected, a transaction could not start, or another was open).
+    NotStarted { error: String },
+}
+
+impl WriteOutcome {
+    /// Headline for the review dialog and the step card.
+    pub fn title(&self) -> &'static str {
+        match self {
+            Self::RolledBack { .. } => "The change failed and was rolled back",
+            Self::RollbackFailed { .. } => "The change failed and the rollback failed too",
+            Self::FailedWithoutTransaction { .. } => "The change failed",
+            Self::CommitFailed { .. } => "The commit failed",
+            Self::CommitUnknown { .. } => "Outcome unknown",
+            Self::NotStarted { .. } => "The change did not start",
+        }
+    }
+
+    /// The database error, as reported.
+    pub fn error(&self) -> &str {
+        match self {
+            Self::RolledBack { error }
+            | Self::RollbackFailed { error, .. }
+            | Self::FailedWithoutTransaction { error, .. }
+            | Self::CommitFailed { error }
+            | Self::CommitUnknown { error }
+            | Self::NotStarted { error } => error,
+        }
+    }
+
+    /// What it means for the data, stated without guessing.
+    pub fn consequence(&self, target: &str) -> String {
+        match self {
+            Self::RolledBack { .. } => {
+                "Nothing was written: the transaction was rolled back. Writes are never retried automatically.".to_string()
+            }
+            Self::RollbackFailed { rollback_error, .. } => format!(
+                "Rolling back also failed ({rollback_error}), so Database Studio cannot tell what was kept. Reconnect and check {target} before trying again."
+            ),
+            Self::FailedWithoutTransaction { reason, .. } => format!(
+                "It did not run inside a transaction ({reason}), so check {target} for partial changes before trying again."
+            ),
+            Self::CommitFailed { .. } => format!(
+                "The database rejected the commit. Check {target} before trying again; writes are never retried automatically."
+            ),
+            Self::CommitUnknown { .. } => format!(
+                "The connection dropped while committing, so Database Studio cannot tell whether the change was saved. Reconnect and check {target} before trying again."
+            ),
+            Self::NotStarted { .. } => "Nothing ran on the database.".to_string(),
+        }
+    }
+
+    /// One line for the step card.
+    pub fn summary(&self, target: &str) -> String {
+        format!(
+            "{}: {} {}",
+            self.title(),
+            self.error(),
+            self.consequence(target)
+        )
+    }
+}
+
+/// State of the write review dialog (`ModalKind::ReviewStep`).
+pub struct ReviewState {
+    pub thread_id: Uuid,
+    pub turn_id: Uuid,
+    pub step: usize,
+    pub estimate: RowEstimate,
+    /// Where the user types the target name to confirm a destructive write.
+    pub confirm_input: Option<Entity<InputState>>,
+    /// True after "Review again": the last failure is acknowledged and the review starts over.
+    pub failure_acknowledged: bool,
+    pub _confirm_subscription: Option<Subscription>,
+}
+
+impl std::fmt::Debug for ReviewState {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ReviewState")
+            .field("thread_id", &self.thread_id)
+            .field("turn_id", &self.turn_id)
+            .field("step", &self.step)
+            .field("estimate", &self.estimate)
+            .field("failure_acknowledged", &self.failure_acknowledged)
+            .finish_non_exhaustive()
+    }
+}
+
+impl ReviewState {
+    pub fn is_for(&self, thread_id: Uuid, turn_id: Uuid, step: usize) -> bool {
+        self.thread_id == thread_id && self.turn_id == turn_id && self.step == step
     }
 }
 
@@ -583,6 +738,11 @@ pub struct AppViewModel {
     pub banner_error: Option<(String, Option<String>)>,
     pub banner_info: Option<String>,
     pub last_query_ms: Option<u64>,
+    /// Keyboard selection in the `⌘K` palette and the query it belongs to.
+    pub palette_selected: usize,
+    pub palette_selected_query: String,
+    /// Saved SQL drafts, loaded when the palette opens (never read during rendering).
+    pub palette_drafts: Vec<ds_domain::WorkspaceTab>,
 }
 
 #[cfg(test)]
@@ -609,6 +769,7 @@ mod tests {
             steps,
             summary: None,
             summary_follow_ups: Vec::new(),
+            planning_tables: None,
         }
     }
 
@@ -680,5 +841,26 @@ mod tests {
         let mut planning = thread_with(Vec::new());
         planning.turns[0].status = TurnStatus::Planning;
         assert!(planning.is_busy());
+        planning.turns[0].status = TurnStatus::Stopped;
+        assert!(!planning.is_busy());
+    }
+
+    #[test]
+    fn write_outcomes_only_claim_a_rollback_when_one_happened() {
+        let rolled = WriteOutcome::RolledBack {
+            error: "relation \"x\" does not exist".to_string(),
+        };
+        assert_eq!(rolled.title(), "The change failed and was rolled back");
+        assert!(rolled.summary("orders").contains("relation"));
+        let plain = WriteOutcome::FailedWithoutTransaction {
+            error: "e".to_string(),
+            reason: "MySQL commits schema changes immediately".to_string(),
+        };
+        assert!(!plain.title().contains("rolled back"));
+        assert!(plain.consequence("orders").contains("partial changes"));
+        let unknown = WriteOutcome::CommitUnknown {
+            error: "closed".to_string(),
+        };
+        assert!(!unknown.consequence("orders").contains("rolled back"));
     }
 }
