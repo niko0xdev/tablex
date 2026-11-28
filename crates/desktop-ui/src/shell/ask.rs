@@ -7,10 +7,7 @@
 use super::*;
 use crate::state::{AgentThread, RowEstimate, StepStatus, ThreadTurn, TurnStatus};
 use ds_agent::{StepAccess, StepPolicy, effective_mode};
-use ds_design_system::{
-    ButtonSize, ButtonTone, chip, icon_button_base, monogram, popover_surface, soft_button,
-    type_scale,
-};
+use ds_design_system::{icon_button_sized, monogram_tinted, type_scale};
 use ds_domain::{AgentMode, Environment};
 use gpui_kit::{Animation, AnimationExt as _, ElementId, Transformation, percentage};
 
@@ -45,13 +42,13 @@ impl StudioShell {
         let (headline, sub) = if no_profiles {
             (
                 "Let’s connect your first database".to_string(),
-                "Add a PostgreSQL, MySQL, or SQLite connection. Then ask questions in plain words – the agent plans, you approve, Database Studio runs.".to_string(),
+                "Paste a connection string and the form fills itself. Nothing is saved until you choose Save.".to_string(),
             )
         } else if let Some(p) = profile.as_ref() {
             (
                 "What do you want to know?".to_string(),
                 format!(
-                    "Ask in plain words. {agent_label} plans first, then Database Studio runs the steps you approve on {}.",
+                    "Ask in plain words. {agent_label} plans the SQL; you approve what runs on {}.",
                     p.name
                 ),
             )
@@ -64,7 +61,8 @@ impl StudioShell {
 
         let prod = profile
             .as_ref()
-            .is_some_and(|p| p.environment.is_production());
+            .filter(|p| p.environment.is_production())
+            .map(|p| p.name.clone());
 
         div()
             .id("ask-home")
@@ -74,29 +72,21 @@ impl StudioShell {
             .flex_col()
             .items_center()
             .justify_center()
+            .pt(px(24.0))
             .px(px(32.0))
-            .py(px(40.0))
+            .pb(px(32.0))
             .gap(px(26.0))
             .child(
                 div()
                     .flex()
                     .flex_col()
                     .items_center()
-                    .gap(px(12.0))
+                    .gap(px(10.0))
                     .max_w(px(620.0))
                     .child(
                         div()
-                            .size(px(44.0))
-                            .rounded_full()
-                            .bg(t.surface_raised)
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .child(lucide(IconName::Sparkles, 22.0, t.text_primary)),
-                    )
-                    .child(
-                        div()
                             .text_size(px(type_scale::DISPLAY))
+                            .line_height(px(38.0))
                             .font_weight(FontWeight::NORMAL)
                             .text_color(t.text_primary)
                             .text_center()
@@ -111,7 +101,7 @@ impl StudioShell {
                             .child(sub),
                     ),
             )
-            .when(prod, |el| {
+            .when_some(prod, |el, name| {
                 el.child(
                     div()
                         .w_full()
@@ -123,31 +113,43 @@ impl StudioShell {
                         .py(px(10.0))
                         .rounded(px(radii::CONTAINER))
                         .bg(t.prod_bg)
-                        .child(lucide(IconName::Lock, 15.0, t.prod_fg))
+                        .child(lucide(IconName::Lock, 16.0, t.prod_fg))
                         .child(
                             div()
-                                .text_size(px(type_scale::LABEL))
+                                .flex_1()
+                                .text_size(px(type_scale::BODY))
+                                .line_height(px(20.0))
                                 .text_color(t.prod_fg)
                                 .child(
-                                    "Production connection: the session is read-only and the agent stays in Plan mode – every step waits for you.",
+                                    gpui_kit::StyledText::new(format!(
+                                        "■ {name} is production. The session is read-only and the agent stays in Plan mode, so every step waits for you."
+                                    ))
+                                    .with_highlights([(
+                                        0..name.len() + "■  is production.".len(),
+                                        gpui_kit::HighlightStyle {
+                                            font_weight: Some(FontWeight::SEMIBOLD),
+                                            ..Default::default()
+                                        },
+                                    )]),
                                 ),
                         ),
                 )
             })
-            .when(!no_profiles, |el| el.child(self.render_composer(t, cx)))
+            .child(self.render_composer(t, cx))
             .child(self.render_home_suggestions(t, connected, no_profiles, cx))
             .child(
                 div()
                     .flex()
                     .items_center()
+                    .justify_center()
                     .gap(px(6.0))
                     .text_size(px(type_scale::SMALL))
-                    .text_color(t.text_secondary)
-                    .child(lucide(IconName::ShieldCheck, 14.0, t.text_secondary))
+                    .text_color(t.text_muted)
+                    .child(lucide(IconName::ShieldCheck, 14.0, t.text_muted))
                     .child(if self.vm.settings.ai.share_result_rows {
-                        "Agents run on your Mac through their own CLI. They see the schema, plus result rows you have chosen to share."
+                        "Agents run on your Mac through their own CLI and see the schema, plus the result rows you share. Sharing result rows is on."
                     } else {
-                        "Agents run on your Mac through their own CLI. They see the schema only – result rows stay here."
+                        "Agents run on your Mac through their own CLI and see the schema only. Sharing result rows is off."
                     }),
             )
     }
@@ -159,20 +161,66 @@ impl StudioShell {
         no_profiles: bool,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let grid = div()
-            .w_full()
-            .max_w(px(layout::COMPOSER_MAX_WIDTH_PT))
-            .grid()
-            .grid_cols(if no_profiles { 3 } else { 2 })
-            .gap(px(10.0));
-
         if no_profiles {
-            return grid
+            let card = |id: &'static str,
+                        icon: IconName,
+                        tint: (gpui_kit::Hsla, gpui_kit::Hsla),
+                        title: &'static str,
+                        sub: &'static str| {
+                let hover = t.surface_hover;
+                div()
+                    .id(id)
+                    .flex()
+                    .flex_col()
+                    .gap(px(10.0))
+                    .p(px(16.0))
+                    .rounded(px(radii::CONTAINER))
+                    .border_1()
+                    .border_color(t.border)
+                    .bg(t.surface)
+                    .cursor_pointer()
+                    .hover(move |s| s.bg(hover))
+                    .child(
+                        div()
+                            .size(px(32.0))
+                            .rounded(px(radii::ELEMENT))
+                            .bg(tint.0)
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(lucide(icon, 16.0, tint.1)),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(2.0))
+                            .child(
+                                div()
+                                    .text_size(px(type_scale::BODY))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(t.text_primary)
+                                    .child(title),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(type_scale::SMALL))
+                                    .text_color(t.text_muted)
+                                    .child(sub),
+                            ),
+                    )
+            };
+            return div()
+                .w_full()
+                .max_w(px(layout::COMPOSER_MAX_WIDTH_PT))
+                .grid()
+                .grid_cols(3)
+                .gap(px(10.0))
                 .child(
-                    suggestion_card(
-                        t,
+                    card(
                         "home-new-network",
                         IconName::Database,
+                        (t.info_bg, t.info),
                         "PostgreSQL or MySQL",
                         "Host, SSH tunnel, or cloud proxy",
                     )
@@ -181,30 +229,51 @@ impl StudioShell {
                     })),
                 )
                 .child(
-                    suggestion_card(
-                        t,
+                    card(
                         "home-new-sqlite",
                         IconName::File,
+                        (t.accent_secondary_bg, t.accent_secondary),
                         "Open a SQLite file",
-                        "Local file, read and write",
+                        "A local database file",
                     )
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.open_connection_wizard(Some(EngineKind::Sqlite), window, cx);
                     })),
                 )
                 .child(
-                    suggestion_card(
-                        t,
+                    card(
                         "home-cloud",
                         IconName::Cloud,
+                        (t.success_bg, t.success),
                         "Find it in the cloud",
                         "AWS, Google Cloud, or Azure",
                     )
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.open_cloud_picker(cx);
                     })),
-                );
+                )
+                .into_any_element();
         }
+
+        let grid = div().w_full().grid().grid_cols(2).gap(px(8.0));
+
+        let section = |label: String, grid: gpui_kit::Div| {
+            div()
+                .w_full()
+                .max_w(px(layout::COMPOSER_MAX_WIDTH_PT))
+                .flex()
+                .flex_col()
+                .gap(px(8.0))
+                .child(
+                    div()
+                        .pl(px(4.0))
+                        .text_size(px(type_scale::SMALL))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(t.text_muted)
+                        .child(label),
+                )
+                .child(grid)
+        };
 
         if !connected {
             // Offer the most recent profiles; production ones say so before connecting.
@@ -221,7 +290,6 @@ impl StudioShell {
                     suggestion_card(
                         t,
                         SharedString::from(format!("home-connect-{pid}")),
-                        IconName::Plug,
                         title,
                         format!(
                             "{} {} · {}",
@@ -236,7 +304,7 @@ impl StudioShell {
                     })),
                 );
             }
-            return g;
+            return section("Connect to start asking".to_string(), g).into_any_element();
         }
 
         let tables: Vec<String> = self
@@ -258,36 +326,40 @@ impl StudioShell {
             .cloned()
             .unwrap_or_else(|| "this database".to_string());
         let second = tables.get(1).cloned().unwrap_or_else(|| first.clone());
-        let ideas: Vec<(IconName, String, &'static str)> = vec![
+        let read_only = self
+            .selected_profile()
+            .is_some_and(|p| p.readonly || p.environment.is_production());
+        let ideas: Vec<(String, String)> = vec![
             (
-                IconName::TrendingUp,
                 format!("Show the 20 most recent rows in {first}"),
-                "Read-only, uses ORDER BY and LIMIT",
+                format!("{first} · read-only"),
             ),
             (
-                IconName::BookOpen,
-                format!("Explain the {first} table"),
-                "Columns, keys, and what references it",
-            ),
-            (
-                IconName::ScanSearch,
                 format!("Find rows with missing values in {second}"),
-                "Data-quality check, read-only",
+                "Data-quality check, read-only".to_string(),
             ),
             (
-                IconName::Gauge,
-                format!("Which indexes would speed up queries on {second}?"),
-                "EXPLAIN only, nothing is changed",
+                format!("Explain the {first} table"),
+                "Columns, keys, and references".to_string(),
+            ),
+            (
+                format!("Which indexes would help {second}?"),
+                if read_only {
+                    "EXPLAIN only, read-only session".to_string()
+                } else {
+                    "EXPLAIN only, nothing changes".to_string()
+                },
             ),
         ];
         let mut g = grid;
-        for (i, (icon, title, sub)) in ideas.into_iter().enumerate() {
+        for (i, (title, sub)) in ideas.into_iter().enumerate() {
             let q = title.clone();
             g = g.child(
-                suggestion_card(t, SharedString::from(format!("idea-{i}")), icon, title, sub)
-                    .on_click(cx.listener(move |this, _, window, cx| {
+                suggestion_card(t, SharedString::from(format!("idea-{i}")), title, sub).on_click(
+                    cx.listener(move |this, _, window, cx| {
                         this.submit_question(Some(q.clone()), window, cx);
-                    })),
+                    }),
+                ),
             );
         }
         let connection = self
@@ -300,26 +372,175 @@ impl StudioShell {
         } else {
             format!("Suggested from the {connection} schema")
         };
-        div()
-            .w_full()
-            .max_w(px(layout::COMPOSER_MAX_WIDTH_PT))
-            .flex()
-            .flex_col()
-            .gap(px(8.0))
-            .child(
-                div()
-                    .px(px(4.0))
-                    .text_size(px(type_scale::SMALL))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(t.text_secondary)
-                    .child(label),
-            )
-            .child(g)
+        section(label, g).into_any_element()
     }
 
     // ---------------------------------------------------------------------
     // Composer
     // ---------------------------------------------------------------------
+
+    /// The Plan | Act segmented control shared by the home composer and the follow-up pill.
+    fn render_mode_toggle(
+        &self,
+        t: &AstryxTokens,
+        id_prefix: &'static str,
+        locked_label: bool,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let env = self
+            .selected_profile()
+            .map(|p| p.environment)
+            .unwrap_or(Environment::Local);
+        let is_prod = env.is_production();
+        let mode = effective_mode(self.vm.ask.mode, env);
+        let segment = |id: SharedString, label: &'static str, on: bool, disabled: bool| {
+            let fg = if on {
+                t.text_primary
+            } else if disabled {
+                t.text_disabled
+            } else {
+                t.text_secondary
+            };
+            div()
+                .id(id)
+                .flex()
+                .items_center()
+                .gap(px(5.0))
+                .h(px(28.0))
+                .px(px(11.0))
+                .rounded_full()
+                .text_size(px(type_scale::BODY))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(fg)
+                .when(on, |el| el.bg(t.surface).shadow(t.shadow_low()))
+                .when(!disabled && !on, |el| el.cursor_pointer())
+                .child(label)
+        };
+        let act_label = if is_prod && locked_label {
+            "Act · locked"
+        } else {
+            "Act"
+        };
+        div()
+            .flex_shrink_0()
+            .flex()
+            .items_center()
+            .gap(px(2.0))
+            .h(px(32.0))
+            .p(px(2.0))
+            .rounded_full()
+            .bg(t.surface_raised)
+            .child(
+                segment(
+                    SharedString::from(format!("{id_prefix}-plan")),
+                    "Plan",
+                    mode == AgentMode::Plan,
+                    false,
+                )
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.vm.ask.mode = AgentMode::Plan;
+                    cx.notify();
+                })),
+            )
+            .child(
+                segment(
+                    SharedString::from(format!("{id_prefix}-act")),
+                    act_label,
+                    mode == AgentMode::Act,
+                    is_prod,
+                )
+                .when(is_prod && !locked_label, |el| {
+                    el.child(lucide(IconName::Lock, 12.0, t.text_disabled))
+                        .flex_row_reverse()
+                })
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if !is_prod {
+                        this.vm.ask.mode = AgentMode::Act;
+                        cx.notify();
+                    }
+                })),
+            )
+    }
+
+    fn render_send_button(
+        &self,
+        t: &AstryxTokens,
+        size: f32,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let busy = self
+            .vm
+            .ask
+            .active_thread()
+            .is_some_and(AgentThread::is_busy);
+        let first_run = self.vm.profiles.is_empty();
+        div()
+            .id("composer-send")
+            .flex_shrink_0()
+            .size(px(size))
+            .rounded_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(if busy { t.surface_raised } else { t.accent })
+            .when(!busy, |el| el.cursor_pointer())
+            .child(if busy {
+                spinner("composer-send-spin", 16.0, t.text_secondary).into_any_element()
+            } else {
+                lucide(IconName::ArrowUp, 17.0, t.on_accent).into_any_element()
+            })
+            .on_click(cx.listener(move |this, _, window, cx| {
+                if busy {
+                    return;
+                }
+                if first_run {
+                    this.paste_into_connection_wizard(window, cx);
+                } else {
+                    this.submit_question(None, window, cx);
+                }
+            }))
+    }
+
+    /// First run: the composer takes a connection string, so sending opens the connection
+    /// dialog with the text in its paste field (nothing is parsed or saved here).
+    pub(super) fn paste_into_connection_wizard(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let text = self.ask_input.read(cx).value().trim().to_string();
+        self.ask_input
+            .update(cx, |i, cx| i.set_value("", window, cx));
+        self.open_connection_wizard(None, window, cx);
+        if text.is_empty() {
+            return;
+        }
+        // The paste field is created when the dialog first lays out, so fill it afterwards.
+        cx.on_next_frame(window, move |_, window, cx| {
+            cx.on_next_frame(window, move |_, window, cx| {
+                if let Some(input) = super::settings::page_input(cx, "wizard-paste") {
+                    input.update(cx, |i, cx| i.set_value(text.clone(), window, cx));
+                }
+            });
+        });
+    }
+
+    /// The placeholder the shared composer input should show in the current context.
+    pub(super) fn composer_placeholder(&self) -> String {
+        if self.vm.ask.active_thread().is_some() {
+            return "Ask a follow-up…".to_string();
+        }
+        if self.vm.profiles.is_empty() {
+            return "postgres://app@db.example.com:5432/orders".to_string();
+        }
+        match self.selected_profile() {
+            Some(p) if p.environment.is_production() => {
+                format!("Ask about {}. Plans only, nothing runs without you", p.name)
+            }
+            Some(p) => format!("Ask about {}, or describe a change…", p.name),
+            None => "Ask about your data, or describe a change…".to_string(),
+        }
+    }
 
     pub(super) fn render_composer(
         &self,
@@ -334,72 +555,106 @@ impl StudioShell {
         let is_prod = env.is_production();
         let mode = effective_mode(self.vm.ask.mode, env);
         let agent = self.vm.ask.resolved_agent().cloned();
-        let busy = self
-            .vm
-            .ask
-            .active_thread()
-            .is_some_and(AgentThread::is_busy);
+        let first_run = self.vm.profiles.is_empty();
 
         let connected = profile
             .as_ref()
             .is_some_and(|p| self.vm.active_profile_ids.contains(&p.id));
 
-        let conn_chip = div()
-            .id("composer-conn")
-            .flex()
-            .items_center()
-            .gap(px(6.0))
-            .h(px(32.0))
-            .pl(px(10.0))
-            .pr(px(6.0))
+        let attach = div()
+            .flex_shrink_0()
+            .size(px(32.0))
             .rounded_full()
             .border_1()
-            .border_color(if self.vm.ask.show_profile_picker {
-                t.border_strong
-            } else {
-                t.border
-            })
-            .cursor_pointer()
-            .hover(|s| s.bg(t.surface_hover))
-            .child(lucide(IconName::Database, 14.0, t.text_secondary))
-            .child(
-                div()
-                    .text_size(px(type_scale::LABEL))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(t.text_primary)
-                    .child(
-                        profile
-                            .as_ref()
-                            .map(|p| p.name.clone())
-                            .unwrap_or_else(|| "Choose a connection".to_string()),
-                    ),
-            )
-            .when_some(profile.as_ref(), |el, p| {
-                el.child(env_badge(t, p.environment))
-                    .when(!connected, |el| {
+            .border_color(t.border)
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(lucide(IconName::Plus, 16.0, t.text_disabled));
+
+        let conn_chip = if first_run {
+            div()
+                .id("composer-conn")
+                .flex_shrink_0()
+                .flex()
+                .items_center()
+                .gap(px(6.0))
+                .h(px(32.0))
+                .px(px(12.0))
+                .rounded_full()
+                .border_1()
+                .border_dashed()
+                .border_color(t.border_strong)
+                .cursor_pointer()
+                .hover(|s| s.bg(t.surface_hover))
+                .text_size(px(type_scale::BODY))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(t.text_secondary)
+                .child(lucide(IconName::Database, 14.0, t.text_secondary))
+                .child("No database · offline")
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.open_connection_wizard(None, window, cx);
+                }))
+        } else {
+            div()
+                .id("composer-conn")
+                .flex_shrink_0()
+                .flex()
+                .items_center()
+                .gap(px(6.0))
+                .h(px(32.0))
+                .pl(px(10.0))
+                .pr(px(5.0))
+                .rounded_full()
+                .border_1()
+                .border_color(if self.vm.ask.show_profile_picker {
+                    t.border_strong
+                } else {
+                    t.border
+                })
+                .when(self.vm.ask.show_profile_picker, |el| {
+                    el.bg(t.surface_raised)
+                })
+                .cursor_pointer()
+                .hover(|s| s.bg(t.surface_hover))
+                .text_size(px(type_scale::BODY))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(t.text_primary)
+                .child(lucide(IconName::Database, 14.0, t.text_primary))
+                .child(
+                    profile
+                        .as_ref()
+                        .map(|p| p.name.clone())
+                        .unwrap_or_else(|| "Choose a connection".to_string()),
+                )
+                .when_some(profile.as_ref(), |el, p| {
+                    el.when(!connected, |el| {
                         el.child(
                             div()
-                                .text_size(px(type_scale::CAPTION))
-                                .text_color(t.text_secondary)
+                                .text_size(px(type_scale::SMALL))
+                                .font_weight(FontWeight::NORMAL)
+                                .text_color(t.text_muted)
                                 .child("offline"),
                         )
                     })
-            })
-            .child(lucide(IconName::ChevronDown, 13.0, t.text_secondary))
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.vm.ask.show_profile_picker = !this.vm.ask.show_profile_picker;
-                this.vm.ask.show_agent_picker = false;
-                cx.notify();
-            }));
+                    .child(env_pill(t, p.environment, None, 22.0))
+                })
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.vm.ask.show_profile_picker = !this.vm.ask.show_profile_picker;
+                    this.vm.ask.show_agent_picker = false;
+                    cx.notify();
+                }))
+        };
 
         let agent_chip = div()
             .id("composer-agent")
+            .flex_shrink_0()
             .flex()
             .items_center()
             .gap(px(6.0))
             .h(px(32.0))
             .pl(px(10.0))
-            .pr(px(6.0))
+            .pr(px(8.0))
             .rounded_full()
             .border_1()
             .border_color(if self.vm.ask.show_agent_picker {
@@ -410,11 +665,17 @@ impl StudioShell {
             .when(self.vm.ask.show_agent_picker, |el| el.bg(t.surface_raised))
             .cursor_pointer()
             .hover(|s| s.bg(t.surface_hover))
-            .child(lucide(IconName::Bot, 14.0, t.text_secondary))
+            .text_size(px(type_scale::BODY))
+            .font_weight(FontWeight::MEDIUM)
+            .child(monogram_tinted(
+                agent.as_ref().map(|a| a.kind.monogram()).unwrap_or("?"),
+                18.0,
+                9.5,
+                t.surface_raised,
+                t.text_primary,
+            ))
             .child(
                 div()
-                    .text_size(px(type_scale::LABEL))
-                    .font_weight(FontWeight::MEDIUM)
                     .text_color(if agent.is_some() {
                         t.text_primary
                     } else {
@@ -433,126 +694,32 @@ impl StudioShell {
                             }),
                     ),
             )
-            .child(lucide(IconName::ChevronDown, 13.0, t.text_secondary))
+            .child(lucide(IconName::ChevronDown, 14.0, t.text_secondary))
             .on_click(cx.listener(|this, _, _, cx| {
                 this.vm.ask.show_agent_picker = !this.vm.ask.show_agent_picker;
                 this.vm.ask.show_profile_picker = false;
                 cx.notify();
             }));
 
-        let segment =
-            |id: &'static str, label: &'static str, icon: IconName, on: bool, disabled: bool| {
-                div()
-                    .id(id)
-                    .flex()
-                    .items_center()
-                    .gap(px(5.0))
-                    .h(px(28.0))
-                    .px(px(10.0))
-                    .rounded_full()
-                    .text_size(px(type_scale::LABEL))
-                    .font_weight(FontWeight::MEDIUM)
-                    .when(on, |el| {
-                        el.bg(if t.is_dark { t.popover } else { t.surface })
-                            .shadow(t.shadow_low())
-                            .text_color(t.text_primary)
-                    })
-                    .when(!on, |el| {
-                        el.text_color(if disabled {
-                            t.text_disabled
-                        } else {
-                            t.text_secondary
-                        })
-                    })
-                    .when(!disabled, |el| el.cursor_pointer())
-                    .child(lucide(
-                        icon,
-                        13.0,
-                        if disabled {
-                            t.text_disabled
-                        } else if on {
-                            t.text_primary
-                        } else {
-                            t.text_secondary
-                        },
-                    ))
-                    .child(label)
-            };
-
-        let mode_toggle = div()
-            .flex()
-            .items_center()
-            .gap(px(2.0))
-            .h(px(32.0))
-            .p(px(2.0))
-            .rounded_full()
-            .bg(t.surface_raised)
-            .child(
-                segment(
-                    "mode-plan",
-                    "Plan",
-                    IconName::ListChecks,
-                    mode == AgentMode::Plan,
-                    false,
-                )
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.vm.ask.mode = AgentMode::Plan;
-                    cx.notify();
-                })),
-            )
-            .child(
-                segment(
-                    "mode-act",
-                    "Act",
-                    if is_prod {
-                        IconName::Lock
-                    } else {
-                        IconName::Zap
-                    },
-                    mode == AgentMode::Act,
-                    is_prod,
-                )
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    if !is_prod {
-                        this.vm.ask.mode = AgentMode::Act;
-                        cx.notify();
-                    }
-                })),
-            );
-
-        let send = div()
-            .id("composer-send")
-            .size(px(34.0))
-            .rounded_full()
-            .flex()
-            .items_center()
-            .justify_center()
-            .bg(if busy { t.surface_raised } else { t.accent })
-            .when(!busy, |el| el.cursor_pointer())
-            .child(lucide(
-                if busy {
-                    IconName::LoaderCircle
-                } else {
-                    IconName::ArrowUp
-                },
-                17.0,
-                if busy { t.text_secondary } else { t.on_accent },
-            ))
-            .on_click(cx.listener(move |this, _, window, cx| {
-                if !busy {
-                    this.submit_question(None, window, cx);
-                }
-            }));
+        let hint = if is_prod {
+            "Production: plan only"
+        } else {
+            match mode {
+                AgentMode::Plan => "Every step waits for you",
+                AgentMode::Act => "Reads run, writes ask",
+            }
+        };
 
         let composer = div()
             .w_full()
+            .min_h(px(112.0))
             .flex()
             .flex_col()
-            .gap(px(10.0))
-            .pt(px(14.0))
-            .pb(px(10.0))
-            .pl(px(18.0))
-            .pr(px(10.0))
+            .gap(px(12.0))
+            .pt(px(16.0))
+            .pb(px(12.0))
+            .pl(px(20.0))
+            .pr(px(12.0))
             .rounded(px(radii::CHAT))
             .bg(t.popover)
             .border_1()
@@ -560,7 +727,9 @@ impl StudioShell {
             .shadow(t.shadow_med())
             .child(
                 div()
+                    .h(px(44.0))
                     .text_size(px(15.0))
+                    .line_height(px(22.0))
                     .child(Input::new(&self.ask_input).appearance(false)),
             )
             .child(
@@ -569,20 +738,19 @@ impl StudioShell {
                     .flex_wrap()
                     .items_center()
                     .gap(px(6.0))
+                    .child(attach)
                     .child(conn_chip)
                     .child(agent_chip)
-                    .child(mode_toggle)
-                    .child(div().flex_1())
+                    .child(self.render_mode_toggle(t, "mode", false, cx))
                     .child(
                         div()
-                            .text_size(px(type_scale::CAPTION))
-                            .text_color(t.text_secondary)
-                            .child(match mode {
-                                AgentMode::Plan => "Every step waits for you",
-                                AgentMode::Act => "Reads run, writes ask",
-                            }),
+                            .pl(px(4.0))
+                            .text_size(px(type_scale::SMALL))
+                            .text_color(t.text_muted)
+                            .child(hint),
                     )
-                    .child(send),
+                    .child(div().flex_1())
+                    .child(self.render_send_button(t, 36.0, cx)),
             );
 
         let mut wrap = div()
@@ -600,33 +768,87 @@ impl StudioShell {
         wrap
     }
 
+    /// The compact single-line composer under a thread.
+    fn render_follow_up_composer(
+        &self,
+        t: &AstryxTokens,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        div()
+            .relative()
+            .w_full()
+            .max_w(px(layout::THREAD_MAX_WIDTH_PT))
+            .child(
+                div()
+                    .w_full()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.0))
+                    .py(px(8.0))
+                    .pl(px(18.0))
+                    .pr(px(8.0))
+                    .rounded(px(radii::CHAT))
+                    .bg(t.popover)
+                    .border_1()
+                    .border_color(t.border)
+                    .shadow(t.shadow_med())
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_size(px(14.5))
+                            .child(Input::new(&self.ask_input).appearance(false)),
+                    )
+                    .child(self.render_mode_toggle(t, "fu-mode", true, cx))
+                    .child(self.render_send_button(t, 34.0, cx)),
+            )
+    }
+
     fn render_agent_picker(&self, t: &AstryxTokens, cx: &mut Context<Self>) -> impl IntoElement {
         let selected = self.vm.ask.resolved_agent().map(|a| a.kind);
-        let mut list = popover_surface(t)
+        let mut list = div()
             .absolute()
-            .bottom(px(64.0))
+            .bottom(px(58.0))
             .left(px(150.0))
             .w(px(380.0))
+            .flex()
+            .flex_col()
             .p(px(6.0))
             .gap(px(2.0))
+            .rounded(px(radii::PANEL))
+            .bg(t.popover)
+            .border_1()
+            .border_color(t.border)
+            .shadow(t.shadow_high())
             .child(
                 div()
                     .flex()
                     .items_center()
+                    .pt(px(8.0))
                     .px(px(10.0))
-                    .pt(px(6.0))
-                    .pb(px(4.0))
+                    .pb(px(6.0))
                     .child(
                         div()
                             .flex_1()
                             .text_size(px(type_scale::SMALL))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(t.text_secondary)
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(t.text_muted)
                             .child("Found on this Mac"),
                     )
                     .child(
-                        soft_button(t, ButtonTone::Ghost, ButtonSize::Small, "Re-scan", false)
+                        div()
                             .id("agent-rescan-top")
+                            .h(px(24.0))
+                            .px(px(6.0))
+                            .flex()
+                            .items_center()
+                            .rounded(px(8.0))
+                            .cursor_pointer()
+                            .hover(|s| s.bg(t.surface_hover))
+                            .text_size(px(type_scale::SMALL))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(t.text_secondary)
+                            .child("Re-scan")
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.detect_local_agents(cx);
                             })),
@@ -639,16 +861,18 @@ impl StudioShell {
             let selectable = a.is_ready();
             let is_sel = selected == Some(kind);
             let detail = match &a.path {
-                Some(p) => p.display().to_string(),
+                Some(p) => tilde_home(&p.display().to_string()),
                 None => "Not found in PATH".to_string(),
             };
-            let (pill, tone) = match readiness {
-                _ if is_sel => ("Selected", SemanticTone::Neutral),
-                ds_agent::AgentReadiness::Ready => ("Ready", SemanticTone::Success),
-                ds_agent::AgentReadiness::NotInstalled => ("Not installed", SemanticTone::Neutral),
-                ds_agent::AgentReadiness::NotSignedIn => ("Not signed in", SemanticTone::Warning),
+            let (pill, bg, fg) = match readiness {
+                _ if is_sel => ("Selected", t.accent, t.on_accent),
+                ds_agent::AgentReadiness::Ready => ("Ready", t.success_bg, t.success),
+                ds_agent::AgentReadiness::NotInstalled => {
+                    ("Not installed", t.surface_raised, t.text_secondary)
+                }
+                ds_agent::AgentReadiness::NotSignedIn => ("Not signed in", t.warning_bg, t.warning),
                 ds_agent::AgentReadiness::UnknownSignIn => {
-                    ("Sign-in unknown", SemanticTone::Neutral)
+                    ("Sign-in unknown", t.surface_raised, t.text_secondary)
                 }
             };
             if matches!(
@@ -674,11 +898,16 @@ impl StudioShell {
                     .py(px(8.0))
                     .rounded(px(radii::ELEMENT))
                     .when(is_sel, |el| el.bg(t.surface_raised))
-                    .when(selectable, |el| {
+                    .when(selectable && !is_sel, |el| {
                         el.cursor_pointer().hover(|s| s.bg(t.surface_hover))
                     })
-                    .when(!selectable, |el| el.opacity(0.8))
-                    .child(monogram(t, kind.monogram(), 30.0))
+                    .child(monogram_tinted(
+                        kind.monogram(),
+                        30.0,
+                        11.5,
+                        t.surface_raised,
+                        t.text_primary,
+                    ))
                     .child(
                         div()
                             .flex_1()
@@ -688,11 +917,11 @@ impl StudioShell {
                             .child(
                                 div()
                                     .flex()
-                                    .items_center()
-                                    .gap(px(6.0))
+                                    .items_baseline()
+                                    .gap(px(5.0))
                                     .child(
                                         div()
-                                            .text_size(px(type_scale::LABEL))
+                                            .text_size(px(type_scale::BODY))
                                             .font_weight(FontWeight::SEMIBOLD)
                                             .text_color(if selectable {
                                                 t.text_primary
@@ -703,23 +932,25 @@ impl StudioShell {
                                     )
                                     .children(a.version.clone().map(|v| {
                                         div()
-                                            .text_size(px(type_scale::CAPTION))
-                                            .text_color(t.text_secondary)
+                                            .font_family(type_scale::MONO_FAMILY)
+                                            .text_size(px(11.5))
+                                            .text_color(t.text_muted)
                                             .child(v)
                                     })),
                             )
                             .child(
                                 div()
                                     .font_family(type_scale::MONO_FAMILY)
-                                    .text_size(px(type_scale::CAPTION))
-                                    .text_color(t.text_secondary)
+                                    .text_size(px(11.5))
+                                    .line_height(px(16.0))
+                                    .text_color(t.text_muted)
                                     .overflow_hidden()
                                     .whitespace_nowrap()
                                     .text_ellipsis()
                                     .child(detail),
                             ),
                     )
-                    .child(if is_sel {
+                    .child(
                         div()
                             .flex_shrink_0()
                             .h(px(20.0))
@@ -727,21 +958,12 @@ impl StudioShell {
                             .flex()
                             .items_center()
                             .rounded_full()
-                            .bg(t.accent)
+                            .bg(bg)
                             .text_size(px(type_scale::CAPTION))
                             .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(t.on_accent)
-                            .child("✓ Selected")
-                    } else {
-                        status_pill(
-                            t,
-                            match readiness {
-                                ds_agent::AgentReadiness::NotSignedIn => "△ Not signed in",
-                                _ => pill,
-                            },
-                            tone,
-                        )
-                    })
+                            .text_color(fg)
+                            .child(pill),
+                    )
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if selectable {
                             this.vm.ask.selected_agent = Some(kind);
@@ -757,7 +979,7 @@ impl StudioShell {
                     .px(px(10.0))
                     .py(px(8.0))
                     .text_size(px(type_scale::SMALL))
-                    .text_color(t.text_secondary)
+                    .text_color(t.text_muted)
                     .child(if self.vm.ask.detecting {
                         "Scanning PATH…"
                     } else {
@@ -770,33 +992,41 @@ impl StudioShell {
                 .child(div().h(px(1.0)).mx(px(6.0)).my(px(4.0)).bg(t.border))
                 .children(notes.into_iter().map(|n| {
                     div()
+                        .pt(px(6.0))
                         .px(px(10.0))
-                        .py(px(4.0))
+                        .pb(px(8.0))
                         .text_size(px(type_scale::SMALL))
-                        .line_height(px(18.0))
-                        .text_color(t.text_secondary)
-                        .child(n)
+                        .line_height(px(17.0))
+                        .text_color(t.text_muted)
+                        .child(inline_code(&n, t.text_secondary))
                 }));
         }
         list
     }
 
     fn render_profile_picker(&self, t: &AstryxTokens, cx: &mut Context<Self>) -> impl IntoElement {
-        let mut list = popover_surface(t)
+        let mut list = div()
             .absolute()
-            .bottom(px(64.0))
-            .left(px(0.0))
+            .bottom(px(58.0))
+            .left(px(48.0))
             .w(px(360.0))
+            .flex()
+            .flex_col()
             .p(px(6.0))
             .gap(px(2.0))
+            .rounded(px(radii::PANEL))
+            .bg(t.popover)
+            .border_1()
+            .border_color(t.border)
+            .shadow(t.shadow_high())
             .child(
                 div()
                     .px(px(10.0))
                     .pt(px(8.0))
                     .pb(px(6.0))
                     .text_size(px(type_scale::SMALL))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(t.text_secondary)
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(t.text_muted)
                     .child("Connections"),
             );
         for p in self.vm.profiles.iter().take(10) {
@@ -818,12 +1048,11 @@ impl StudioShell {
                     .hover(|s| s.bg(t.surface_hover))
                     .child(
                         div()
+                            .flex_shrink_0()
                             .size(px(8.0))
                             .rounded_full()
                             .when(connected, |el| el.bg(t.success))
-                            .when(!connected, |el| {
-                                el.border_1().border_color(t.text_secondary)
-                            }),
+                            .when(!connected, |el| el.border_1().border_color(t.text_muted)),
                     )
                     .child(
                         div()
@@ -833,23 +1062,23 @@ impl StudioShell {
                             .flex_col()
                             .child(
                                 div()
-                                    .text_size(px(type_scale::LABEL))
+                                    .text_size(px(type_scale::BODY))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(t.text_primary)
                                     .child(p.name.clone()),
                             )
                             .child(
                                 div()
-                                    .text_size(px(type_scale::CAPTION))
-                                    .text_color(t.text_secondary)
+                                    .text_size(px(type_scale::SMALL))
+                                    .text_color(t.text_muted)
                                     .child(format!(
                                         "{} · {}",
-                                        p.engine.display_name(),
                                         if connected {
                                             "Connected"
                                         } else {
                                             "Not connected"
-                                        }
+                                        },
+                                        p.engine.display_name(),
                                     )),
                             ),
                     )
@@ -877,7 +1106,7 @@ impl StudioShell {
                     .rounded(px(radii::ELEMENT))
                     .cursor_pointer()
                     .hover(|s| s.bg(t.surface_hover))
-                    .text_size(px(type_scale::LABEL))
+                    .text_size(px(type_scale::BODY))
                     .text_color(t.text_primary)
                     .child(lucide(IconName::Plus, 14.0, t.text_secondary))
                     .child("Add a connection…")
@@ -906,12 +1135,13 @@ impl StudioShell {
             .max_w(px(layout::THREAD_MAX_WIDTH_PT))
             .flex()
             .flex_col()
-            .gap(px(28.0))
-            .pt(px(8.0))
-            .pb(px(24.0));
+            .gap(px(24.0))
+            .pt(px(20.0))
+            .pb(px(12.0));
         for turn in &thread.turns {
             col = col.child(self.render_turn(t, thread, turn, cx));
         }
+        let profile_id = thread.profile_id;
 
         div()
             .size_full()
@@ -921,15 +1151,18 @@ impl StudioShell {
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(10.0))
+                    .gap(px(8.0))
                     .h(px(52.0))
-                    .px(px(20.0))
+                    .pl(px(20.0))
+                    .pr(px(12.0))
                     .flex_shrink_0()
+                    .border_b_1()
+                    .border_color(t.border_subtle)
                     .child(
                         div()
-                            .flex_1()
                             .min_w_0()
                             .text_size(px(type_scale::HEADING_3))
+                            .line_height(px(20.0))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(t.text_primary)
                             .overflow_hidden()
@@ -938,44 +1171,51 @@ impl StudioShell {
                             .child(thread.title.clone()),
                     )
                     .when_some(profile, |el, p| {
-                        el.child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap(px(6.0))
-                                .text_size(px(type_scale::SMALL))
-                                .text_color(t.text_secondary)
-                                .child(lucide(IconName::Database, 13.0, t.text_secondary))
-                                .child(p.name.clone())
-                                .child(env_badge(t, p.environment)),
-                        )
+                        el.child(env_pill(t, p.environment, Some(p.name.clone()), 22.0))
                     })
+                    .child(div().flex_1())
                     .child(
                         div()
-                            .flex()
-                            .items_center()
-                            .gap(px(6.0))
+                            .flex_shrink_0()
                             .text_size(px(type_scale::SMALL))
-                            .text_color(t.text_secondary)
-                            .child(lucide(IconName::Bot, 13.0, t.text_secondary))
+                            .text_color(t.text_muted)
+                            .whitespace_nowrap()
                             .child(format!(
-                                "{} · {}",
+                                "{} · {} mode",
                                 thread.agent.label(),
                                 thread.mode.label()
                             )),
                     )
                     .child(
-                        soft_button(
-                            t,
-                            ButtonTone::Secondary,
-                            ButtonSize::Small,
-                            "New thread",
-                            false,
-                        )
-                        .id("thread-new")
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.start_new_thread(window, cx);
-                        })),
+                        div()
+                            .id("thread-open-editor")
+                            .flex_shrink_0()
+                            .flex()
+                            .items_center()
+                            .gap(px(6.0))
+                            .h(px(32.0))
+                            .px(px(10.0))
+                            .rounded(px(radii::ELEMENT))
+                            .cursor_pointer()
+                            .hover(|s| s.bg(t.surface_hover))
+                            .text_size(px(type_scale::BODY))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(t.text_secondary)
+                            .child(lucide(IconName::SquareTerminal, 16.0, t.text_secondary))
+                            .child("Open SQL editor")
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.open_sql_in_editor(profile_id, String::new(), window, cx);
+                            })),
+                    )
+                    .child(
+                        // Reserved for thread actions (rename, delete); inert until they exist.
+                        div()
+                            .flex_shrink_0()
+                            .size(px(32.0))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(lucide(IconName::Ellipsis, 16.0, t.text_secondary)),
                     ),
             )
             .child(
@@ -996,9 +1236,9 @@ impl StudioShell {
                     .flex()
                     .justify_center()
                     .px(px(28.0))
-                    .pb(px(18.0))
-                    .pt(px(6.0))
-                    .child(self.render_composer(t, cx)),
+                    .pb(px(16.0))
+                    .pt(px(4.0))
+                    .child(self.render_follow_up_composer(t, cx)),
             )
     }
 
@@ -1014,41 +1254,28 @@ impl StudioShell {
 
         let question = div().flex().justify_end().child(
             div()
-                .max_w(px(560.0))
+                .max_w(gpui_kit::relative(0.82))
                 .px(px(16.0))
                 .py(px(10.0))
-                .rounded(px(20.0))
+                .rounded_tl(px(20.0))
+                .rounded_tr(px(20.0))
+                .rounded_bl(px(20.0))
+                .rounded_br(px(6.0))
                 .bg(t.surface_raised)
-                .text_size(px(type_scale::BODY + 0.5))
-                .line_height(px(21.0))
+                .text_size(px(14.5))
+                .line_height(px(22.0))
                 .text_color(t.text_primary)
                 .child(turn.question.clone()),
         );
 
-        let agent_head = div()
-            .flex()
-            .items_center()
-            .gap(px(8.0))
-            .child(monogram(t, thread.agent.monogram(), 26.0))
-            .child(
-                div()
-                    .text_size(px(type_scale::LABEL))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(t.text_primary)
-                    .child(thread.agent.label()),
-            )
-            .child(
-                div()
-                    .text_size(px(type_scale::SMALL))
-                    .text_color(t.text_secondary)
-                    .child(format!(
-                        "{} mode · {}",
-                        thread.mode.label(),
-                        turn.asked_at.format("%d/%m/%Y %H:%M UTC")
-                    )),
-            );
-
-        let mut body = div().flex().flex_col().gap(px(14.0)).child(agent_head);
+        let mut body = div().flex_1().min_w_0().flex().flex_col().gap(px(12.0));
+        let body_text = |text: String| {
+            div()
+                .text_size(px(14.5))
+                .line_height(px(22.0))
+                .text_color(t.text_primary)
+                .child(text)
+        };
 
         match &turn.status {
             TurnStatus::Planning => {
@@ -1058,104 +1285,94 @@ impl StudioShell {
                     Some(1) => "Planning from the schema of 1 table…".to_string(),
                     Some(n) => format!("Planning from the schema of {n} tables…"),
                 };
-                let bar = |w: f32| {
-                    div()
-                        .h(px(10.0))
-                        .w(px(w))
-                        .rounded_full()
-                        .bg(t.surface_raised)
-                };
-                let skeleton = |id: &'static str| {
+                let skeleton = |id: &'static str, w: f32| {
                     div()
                         .id(id)
                         .flex()
-                        .items_center()
+                        .flex_col()
                         .gap(px(10.0))
-                        .px(px(14.0))
+                        .px(px(16.0))
                         .py(px(14.0))
                         .rounded(px(radii::CONTAINER))
                         .border_1()
-                        .border_color(t.border_subtle)
-                        .child(div().size(px(22.0)).rounded_full().bg(t.surface_raised))
-                        .child(bar(220.0))
-                        .child(div().flex_1())
-                        .child(bar(56.0))
+                        .border_color(t.border)
+                        .child(
+                            div()
+                                .h(px(12.0))
+                                .w(gpui_kit::relative(w))
+                                .rounded(px(6.0))
+                                .bg(t.surface_raised),
+                        )
+                        .child(
+                            div()
+                                .h(px(10.0))
+                                .w(gpui_kit::relative(0.8))
+                                .rounded(px(5.0))
+                                .bg(t.surface_hover),
+                        )
+                        .child(
+                            div()
+                                .h(px(54.0))
+                                .w_full()
+                                .rounded(px(radii::ELEMENT))
+                                .bg(t.sunken),
+                        )
                 };
                 body = body
                     .child(
                         div()
                             .flex()
                             .items_center()
-                            .gap(px(10.0))
-                            .pl(px(14.0))
-                            .pr(px(8.0))
-                            .py(px(8.0))
-                            .rounded(px(radii::CONTAINER))
-                            .bg(t.sunken)
+                            .gap(px(8.0))
+                            .min_h(px(28.0))
+                            .text_size(px(type_scale::BODY))
+                            .text_color(t.text_secondary)
                             .child(spinner(
                                 SharedString::from(format!("plan-spin-{turn_id}")),
-                                15.0,
-                                t.text_secondary,
+                                16.0,
+                                t.info,
                             ))
+                            .child(div().flex_1().min_w_0().child(label))
                             .child(
                                 div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .text_size(px(type_scale::LABEL))
-                                    .text_color(t.text_secondary)
-                                    .child(label),
-                            )
-                            .child(
-                                soft_button(
-                                    t,
-                                    ButtonTone::Secondary,
-                                    ButtonSize::Small,
-                                    "Stop",
-                                    false,
-                                )
-                                .id(SharedString::from(format!("stop-{turn_id}")))
-                                .on_click(cx.listener(
-                                    move |this, _, _, cx| {
+                                    .id(SharedString::from(format!("stop-{turn_id}")))
+                                    .flex_shrink_0()
+                                    .h(px(28.0))
+                                    .px(px(12.0))
+                                    .flex()
+                                    .items_center()
+                                    .rounded_full()
+                                    .border_1()
+                                    .border_color(t.border)
+                                    .cursor_pointer()
+                                    .hover(|s| s.bg(t.surface_hover))
+                                    .text_size(px(12.5))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(t.text_primary)
+                                    .child("Stop")
+                                    .on_click(cx.listener(move |this, _, _, cx| {
                                         this.stop_planning(thread_id, turn_id, cx);
-                                    },
-                                )),
+                                    })),
                             ),
                     )
-                    .child(skeleton("plan-skeleton-1"))
-                    .child(skeleton("plan-skeleton-2"));
+                    .child(skeleton("plan-skeleton-1", 0.45))
+                    .child(skeleton("plan-skeleton-2", 0.6));
             }
             TurnStatus::Stopped => {
-                body = body.child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(px(10.0))
-                        .child(state_banner(
-                            t,
-                            SemanticTone::Neutral,
-                            "Stopped",
-                            format!(
-                                "You stopped {} before it made a plan. Nothing ran on the database.",
-                                thread.agent.label()
-                            ),
-                            None,
-                        ))
-                        .child(
-                            div().flex().child(
-                                soft_button(
-                                    t,
-                                    ButtonTone::Secondary,
-                                    ButtonSize::Small,
-                                    "Try again",
-                                    false,
-                                )
+                body = body
+                    .child(body_text(format!(
+                        "You stopped {} before it made a plan. Nothing ran on the database.",
+                        thread.agent.label()
+                    )))
+                    .child(
+                        div().flex().child(
+                            action_button(t, ActionKind::Secondary, "Try again")
                                 .id(SharedString::from(format!("retry-{turn_id}")))
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.retry_turn(thread_id, turn_id, cx);
                                 })),
-                            ),
                         ),
-                );
+                    );
             }
             TurnStatus::Failed {
                 message,
@@ -1169,27 +1386,19 @@ impl StudioShell {
                     .filter(|a| a.kind != thread.agent && a.is_ready())
                     .min_by_key(|a| a.readiness() != ds_agent::AgentReadiness::Ready)
                     .map(|a| a.kind);
-                let mut actions = div().flex().flex_wrap().gap(px(6.0)).child(
-                    soft_button(
-                        t,
-                        ButtonTone::Secondary,
-                        ButtonSize::Small,
-                        "Try again",
-                        false,
-                    )
-                    .id(SharedString::from(format!("retry-{turn_id}")))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.retry_turn(thread_id, turn_id, cx);
-                    })),
+                let mut actions = div().flex().flex_wrap().gap(px(8.0)).child(
+                    action_button(t, ActionKind::Primary, "Try again")
+                        .id(SharedString::from(format!("retry-{turn_id}")))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.retry_turn(thread_id, turn_id, cx);
+                        })),
                 );
                 if let Some(kind) = other {
                     actions = actions.child(
-                        soft_button(
+                        action_button(
                             t,
-                            ButtonTone::Ghost,
-                            ButtonSize::Small,
+                            ActionKind::OnTint,
                             format!("Use {} instead", kind.label()),
-                            false,
                         )
                         .id(SharedString::from(format!("retry-other-{turn_id}")))
                         .on_click(cx.listener(move |this, _, _, cx| {
@@ -1202,15 +1411,19 @@ impl StudioShell {
                         .flex()
                         .flex_col()
                         .gap(px(10.0))
-                        .px(px(14.0))
-                        .py(px(12.0))
+                        .px(px(16.0))
+                        .py(px(14.0))
                         .rounded(px(radii::CONTAINER))
                         .bg(t.danger_bg)
                         .child(
                             div()
-                                .text_size(px(type_scale::LABEL))
+                                .flex()
+                                .items_center()
+                                .gap(px(8.0))
+                                .text_size(px(type_scale::BODY))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(t.danger)
+                                .child(lucide(IconName::CircleX, 16.0, t.danger))
                                 .child(format!(
                                     "✕ {} stopped before it made a plan",
                                     thread.agent.label()
@@ -1218,24 +1431,24 @@ impl StudioShell {
                         )
                         .child(
                             div()
-                                .px(px(10.0))
-                                .py(px(8.0))
+                                .px(px(12.0))
+                                .py(px(10.0))
                                 .rounded(px(radii::ELEMENT))
                                 .bg(t.surface)
                                 .font_family(type_scale::MONO_FAMILY)
-                                .text_size(px(type_scale::CODE))
+                                .text_size(px(type_scale::SMALL))
                                 .line_height(px(18.0))
-                                .text_color(t.text_primary)
+                                .text_color(t.text_secondary)
                                 .child(message.clone()),
                         )
                         .children(remediation.clone().map(|r| {
                             div()
-                                .text_size(px(type_scale::SMALL))
-                                .line_height(px(18.0))
-                                .text_color(t.danger)
-                                .child(format!(
-                                    "What to do: {r} Database Studio never stores agent keys."
-                                ))
+                                .text_size(px(type_scale::LABEL))
+                                .line_height(px(19.0))
+                                .text_color(t.text_primary)
+                                .child(what_to_do(&format!(
+                                    "{r} Database Studio never stores agent keys."
+                                )))
                         }))
                         .child(actions),
                 );
@@ -1243,40 +1456,16 @@ impl StudioShell {
             TurnStatus::Ready | TurnStatus::Summarising => {
                 if let Some(plan) = &turn.plan {
                     if !plan.summary.trim().is_empty() {
-                        body = body.child(
-                            div()
-                                .text_size(px(type_scale::BODY + 0.5))
-                                .line_height(px(22.0))
-                                .text_color(t.text_primary)
-                                .child(plan.summary.clone()),
-                        );
+                        body = body.child(body_text(plan.summary.clone()));
                     }
-                    if !plan.steps.is_empty() {
-                        let mut steps = div().flex().flex_col().gap(px(8.0)).child(section_header(
-                            t,
-                            format!(
-                                "Plan · {} step{}",
-                                plan.steps.len(),
-                                if plan.steps.len() == 1 { "" } else { "s" }
-                            ),
-                        ));
-                        for (idx, step) in plan.steps.iter().enumerate() {
-                            if let Some(run) = turn.steps.get(idx) {
-                                steps = steps.child(
-                                    self.render_step(t, thread, turn_id, idx, step, run, cx),
-                                );
-                            }
+                    for (idx, step) in plan.steps.iter().enumerate() {
+                        if let Some(run) = turn.steps.get(idx) {
+                            body = body
+                                .child(self.render_step(t, thread, turn_id, idx, step, run, cx));
                         }
-                        body = body.child(steps);
                     }
                     if let Some(answer) = plan.answer.as_ref().filter(|a| !a.trim().is_empty()) {
-                        body = body.child(
-                            div()
-                                .text_size(px(type_scale::BODY + 0.5))
-                                .line_height(px(22.0))
-                                .text_color(t.text_primary)
-                                .child(answer.clone()),
-                        );
+                        body = body.child(body_text(answer.clone()));
                     }
                     if matches!(turn.status, TurnStatus::Summarising) {
                         body = body.child(
@@ -1284,31 +1473,18 @@ impl StudioShell {
                                 .flex()
                                 .items_center()
                                 .gap(px(8.0))
-                                .text_size(px(type_scale::SMALL))
+                                .text_size(px(type_scale::BODY))
                                 .text_color(t.text_secondary)
-                                .child(lucide(IconName::LoaderCircle, 14.0, t.text_secondary))
+                                .child(spinner(
+                                    SharedString::from(format!("sum-spin-{turn_id}")),
+                                    14.0,
+                                    t.info,
+                                ))
                                 .child("Summarising the shared result rows…"),
                         );
                     }
                     if let Some(summary) = &turn.summary {
-                        body = body.child(
-                            div()
-                                .flex()
-                                .flex_col()
-                                .gap(px(6.0))
-                                .px(px(14.0))
-                                .py(px(12.0))
-                                .rounded(px(radii::CONTAINER))
-                                .bg(t.sunken)
-                                .child(section_header(t, "What the results say"))
-                                .child(
-                                    div()
-                                        .text_size(px(type_scale::BODY))
-                                        .line_height(px(21.0))
-                                        .text_color(t.text_primary)
-                                        .child(summary.clone()),
-                                ),
-                        );
+                        body = body.child(body_text(summary.clone()));
                     }
                     let follow_ups: Vec<String> = turn
                         .summary_follow_ups
@@ -1318,12 +1494,25 @@ impl StudioShell {
                         .cloned()
                         .collect();
                     if !follow_ups.is_empty() {
-                        let mut row = div().flex().flex_wrap().gap(px(6.0));
+                        let mut row = div().flex().flex_wrap().gap(px(8.0));
                         for (i, f) in follow_ups.into_iter().enumerate() {
                             let q = f.clone();
                             row = row.child(
-                                chip(t, f, false)
+                                div()
                                     .id(SharedString::from(format!("fu-{turn_id}-{i}")))
+                                    .h(px(32.0))
+                                    .px(px(14.0))
+                                    .flex()
+                                    .items_center()
+                                    .rounded_full()
+                                    .border_1()
+                                    .border_color(t.border)
+                                    .cursor_pointer()
+                                    .hover(|s| s.bg(t.surface_hover))
+                                    .text_size(px(type_scale::BODY))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(t.text_primary)
+                                    .child(f)
                                     .on_click(cx.listener(move |this, _, window, cx| {
                                         this.submit_question(Some(q.clone()), window, cx);
                                     })),
@@ -1335,12 +1524,20 @@ impl StudioShell {
             }
         }
 
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(16.0))
-            .child(question)
-            .child(body)
+        div().flex().flex_col().gap(px(16.0)).child(question).child(
+            div()
+                .flex()
+                .items_start()
+                .gap(px(12.0))
+                .child(div().mt(px(1.0)).child(monogram_tinted(
+                    thread.agent.monogram(),
+                    28.0,
+                    10.5,
+                    t.accent,
+                    t.on_accent,
+                )))
+                .child(body),
+        )
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1356,69 +1553,95 @@ impl StudioShell {
     ) -> impl IntoElement {
         let thread_id = thread.id;
         let profile_id = thread.profile_id;
+        let profile = profile_id.and_then(|id| self.vm.profiles.iter().find(|p| p.id == id));
         let sql = step.sql.clone();
         let is_write = step.access == StepAccess::Write;
         let blocked = matches!(run.policy, StepPolicy::Blocked { .. });
+        let done = matches!(run.status, StepStatus::Done(_));
+        let read_only_session =
+            profile.is_some_and(|p| p.readonly || p.environment.is_production());
 
-        let (access_label, access_tone) = match (step.access, blocked) {
-            (_, true) => ("Blocked", SemanticTone::Danger),
-            (StepAccess::Write, false) => ("Write", SemanticTone::Warning),
-            (StepAccess::Read, false) => ("Read", SemanticTone::Neutral),
+        let (kind_label, kind_bg, kind_fg) = if is_write {
+            ("Write", t.warning_bg, t.warning)
+        } else {
+            ("Read", t.surface_raised, t.text_secondary)
         };
-        let status_pill_el = match &run.status {
+        let (status_label, st_bg, st_fg): (&str, _, _) = match &run.status {
             StepStatus::Proposed => match &run.policy {
-                StepPolicy::AutoRun => Some(status_pill(t, "Queued", SemanticTone::Accent)),
+                StepPolicy::Blocked { .. } => ("■ Blocked", t.prod_bg, t.prod_fg),
+                _ if is_write => ("! Needs review", t.warning_bg, t.warning),
+                StepPolicy::AutoRun => ("◔ Queued", t.info_bg, t.info),
                 StepPolicy::NeedsApproval => {
-                    Some(status_pill(t, "Waiting for you", SemanticTone::Neutral))
+                    ("◌ Waiting for you", t.surface_raised, t.text_secondary)
                 }
-                StepPolicy::Blocked { .. } => None,
             },
-            StepStatus::Running => Some(status_pill(t, "Running…", SemanticTone::Accent)),
-            StepStatus::Done(_) => Some(status_pill(t, "✓ Done", SemanticTone::Success)),
-            StepStatus::Failed(_) => Some(status_pill(t, "✕ Failed", SemanticTone::Danger)),
-            StepStatus::Skipped => Some(status_pill(t, "Skipped", SemanticTone::Neutral)),
+            StepStatus::Running => ("Running", t.info_bg, t.info),
+            StepStatus::Done(_) => ("✓ Done", t.success_bg, t.success),
+            StepStatus::Failed(_) => ("✕ Failed", t.danger_bg, t.danger),
+            StepStatus::Skipped => ("– Skipped", t.surface_raised, t.text_secondary),
+        };
+        let running = matches!(run.status, StepStatus::Running);
+        let pill = |label: SharedString, bg: gpui_kit::Hsla, fg: gpui_kit::Hsla| {
+            div()
+                .flex_shrink_0()
+                .flex()
+                .items_center()
+                .gap(px(5.0))
+                .h(px(20.0))
+                .px(px(8.0))
+                .rounded_full()
+                .bg(bg)
+                .text_size(px(type_scale::CAPTION))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(fg)
+                .child(label)
         };
 
         let header = div()
             .flex()
             .items_center()
-            .gap(px(10.0))
+            .gap(px(8.0))
             .child(
                 div()
                     .flex_shrink_0()
-                    .size(px(22.0))
-                    .rounded_full()
-                    .bg(t.surface_raised)
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .text_size(px(type_scale::CAPTION))
+                    .font_family(type_scale::MONO_FAMILY)
+                    .text_size(px(type_scale::SMALL))
                     .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(t.text_primary)
+                    .text_color(t.text_muted)
                     .child(format!("{}", idx + 1)),
             )
             .child(
                 div()
                     .flex_1()
                     .min_w_0()
-                    .text_size(px(type_scale::LABEL + 0.5))
+                    .text_size(px(type_scale::BODY))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(t.text_primary)
                     .child(step.title.clone()),
             )
-            .child(status_pill(t, access_label, access_tone))
-            .children(status_pill_el);
+            .child(pill(kind_label.into(), kind_bg, kind_fg))
+            .child(pill(status_label.into(), st_bg, st_fg).when(running, |el| {
+                el.child(spinner(
+                    SharedString::from(format!("step-spin-{turn_id}-{idx}")),
+                    10.0,
+                    st_fg,
+                ))
+                .flex_row_reverse()
+            }));
 
         let mut card = div()
             .flex()
             .flex_col()
             .gap(px(10.0))
-            .p(px(14.0))
+            .px(px(16.0))
+            .py(px(14.0))
             .rounded(px(radii::CONTAINER))
             .bg(t.surface)
             .border_1()
-            .border_color(if is_write && !blocked {
-                t.warning
+            .border_color(if blocked {
+                t.border_strong
+            } else if is_write && !done {
+                t.warning_border
             } else {
                 t.border
             })
@@ -1427,60 +1650,75 @@ impl StudioShell {
         if let Some(r) = step.rationale.as_ref().filter(|r| !r.trim().is_empty()) {
             card = card.child(
                 div()
-                    .text_size(px(type_scale::SMALL + 0.5))
+                    .text_size(px(type_scale::LABEL))
                     .line_height(px(19.0))
                     .text_color(t.text_secondary)
                     .child(r.clone()),
             );
         }
 
-        if run.show_sql {
+        // SQL stays visible until a result replaces it; "Show SQL" brings it back.
+        if !done || run.show_sql {
             card = card.child(sql_block(t, &step.sql));
         }
-        if let Some(reason) = &step.destructive_reason {
-            card = card.child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(8.0))
-                    .px(px(12.0))
-                    .py(px(8.0))
-                    .rounded(px(radii::ELEMENT))
-                    .bg(t.danger_bg)
-                    .text_size(px(type_scale::SMALL))
-                    .text_color(t.danger)
-                    .child(lucide(IconName::TriangleAlert, 14.0, t.danger))
-                    .child(reason.clone()),
-            );
-        }
         if let StepPolicy::Blocked { reason } = &run.policy {
+            let text = match profile {
+                Some(p) if p.environment.is_production() => format!(
+                    "{} is a production profile, so writes are blocked here. Copy the SQL into your change process, or run it against a staging copy.",
+                    p.name
+                ),
+                _ => reason.clone(),
+            };
             card = card.child(
                 div()
                     .flex()
-                    .items_center()
+                    .items_start()
                     .gap(px(8.0))
                     .px(px(12.0))
-                    .py(px(8.0))
+                    .py(px(10.0))
                     .rounded(px(radii::ELEMENT))
                     .bg(t.prod_bg)
-                    .text_size(px(type_scale::SMALL))
+                    .text_size(px(type_scale::LABEL))
+                    .line_height(px(19.0))
                     .text_color(t.prod_fg)
-                    .child(lucide(IconName::Lock, 14.0, t.prod_fg))
-                    .child(reason.clone()),
+                    .child(
+                        div()
+                            .mt(px(2.0))
+                            .child(lucide(IconName::Lock, 15.0, t.prod_fg)),
+                    )
+                    .child(div().flex_1().min_w_0().child(text)),
             );
         }
         match &run.status {
             StepStatus::Done(res) => {
-                card = card.child(result_preview(t, res));
+                let auto = matches!(run.policy, StepPolicy::AutoRun);
+                card = card.child(result_preview(
+                    t,
+                    res,
+                    auto,
+                    run.show_sql,
+                    SharedString::from(format!("{turn_id}-{idx}")),
+                    cx.listener({
+                        let sql = sql.clone();
+                        move |this, _, window, cx| {
+                            this.open_sql_in_editor(profile_id, sql.clone(), window, cx);
+                        }
+                    }),
+                    cx.listener(move |this, _, _, cx| {
+                        this.toggle_step_sql(thread_id, turn_id, idx, cx);
+                    }),
+                ));
             }
             StepStatus::Failed(msg) => {
                 card = card.child(
                     div()
                         .px(px(12.0))
-                        .py(px(8.0))
+                        .py(px(10.0))
                         .rounded(px(radii::ELEMENT))
                         .bg(t.danger_bg)
+                        .font_family(type_scale::MONO_FAMILY)
                         .text_size(px(type_scale::SMALL))
+                        .line_height(px(18.0))
                         .text_color(t.danger)
                         .child(msg.clone()),
                 );
@@ -1488,79 +1726,97 @@ impl StudioShell {
             _ => {}
         }
 
+        if done {
+            return card;
+        }
+
         // Actions
-        let mut actions = div().flex().flex_wrap().items_center().gap(px(6.0));
+        let mut actions = div().flex().flex_wrap().items_center().gap(px(8.0));
         let can_run =
             matches!(run.status, StepStatus::Proposed | StepStatus::Failed(_)) && !blocked;
         if can_run && is_write {
             actions = actions.child(
-                soft_button(
-                    t,
-                    ButtonTone::Primary,
-                    ButtonSize::Small,
-                    "Review change…",
-                    false,
-                )
-                .id(SharedString::from(format!("review-{turn_id}-{idx}")))
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    this.open_review(thread_id, turn_id, idx, window, cx);
-                })),
+                action_button(t, ActionKind::Primary, "Review change…")
+                    .id(SharedString::from(format!("review-{turn_id}-{idx}")))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.open_review(thread_id, turn_id, idx, window, cx);
+                    })),
             );
         } else if can_run {
+            let again = matches!(run.status, StepStatus::Failed(_));
             actions = actions.child(
-                soft_button(
+                action_button(
                     t,
-                    ButtonTone::Primary,
-                    ButtonSize::Small,
-                    if matches!(run.status, StepStatus::Failed(_)) {
-                        "Run again"
-                    } else {
-                        "Run"
-                    },
-                    false,
+                    ActionKind::Primary,
+                    if again { "Run again" } else { "Run step" },
                 )
+                .when(!again, |el| {
+                    el.child(lucide(IconName::Play, 13.0, t.on_accent))
+                        .flex_row_reverse()
+                })
                 .id(SharedString::from(format!("run-{turn_id}-{idx}")))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.run_step(thread_id, turn_id, idx, true, cx);
                 })),
             );
         }
-        if matches!(run.status, StepStatus::Proposed) {
+        if running {
             actions = actions.child(
-                soft_button(t, ButtonTone::Ghost, ButtonSize::Small, "Skip", false)
+                action_button(t, ActionKind::Secondary, "Cancel")
+                    .id(SharedString::from(format!("cancel-{turn_id}-{idx}")))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.cancel_running_write(profile_id, cx);
+                    })),
+            );
+        }
+        if blocked {
+            let copy = sql.clone();
+            actions = actions.child(
+                action_button(t, ActionKind::Secondary, "Copy SQL")
+                    .id(SharedString::from(format!("copy-{turn_id}-{idx}")))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(copy.clone()));
+                        this.vm.banner_info = Some("SQL copied.".to_string());
+                        cx.notify();
+                    })),
+            );
+        }
+        if matches!(run.status, StepStatus::Proposed) && !blocked {
+            actions = actions.child(
+                action_button(t, ActionKind::Ghost, "Skip")
                     .id(SharedString::from(format!("skip-{turn_id}-{idx}")))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.skip_step(thread_id, turn_id, idx, cx);
                     })),
             );
         }
-        actions = actions
-            .child(
-                soft_button(
-                    t,
-                    ButtonTone::Ghost,
-                    ButtonSize::Small,
-                    if run.show_sql { "Hide SQL" } else { "Show SQL" },
-                    false,
-                )
-                .id(SharedString::from(format!("sql-{turn_id}-{idx}")))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.toggle_step_sql(thread_id, turn_id, idx, cx);
-                })),
-            )
-            .child(
-                soft_button(
-                    t,
-                    ButtonTone::Ghost,
-                    ButtonSize::Small,
-                    "Open in editor",
-                    false,
-                )
+        actions = actions.child(
+            action_button(t, ActionKind::Ghost, "Open in editor")
                 .id(SharedString::from(format!("edit-{turn_id}-{idx}")))
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.open_sql_in_editor(profile_id, sql.clone(), window, cx);
                 })),
-            );
+        );
+        let note = if blocked || running || !matches!(run.status, StepStatus::Proposed) {
+            String::new()
+        } else if is_write {
+            "Runs in one transaction".to_string()
+        } else if read_only_session {
+            "Read-only session".to_string()
+        } else {
+            let tables = referenced_tables(&step.sql);
+            if tables.is_empty() {
+                "Read".to_string()
+            } else {
+                format!("Read · {}", tables.join(", "))
+            }
+        };
+        actions = actions.child(div().flex_1()).child(
+            div()
+                .text_size(px(type_scale::SMALL))
+                .text_color(t.text_muted)
+                .child(note),
+        );
         card.child(actions)
     }
 
@@ -1617,22 +1873,23 @@ impl StudioShell {
             .target_table()
             .map(str::to_string)
             .unwrap_or_else(|| "the table".to_string());
+        let estimate = review.map(|r| &r.estimate);
+        let estimated_rows = match estimate {
+            Some(RowEstimate::Rows(n)) => Some(*n),
+            _ => None,
+        };
 
-        // Facts row: kind, estimate, and mode or policy.
-        let estimate_value = match review.map(|r| &r.estimate) {
+        // Facts: kind, estimate, and mode or policy.
+        let estimate_value = match estimate {
             Some(RowEstimate::Rows(n)) => format!("≈ {} in {target_table}", group_thousands(*n)),
             Some(RowEstimate::Pending) => "Estimating…".to_string(),
             Some(RowEstimate::NotEstimated(_)) | None => "Not estimated".to_string(),
         };
-        let estimate_note = match review.map(|r| &r.estimate) {
-            Some(RowEstimate::Rows(_)) => Some(
-                "The estimate comes from the database planner (EXPLAIN); nothing ran to get it."
-                    .to_string(),
-            ),
+        let estimate_note = match estimate {
             Some(RowEstimate::NotEstimated(why)) => Some(format!("Not estimated: {why}.")),
             _ => None,
         };
-        let (third_key, third_value) = if let StepPolicy::Blocked { .. } = &run.policy {
+        let (third_key, third_value) = if blocked {
             (
                 "Policy",
                 match profile {
@@ -1648,75 +1905,60 @@ impl StudioShell {
         };
         let fact = |k: &'static str, v: String| {
             div()
-                .flex_1()
-                .min_w_0()
                 .flex()
                 .flex_col()
                 .gap(px(2.0))
                 .px(px(12.0))
                 .py(px(10.0))
+                .rounded(px(radii::CONTAINER))
+                .border_1()
+                .border_color(t.border)
                 .child(
                     div()
-                        .text_size(px(type_scale::CAPTION))
-                        .text_color(t.text_secondary)
+                        .text_size(px(type_scale::SMALL))
+                        .text_color(t.text_muted)
                         .child(k),
                 )
                 .child(
                     div()
-                        .text_size(px(type_scale::LABEL))
+                        .text_size(px(type_scale::BODY))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(t.text_primary)
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .text_ellipsis()
                         .child(v),
                 )
         };
         let facts_row = div()
-            .flex()
-            .rounded(px(radii::CONTAINER))
-            .border_1()
-            .border_color(t.border)
+            .grid()
+            .grid_cols(3)
+            .gap(px(8.0))
             .child(fact("Kind", facts.kind_label()))
-            .child(div().w(px(1.0)).bg(t.border_subtle))
             .child(fact("Estimated rows", estimate_value))
-            .child(div().w(px(1.0)).bg(t.border_subtle))
             .child(fact(third_key, third_value));
 
-        let data_change = matches!(
-            facts.verb.as_str(),
-            "INSERT" | "UPDATE" | "DELETE" | "MERGE" | "REPLACE"
-        );
-        let implicit_commit = profile.is_some_and(|p| {
-            matches!(p.engine, EngineKind::Mysql | EngineKind::MariaDb) && !data_change
-        });
+        let in_transaction = profile.is_none_or(|p| runs_in_transaction(p.engine, &facts.verb));
 
         let mut content = div()
             .flex()
             .flex_col()
             .gap(px(14.0))
-            .child(
-                div()
-                    .text_size(px(type_scale::SMALL))
-                    .text_color(t.text_secondary)
-                    .child(format!(
-                        "Step {} of “{}”, planned by {}",
-                        idx + 1,
-                        thread.title,
-                        thread.agent.label()
-                    )),
-            )
             .when_some(profile, |el, p| {
                 el.child(
                     div()
                         .flex()
                         .items_center()
-                        .gap(px(8.0))
+                        .gap(px(10.0))
                         .px(px(12.0))
                         .py(px(10.0))
                         .rounded(px(radii::CONTAINER))
                         .bg(t.sunken)
-                        .child(lucide(IconName::Database, 14.0, t.text_secondary))
+                        .child(lucide(IconName::Database, 16.0, t.text_secondary))
                         .child(
                             div()
-                                .text_size(px(type_scale::LABEL))
+                                .flex_shrink_0()
+                                .text_size(px(type_scale::BODY))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(t.text_primary)
                                 .child(p.name.clone()),
@@ -1724,17 +1966,15 @@ impl StudioShell {
                         .child(env_badge(t, p.environment))
                         .child(
                             div()
-                                .text_size(px(type_scale::SMALL))
-                                .text_color(t.text_secondary)
-                                .child(format!(
-                                    "{} · {}",
-                                    p.engine.display_name(),
-                                    if p.readonly {
-                                        "read-only"
-                                    } else {
-                                        "read-write"
-                                    }
-                                )),
+                                .flex_1()
+                                .min_w_0()
+                                .text_right()
+                                .overflow_hidden()
+                                .whitespace_nowrap()
+                                .text_ellipsis()
+                                .text_size(px(12.5))
+                                .text_color(t.text_muted)
+                                .child(connection_detail(p)),
                         ),
                 )
             })
@@ -1743,8 +1983,27 @@ impl StudioShell {
                     .flex()
                     .flex_col()
                     .gap(px(6.0))
-                    .child(section_header(t, "The exact SQL that will run"))
-                    .child(sql_block(t, &step.sql)),
+                    .child(
+                        div()
+                            .text_size(px(type_scale::SMALL))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(t.text_muted)
+                            .child("The exact SQL that will run"),
+                    )
+                    .child(
+                        div()
+                            .px(px(14.0))
+                            .py(px(12.0))
+                            .rounded(px(radii::CONTAINER))
+                            .bg(t.sunken)
+                            .border_1()
+                            .border_color(t.border)
+                            .font_family(type_scale::MONO_FAMILY)
+                            .text_size(px(type_scale::CODE))
+                            .line_height(px(19.0))
+                            .text_color(t.text_primary)
+                            .child(ds_design_system::sql_text(t, step.sql.trim())),
+                    ),
             )
             .child(
                 div()
@@ -1754,8 +2013,8 @@ impl StudioShell {
                     .child(facts_row)
                     .children(estimate_note.map(|n| {
                         div()
-                            .text_size(px(type_scale::CAPTION))
-                            .text_color(t.text_secondary)
+                            .text_size(px(type_scale::SMALL))
+                            .text_color(t.text_muted)
                             .child(n)
                     })),
             );
@@ -1772,7 +2031,7 @@ impl StudioShell {
                     .bg(t.danger_bg)
                     .child(
                         div()
-                            .text_size(px(type_scale::LABEL))
+                            .text_size(px(type_scale::BODY))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(t.danger)
                             .child(format!("✕ {}", outcome.title())),
@@ -1781,57 +2040,68 @@ impl StudioShell {
                         div()
                             .px(px(10.0))
                             .py(px(8.0))
-                            .rounded(px(radii::ELEMENT))
+                            .rounded(px(8.0))
                             .bg(t.surface)
                             .font_family(type_scale::MONO_FAMILY)
-                            .text_size(px(type_scale::CODE))
+                            .text_size(px(type_scale::SMALL))
                             .line_height(px(18.0))
-                            .text_color(t.text_primary)
+                            .text_color(t.text_secondary)
                             .child(outcome.error().to_string()),
                     )
                     .child(
                         div()
-                            .text_size(px(type_scale::SMALL))
-                            .line_height(px(18.0))
-                            .text_color(t.danger)
-                            .child(outcome.consequence(&target_table)),
+                            .text_size(px(type_scale::LABEL))
+                            .line_height(px(19.0))
+                            .text_color(t.text_primary)
+                            .child(what_to_do(&outcome.consequence(&target_table))),
                     ),
             );
         } else if destructive {
             let word = confirm_word.clone().unwrap_or_default();
+            let headline = match (facts.verb.as_str(), estimated_rows) {
+                ("DELETE", Some(n)) => format!(
+                    "This deletes ≈ {} row{} from {target_table}.",
+                    group_thousands(n),
+                    if n == 1 { "" } else { "s" }
+                ),
+                _ => facts.destructive.clone().unwrap_or_default(),
+            };
+            let prompt = format!("There is no undo once it commits. Type {word} to confirm.");
+            let word_start = prompt.find(&word).unwrap_or(0);
             let mut danger = div()
                 .flex()
                 .flex_col()
-                .gap(px(8.0))
+                .gap(px(10.0))
                 .px(px(14.0))
                 .py(px(12.0))
                 .rounded(px(radii::CONTAINER))
                 .bg(t.danger_bg)
                 .child(
                     div()
-                        .text_size(px(type_scale::LABEL))
+                        .text_size(px(type_scale::BODY))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(t.danger)
-                        .child(format!(
-                            "✕ {}",
-                            facts.destructive.clone().unwrap_or_default()
-                        )),
+                        .child(format!("✕ {headline}")),
                 )
                 .child(
                     div()
-                        .flex()
-                        .flex_wrap()
-                        .gap(px(4.0))
-                        .text_size(px(type_scale::SMALL))
-                        .text_color(t.danger)
-                        .child("There is no undo once it commits. Type")
+                        .text_size(px(type_scale::LABEL))
+                        .line_height(px(19.0))
+                        .text_color(t.text_primary)
                         .child(
-                            div()
-                                .font_family(type_scale::MONO_FAMILY)
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .child(word.clone()),
-                        )
-                        .child("to confirm."),
+                            gpui_kit::StyledText::new(prompt.clone())
+                                .with_highlights([(
+                                    word_start..word_start + word.len(),
+                                    gpui_kit::HighlightStyle {
+                                        font_weight: Some(FontWeight::SEMIBOLD),
+                                        ..Default::default()
+                                    },
+                                )])
+                                .with_font_family_overrides([(
+                                    word_start..word_start + word.len(),
+                                    SharedString::from(type_scale::MONO_FAMILY),
+                                )]),
+                        ),
                 );
             if let Some(input) = review.and_then(|r| r.confirm_input.as_ref()) {
                 danger = danger.child(
@@ -1841,32 +2111,24 @@ impl StudioShell {
                         .gap(px(4.0))
                         .child(
                             div()
-                                .text_size(px(type_scale::CAPTION))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(t.danger)
-                                .child(if facts.target.is_some() {
-                                    "Table name"
-                                } else {
-                                    "Statement keyword"
-                                }),
-                        )
-                        .child(
-                            div()
-                                .px(px(10.0))
-                                .h(px(34.0))
-                                .flex()
-                                .items_center()
-                                .rounded(px(radii::ELEMENT))
-                                .bg(t.surface)
-                                .border_1()
-                                .border_color(if confirmed {
-                                    t.success
-                                } else {
-                                    t.border_strong
-                                })
-                                .font_family(type_scale::MONO_FAMILY)
-                                .text_size(px(type_scale::LABEL))
-                                .child(Input::new(input).appearance(false)),
+                                .p(px(1.0))
+                                .rounded(px(12.0))
+                                .border_2()
+                                .border_color(if confirmed { t.success } else { t.focus_ring })
+                                .child(
+                                    div()
+                                        .px(px(10.0))
+                                        .h(px(34.0))
+                                        .flex()
+                                        .items_center()
+                                        .rounded(px(radii::ELEMENT))
+                                        .bg(t.surface)
+                                        .border_1()
+                                        .border_color(t.border_strong)
+                                        .font_family(type_scale::MONO_FAMILY)
+                                        .text_size(px(type_scale::LABEL))
+                                        .child(Input::new(input).appearance(false)),
+                                ),
                         )
                         .when(confirmed, |el| {
                             el.child(
@@ -1874,7 +2136,7 @@ impl StudioShell {
                                     .flex()
                                     .items_center()
                                     .gap(px(6.0))
-                                    .text_size(px(type_scale::CAPTION))
+                                    .text_size(px(type_scale::SMALL))
                                     .text_color(t.success)
                                     .child(lucide(IconName::Check, 12.0, t.success))
                                     .child("Name matches"),
@@ -1885,41 +2147,65 @@ impl StudioShell {
             content = content.child(danger);
         }
         if let StepPolicy::Blocked { reason } = &run.policy {
+            let (lead, rest) = match profile {
+                Some(p) if p.environment.is_production() => (
+                    "■ Blocked on production.".to_string(),
+                    format!(
+                        "{} opens read-only, so this write cannot run from Database Studio. Copy the SQL into your change process instead.",
+                        p.name
+                    ),
+                ),
+                _ => ("■ Blocked.".to_string(), reason.clone()),
+            };
+            let text = format!("{lead} {rest}");
             content = content.child(
                 div()
                     .flex()
                     .items_start()
-                    .gap(px(8.0))
+                    .gap(px(10.0))
                     .px(px(14.0))
                     .py(px(12.0))
                     .rounded(px(radii::CONTAINER))
                     .bg(t.prod_bg)
-                    .child(lucide(IconName::Lock, 15.0, t.prod_fg))
+                    .child(
+                        div()
+                            .mt(px(2.0))
+                            .child(lucide(IconName::Lock, 16.0, t.prod_fg)),
+                    )
                     .child(
                         div()
                             .flex_1()
                             .min_w_0()
-                            .text_size(px(type_scale::SMALL))
-                            .line_height(px(18.0))
+                            .text_size(px(type_scale::LABEL))
+                            .line_height(px(19.0))
                             .text_color(t.prod_fg)
-                            .child(format!("■ Blocked. {reason}")),
+                            .child(gpui_kit::StyledText::new(text).with_highlights([(
+                                0..lead.len(),
+                                gpui_kit::HighlightStyle {
+                                    font_weight: Some(FontWeight::SEMIBOLD),
+                                    ..Default::default()
+                                },
+                            )])),
                     ),
             );
         }
-        content = content.when(!blocked, |el| el.child(
+        content = content.child(
             div()
                 .flex()
-                .items_center()
+                .items_start()
                 .gap(px(8.0))
-                .text_size(px(type_scale::SMALL))
+                .text_size(px(12.5))
+                .line_height(px(18.0))
                 .text_color(t.text_secondary)
-                .child(lucide(IconName::ShieldCheck, 14.0, t.text_secondary))
-                .child(if implicit_commit {
-                    "MySQL and MariaDB commit schema changes immediately, so this runs without a transaction. Writes are never retried automatically."
-                } else {
+                .child(div().mt(px(2.0)).child(lucide(IconName::ShieldCheck, 14.0, t.text_secondary)))
+                .child(div().flex_1().min_w_0().child(if blocked {
+                    "Nothing runs from here. Writes are never retried automatically."
+                } else if in_transaction {
                     "Runs in one transaction. If anything fails it rolls back, and writes are never retried automatically."
-                }),
-        ));
+                } else {
+                    "MySQL and MariaDB commit schema changes immediately, so this runs without a transaction. Writes are never retried automatically."
+                })),
+        );
 
         let sql_for_copy = step.sql.clone();
         let mut footer = div()
@@ -1927,7 +2213,7 @@ impl StudioShell {
             .items_center()
             .gap(px(8.0))
             .child(
-                soft_button(t, ButtonTone::Ghost, ButtonSize::Medium, "Copy SQL", false)
+                dialog_button(t, ActionKind::Ghost, "Copy SQL", false)
                     .id("review-copy")
                     .on_click(cx.listener(move |this, _, _, cx| {
                         cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(
@@ -1938,92 +2224,64 @@ impl StudioShell {
                     })),
             )
             .child(
-                soft_button(
-                    t,
-                    ButtonTone::Ghost,
-                    ButtonSize::Medium,
-                    "Open in editor",
-                    false,
-                )
-                .id("review-open-editor")
-                .on_click({
-                    let sql = step.sql.clone();
-                    let pid = thread.profile_id;
-                    cx.listener(move |this, _, window, cx| {
-                        this.vm.modal = None;
-                        this.open_sql_in_editor(pid, sql.clone(), window, cx);
-                    })
-                }),
+                dialog_button(t, ActionKind::Ghost, "Open in editor", false)
+                    .id("review-open-editor")
+                    .on_click({
+                        let sql = step.sql.clone();
+                        let pid = thread.profile_id;
+                        cx.listener(move |this, _, window, cx| {
+                            this.vm.modal = None;
+                            this.open_sql_in_editor(pid, sql.clone(), window, cx);
+                        })
+                    }),
             )
             .child(div().flex_1());
 
         let profile_id = thread.profile_id;
         footer = footer.child(if running {
-            soft_button(
-                t,
-                ButtonTone::Secondary,
-                ButtonSize::Medium,
-                "Cancel",
-                false,
-            )
-            .id("review-cancel")
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.cancel_running_write(profile_id, cx);
-            }))
+            dialog_button(t, ActionKind::Secondary, "Cancel", false)
+                .id("review-cancel")
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.cancel_running_write(profile_id, cx);
+                }))
         } else {
-            soft_button(
-                t,
-                ButtonTone::Secondary,
-                ButtonSize::Medium,
-                "Back to thread",
-                false,
-            )
-            .id("review-cancel")
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.vm.modal = None;
-                cx.notify();
-            }))
+            dialog_button(t, ActionKind::Secondary, "Back to thread", false)
+                .id("review-cancel")
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.vm.modal = None;
+                    cx.notify();
+                }))
         });
 
         let run_button = if running {
-            div()
+            dialog_button(t, ActionKind::Primary, "Running…", false)
                 .id("review-run")
-                .flex_shrink_0()
-                .flex()
-                .items_center()
-                .gap(px(8.0))
-                .h(px(ds_design_system::sizes::ELEMENT_MD))
-                .px(px(12.0))
-                .rounded(px(radii::ELEMENT))
-                .bg(t.accent)
-                .text_size(px(type_scale::LABEL))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(t.on_accent)
-                .child(spinner("review-run-spin", 14.0, t.on_accent))
-                .child("Running…")
+                .child(spinner("review-run-spin", 13.0, t.on_accent))
+                .flex_row_reverse()
         } else if outcome.is_some() {
-            soft_button(
-                t,
-                ButtonTone::Primary,
-                ButtonSize::Medium,
-                "Review again",
-                false,
-            )
-            .id("review-run")
-            .on_click(cx.listener(|this, _, window, cx| {
-                this.review_again(window, cx);
-            }))
+            dialog_button(t, ActionKind::Primary, "Review again", false)
+                .id("review-run")
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.review_again(window, cx);
+                }))
         } else {
             let disabled = blocked || (destructive && !confirmed);
-            soft_button(
+            let label = match (facts.verb.as_str(), destructive, estimated_rows) {
+                ("DELETE", true, Some(n)) => format!(
+                    "Delete ≈ {} row{}",
+                    group_thousands(n),
+                    if n == 1 { "" } else { "s" }
+                ),
+                _ => facts.action_label(),
+            };
+            dialog_button(
                 t,
                 if destructive {
-                    ButtonTone::Destructive
+                    ActionKind::Danger
                 } else {
-                    ButtonTone::Primary
+                    ActionKind::Primary
                 },
-                ButtonSize::Medium,
-                facts.action_label(),
+                label,
                 disabled,
             )
             .id("review-run")
@@ -2035,13 +2293,46 @@ impl StudioShell {
         };
         footer = footer.child(run_button);
 
-        let title = if destructive {
-            "Review destructive change"
+        let (title, icon_bg, icon_fg) = if blocked {
+            ("Review change", t.prod_bg, t.prod_fg)
+        } else if destructive {
+            ("Review destructive change", t.danger_bg, t.danger)
         } else {
-            "Review change"
+            ("Review change", t.warning_bg, t.warning)
         };
-        dialog_frame(t, title, 640.0, content, footer, cx).into_any_element()
+        dialog_frame_with(
+            t,
+            DialogHead {
+                title: title.to_string(),
+                subtitle: Some(format!(
+                    "Step {} of “{}”, planned by {}",
+                    idx + 1,
+                    thread.title,
+                    thread.agent.label()
+                )),
+                icon: Some((IconName::TriangleAlert, icon_bg, icon_fg)),
+            },
+            640.0,
+            content,
+            footer,
+            cx,
+        )
+        .into_any_element()
     }
+}
+
+/// Whether a write step in `thread` waits for the user's review (the sidebar's "Review" pill).
+pub(super) fn waits_on_write(thread: &AgentThread) -> bool {
+    thread.turns.iter().any(|turn| {
+        let Some(plan) = turn.plan.as_ref() else {
+            return false;
+        };
+        turn.steps.iter().zip(&plan.steps).any(|(run, step)| {
+            step.access == StepAccess::Write
+                && matches!(run.status, StepStatus::Proposed)
+                && matches!(run.policy, StepPolicy::NeedsApproval)
+        })
+    })
 }
 
 /// `12480` → `12,480`.
@@ -2057,10 +2348,40 @@ pub(super) fn group_thousands(n: u64) -> String {
     out
 }
 
+/// Header of a dialog: title, optional subtitle, and an optional tinted icon tile.
+pub(super) struct DialogHead {
+    pub title: String,
+    pub subtitle: Option<String>,
+    pub icon: Option<(IconName, gpui_kit::Hsla, gpui_kit::Hsla)>,
+}
+
 /// Centred dialog on a scrim. Clicking the scrim closes it.
 pub(super) fn dialog_frame(
     t: &AstryxTokens,
     title: impl Into<String>,
+    width: f32,
+    content: impl IntoElement,
+    footer: impl IntoElement,
+    cx: &mut Context<StudioShell>,
+) -> impl IntoElement {
+    dialog_frame_with(
+        t,
+        DialogHead {
+            title: title.into(),
+            subtitle: None,
+            icon: None,
+        },
+        width,
+        content,
+        footer,
+        cx,
+    )
+}
+
+/// [`dialog_frame`] with a subtitle and an icon tile in the header.
+pub(super) fn dialog_frame_with(
+    t: &AstryxTokens,
+    head: DialogHead,
     width: f32,
     content: impl IntoElement,
     footer: impl IntoElement,
@@ -2097,27 +2418,58 @@ pub(super) fn dialog_frame(
                 .max_h_full()
                 .flex()
                 .flex_col()
+                .overflow_hidden()
                 .rounded(px(radii::PAGE))
                 .bg(t.popover)
                 .shadow(t.shadow_high())
                 .on_click(|_, _, cx| cx.stop_propagation())
                 .child(
                     div()
+                        .flex_shrink_0()
                         .flex()
-                        .items_center()
-                        .justify_between()
-                        .px(px(24.0))
-                        .pt(px(20.0))
-                        .pb(px(12.0))
+                        .items_start()
+                        .gap(px(12.0))
+                        .pt(px(22.0))
+                        .pr(px(22.0))
+                        .pb(px(14.0))
+                        .pl(px(26.0))
+                        .when_some(head.icon, |el, (icon, bg, fg)| {
+                            el.child(
+                                div()
+                                    .flex_shrink_0()
+                                    .size(px(36.0))
+                                    .rounded(px(radii::CONTAINER))
+                                    .bg(bg)
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .child(lucide(icon, 18.0, fg)),
+                            )
+                        })
                         .child(
                             div()
-                                .text_size(px(type_scale::HEADING_2))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(t.text_primary)
-                                .child(title.into()),
+                                .flex_1()
+                                .min_w_0()
+                                .flex()
+                                .flex_col()
+                                .gap(px(2.0))
+                                .child(
+                                    div()
+                                        .text_size(px(type_scale::HEADING_2))
+                                        .line_height(px(24.0))
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(t.text_primary)
+                                        .child(head.title),
+                                )
+                                .children(head.subtitle.map(|sub| {
+                                    div()
+                                        .text_size(px(type_scale::LABEL))
+                                        .text_color(t.text_secondary)
+                                        .child(sub)
+                                })),
                         )
                         .child(
-                            icon_button_base(t, false)
+                            icon_button_sized(t, 32.0, false)
                                 .id("dialog-close")
                                 .child(lucide(IconName::X, 16.0, t.text_secondary))
                                 .on_click(cx.listener(|this, _, _, cx| {
@@ -2132,18 +2484,274 @@ pub(super) fn dialog_frame(
                         .flex_1()
                         .min_h_0()
                         .overflow_y_scroll()
-                        .px(px(24.0))
-                        .pb(px(8.0))
+                        .px(px(26.0))
+                        .pb(px(18.0))
                         .child(content),
                 )
-                .child(div().px(px(24.0)).pt(px(12.0)).pb(px(20.0)).child(footer)),
+                .child(
+                    div()
+                        .flex_shrink_0()
+                        .border_t_1()
+                        .border_color(t.border_subtle)
+                        .pt(px(14.0))
+                        .pr(px(22.0))
+                        .pb(px(20.0))
+                        .pl(px(26.0))
+                        .child(footer),
+                ),
         )
+}
+
+/// Button styles used in threads and dialogs (32 pt in cards, 36 pt in dialog footers).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum ActionKind {
+    Primary,
+    Secondary,
+    Ghost,
+    /// Surface-filled button on a tinted card (for example the agent error card).
+    OnTint,
+    Danger,
+}
+
+fn button_base(
+    t: &AstryxTokens,
+    kind: ActionKind,
+    label: impl Into<String>,
+    disabled: bool,
+    height: f32,
+    pad: f32,
+) -> gpui_kit::Div {
+    let (bg, fg, hover) = match kind {
+        ActionKind::Primary => (t.accent, t.on_accent, t.accent_hover),
+        ActionKind::Secondary => (t.surface_raised, t.text_primary, t.surface_hover),
+        ActionKind::Ghost => (
+            gpui_kit::transparent_black(),
+            t.text_secondary,
+            t.surface_hover,
+        ),
+        ActionKind::OnTint => (t.surface, t.text_primary, t.surface),
+        ActionKind::Danger => (t.danger_solid, t.on_danger, t.danger_solid),
+    };
+    let base = div()
+        .flex_shrink_0()
+        .flex()
+        .items_center()
+        .justify_center()
+        .gap(px(6.0))
+        .h(px(height))
+        .px(px(if kind == ActionKind::Ghost { 10.0 } else { pad }))
+        .rounded(px(radii::ELEMENT))
+        .text_size(px(type_scale::BODY))
+        .font_weight(FontWeight::MEDIUM)
+        .child(label.into());
+    if disabled {
+        base.bg(t.surface_raised).text_color(t.text_disabled)
+    } else {
+        base.bg(bg)
+            .text_color(fg)
+            .cursor_pointer()
+            .hover(move |s| s.bg(hover))
+    }
+}
+
+/// 32 pt action button inside thread cards.
+pub(super) fn action_button(
+    t: &AstryxTokens,
+    kind: ActionKind,
+    label: impl Into<String>,
+) -> gpui_kit::Div {
+    button_base(t, kind, label, false, 32.0, 14.0)
+}
+
+/// 36 pt button for dialog footers.
+pub(super) fn dialog_button(
+    t: &AstryxTokens,
+    kind: ActionKind,
+    label: impl Into<String>,
+    disabled: bool,
+) -> gpui_kit::Div {
+    button_base(t, kind, label, disabled, 36.0, 16.0)
+}
+
+/// Environment pill with an optional suffix (`△ STAGING orders-db`).
+pub(super) fn env_pill(
+    t: &AstryxTokens,
+    env: Environment,
+    suffix: Option<String>,
+    height: f32,
+) -> gpui_kit::Div {
+    let (bg, fg) = match env {
+        Environment::Production => (t.prod_bg, t.prod_fg),
+        Environment::Staging => (t.warning_bg, t.warning),
+        Environment::Dev => (t.success_bg, t.success),
+        Environment::Local => (t.surface_raised, t.text_secondary),
+    };
+    let label = match suffix {
+        Some(s) => format!("{} {} {s}", env_symbol(env), env.label()),
+        None => format!("{} {}", env_symbol(env), env.label()),
+    };
+    div()
+        .flex_shrink_0()
+        .flex()
+        .items_center()
+        .h(px(height))
+        .px(px(8.0))
+        .rounded_full()
+        .bg(bg)
+        .text_size(px(type_scale::CAPTION))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(fg)
+        .child(label)
+}
+
+/// "What to do: …" with the lead in semibold and `code` spans in mono.
+fn what_to_do(text: &str) -> gpui_kit::StyledText {
+    let lead = "What to do: ";
+    let full = format!("{lead}{text}");
+    let (plain, mut runs) = code_runs(&full);
+    runs.insert(
+        0,
+        (
+            0..lead.len(),
+            gpui_kit::HighlightStyle {
+                font_weight: Some(FontWeight::SEMIBOLD),
+                ..Default::default()
+            },
+        ),
+    );
+    styled_with_mono(plain, runs)
+}
+
+/// Text whose `backtick` spans render in mono (and `code_colour`).
+pub(super) fn inline_code(text: &str, code_colour: gpui_kit::Hsla) -> gpui_kit::StyledText {
+    let (plain, mut runs) = code_runs(text);
+    for (_, style) in &mut runs {
+        style.color = Some(code_colour);
+    }
+    styled_with_mono(plain, runs)
+}
+
+/// Removes backticks and returns highlight ranges for the code spans between them.
+fn code_runs(
+    text: &str,
+) -> (
+    String,
+    Vec<(std::ops::Range<usize>, gpui_kit::HighlightStyle)>,
+) {
+    let mut plain = String::with_capacity(text.len());
+    let mut runs = Vec::new();
+    let mut open: Option<usize> = None;
+    for ch in text.chars() {
+        if ch == '`' {
+            match open.take() {
+                Some(start) => runs.push((start..plain.len(), gpui_kit::HighlightStyle::default())),
+                None => open = Some(plain.len()),
+            }
+        } else {
+            plain.push(ch);
+        }
+    }
+    (plain, runs)
+}
+
+/// Applies `runs` and sets the mono family on every run except a leading bold lead-in.
+fn styled_with_mono(
+    plain: String,
+    runs: Vec<(std::ops::Range<usize>, gpui_kit::HighlightStyle)>,
+) -> gpui_kit::StyledText {
+    let mono: Vec<(std::ops::Range<usize>, SharedString)> = runs
+        .iter()
+        .filter(|(_, style)| style.font_weight.is_none())
+        .map(|(r, _)| (r.clone(), SharedString::from(type_scale::MONO_FAMILY)))
+        .collect();
+    gpui_kit::StyledText::new(plain)
+        .with_highlights(runs)
+        .with_font_family_overrides(mono)
+}
+
+/// `/Users/name/.opencode/bin/opencode` → `~/.opencode/bin/opencode`.
+fn tilde_home(path: &str) -> String {
+    match std::env::var("HOME") {
+        Ok(home) if !home.is_empty() && path.starts_with(&home) => {
+            format!("~{}", &path[home.len()..])
+        }
+        _ => path.to_string(),
+    }
+}
+
+/// "PostgreSQL · via SSH tunnel · read-write" for the review dialog.
+fn connection_detail(p: &ConnectionProfile) -> String {
+    let mut parts = vec![p.engine.display_name().to_string()];
+    let hop = p
+        .transport
+        .hops
+        .iter()
+        .rev()
+        .find(|h| !matches!(h, ds_domain::TransportHop::Direct));
+    if let Some(h) = hop {
+        parts.push(match h {
+            ds_domain::TransportHop::Ssh { .. } => "via SSH tunnel".to_string(),
+            ds_domain::TransportHop::GcpCloudSqlProxy { .. } => "Cloud SQL Auth Proxy".to_string(),
+            other => format!("via {}", other.label()),
+        });
+    }
+    parts.push(
+        if p.readonly {
+            "read-only"
+        } else {
+            "read-write"
+        }
+        .to_string(),
+    );
+    parts.join(" · ")
+}
+
+/// Whether a write step runs inside one transaction on this engine. MySQL and MariaDB commit
+/// DDL implicitly, so only their data-change statements are transactional.
+fn runs_in_transaction(engine: EngineKind, verb: &str) -> bool {
+    let data_change = matches!(verb, "INSERT" | "UPDATE" | "DELETE" | "MERGE" | "REPLACE");
+    !matches!(engine, EngineKind::Mysql | EngineKind::MariaDb) || data_change
+}
+
+/// Tables named after `FROM` or `JOIN` in a read, in order and without duplicates.
+pub(super) fn referenced_tables(sql: &str) -> Vec<String> {
+    use ds_design_system::SqlTokenKind as K;
+    let toks: Vec<(String, K)> = ds_design_system::sql_tokens(sql)
+        .into_iter()
+        .filter(|(_, k)| *k != K::Whitespace && *k != K::Comment)
+        .map(|(r, k)| (sql[r].to_string(), k))
+        .collect();
+    let mut out: Vec<String> = Vec::new();
+    let mut i = 0;
+    while i < toks.len() {
+        let (word, kind) = &toks[i];
+        if *kind == K::Keyword
+            && (word.eq_ignore_ascii_case("FROM") || word.eq_ignore_ascii_case("JOIN"))
+        {
+            // Skip a sub-select: `FROM (SELECT …)`.
+            if let Some((name, K::Identifier)) = toks.get(i + 1) {
+                let mut name = name.clone();
+                // Schema-qualified: keep the table part only.
+                if let (Some((dot, K::Punctuation)), Some((tbl, K::Identifier))) =
+                    (toks.get(i + 2), toks.get(i + 3))
+                    && dot == "."
+                {
+                    name = tbl.clone();
+                    i += 2;
+                }
+                if !out.contains(&name) {
+                    out.push(name);
+                }
+            }
+        }
+        i += 1;
+    }
+    out
 }
 
 fn suggestion_card(
     t: &AstryxTokens,
     id: impl Into<SharedString>,
-    icon: IconName,
     title: impl Into<String>,
     sub: impl Into<String>,
 ) -> gpui_kit::Stateful<gpui_kit::Div> {
@@ -2151,72 +2759,174 @@ fn suggestion_card(
     div()
         .id(id.into())
         .flex()
-        .items_start()
-        .gap(px(12.0))
-        .px(px(16.0))
-        .py(px(14.0))
+        .flex_col()
+        .gap(px(2.0))
+        .px(px(14.0))
+        .py(px(12.0))
         .rounded(px(radii::CONTAINER))
         .border_1()
         .border_color(t.border)
         .bg(t.surface)
         .cursor_pointer()
         .hover(move |s| s.bg(hover))
-        .child(lucide(icon, 17.0, t.text_secondary))
         .child(
             div()
-                .flex()
-                .flex_col()
-                .gap(px(2.0))
-                .min_w_0()
-                .child(
-                    div()
-                        .text_size(px(type_scale::LABEL + 0.5))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(t.text_primary)
-                        .child(title.into()),
-                )
-                .child(
-                    div()
-                        .text_size(px(type_scale::SMALL))
-                        .text_color(t.text_secondary)
-                        .child(sub.into()),
-                ),
+                .text_size(px(type_scale::BODY))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(t.text_primary)
+                .child(title.into()),
+        )
+        .child(
+            div()
+                .text_size(px(type_scale::SMALL))
+                .text_color(t.text_muted)
+                .child(sub.into()),
         )
 }
 
+/// Read-only SQL on the sunken ground, coloured with the Astryx syntax palette.
 pub(super) fn sql_block(t: &AstryxTokens, sql: &str) -> impl IntoElement {
     div()
         .px(px(12.0))
         .py(px(10.0))
         .rounded(px(radii::ELEMENT))
         .bg(t.sunken)
-        .border_1()
-        .border_color(t.border_subtle)
+        .overflow_hidden()
+        .whitespace_nowrap()
         .font_family(type_scale::MONO_FAMILY)
         .text_size(px(type_scale::CODE))
         .line_height(px(19.0))
         .text_color(t.text_primary)
-        .child(sql.trim().to_string())
+        .child(ds_design_system::sql_text(t, sql.trim()))
 }
 
-fn result_preview(t: &AstryxTokens, res: &ds_engine::QueryExecutionResult) -> impl IntoElement {
+/// Groups the integer part of a plain decimal (`48210.40` → `48,210.40`); anything that is
+/// not a plain number is returned unchanged. Presentation only: the value is not rounded.
+pub(super) fn group_number_text(text: &str) -> String {
+    let (sign, rest) = match text.strip_prefix('-') {
+        Some(r) => ("-", r),
+        None => ("", text),
+    };
+    let (int, frac) = match rest.split_once('.') {
+        Some((i, f)) => (i, Some(f)),
+        None => (rest, None),
+    };
+    let plain = !int.is_empty()
+        && int.chars().all(|c| c.is_ascii_digit())
+        && frac.is_none_or(|f| !f.is_empty() && f.chars().all(|c| c.is_ascii_digit()));
+    if !plain || int.len() > 19 {
+        return text.to_string();
+    }
+    let grouped = int
+        .parse::<u64>()
+        .map(group_thousands)
+        .unwrap_or_else(|_| int.to_string());
+    match frac {
+        Some(f) => format!("{sign}{grouped}.{f}"),
+        None => format!("{sign}{grouped}"),
+    }
+}
+
+/// Whether a column holds numbers (right-aligned, mono) from its database type name.
+pub(super) fn is_numeric_type(type_name: &str) -> bool {
+    let ty = type_name.trim().to_ascii_lowercase();
+    let base = ty.split(['(', ' ']).next().unwrap_or("");
+    matches!(
+        base,
+        "int"
+            | "int2"
+            | "int4"
+            | "int8"
+            | "integer"
+            | "smallint"
+            | "bigint"
+            | "tinyint"
+            | "mediumint"
+            | "numeric"
+            | "decimal"
+            | "real"
+            | "float"
+            | "float4"
+            | "float8"
+            | "double"
+            | "money"
+            | "serial"
+            | "bigserial"
+    ) || ty.starts_with("double precision")
+        || ty.starts_with("unsigned")
+}
+
+#[allow(clippy::too_many_arguments)]
+fn result_preview(
+    t: &AstryxTokens,
+    res: &ds_engine::QueryExecutionResult,
+    auto_ran: bool,
+    sql_shown: bool,
+    key: SharedString,
+    on_open: impl Fn(&gpui_kit::ClickEvent, &mut Window, &mut gpui_kit::App) + 'static,
+    on_toggle_sql: impl Fn(&gpui_kit::ClickEvent, &mut Window, &mut gpui_kit::App) + 'static,
+) -> impl IntoElement {
+    let link = |id: String, label: &'static str| {
+        div()
+            .id(SharedString::from(id))
+            .cursor_pointer()
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(t.text_secondary)
+            .hover(|s| s.text_color(t.text_primary))
+            .child(label)
+    };
+    let footer = |meta: String| {
+        div()
+            .flex()
+            .items_center()
+            .gap(px(12.0))
+            .px(px(12.0))
+            .py(px(6.0))
+            .text_size(px(type_scale::SMALL))
+            .text_color(t.text_muted)
+            .child(div().flex_1().min_w_0().child(meta))
+            .child(link(format!("res-open-{key}"), "Open in editor").on_click(on_open))
+            .child(
+                link(
+                    format!("res-sql-{key}"),
+                    if sql_shown { "Hide SQL" } else { "Show SQL" },
+                )
+                .on_click(on_toggle_sql),
+            )
+    };
+    let auto_note = if auto_ran {
+        " · ran automatically in Act mode"
+    } else {
+        ""
+    };
     let Some(set) = res.result_sets.first() else {
         let affected = res
             .metrics
             .affected_rows
-            .map(|n| format!("{n} row(s) affected"))
+            .map(|n| {
+                format!(
+                    "{} row{} affected",
+                    group_thousands(n),
+                    if n == 1 { "" } else { "s" }
+                )
+            })
             .unwrap_or_else(|| "Statement completed".to_string());
         return div()
-            .text_size(px(type_scale::SMALL))
-            .text_color(t.text_secondary)
-            .child(format!("{affected} · {} ms", res.metrics.elapsed_ms))
+            .rounded(px(radii::ELEMENT))
+            .border_1()
+            .border_color(t.border)
+            .overflow_hidden()
+            .child(footer(format!(
+                "{affected} · {} ms{auto_note}",
+                res.metrics.elapsed_ms
+            )))
             .into_any_element();
     };
-    let cols: Vec<String> = set
+    let cols: Vec<(String, bool)> = set
         .columns
         .iter()
         .take(RESULT_PREVIEW_COLS)
-        .map(|c| c.name.clone())
+        .map(|c| (c.name.clone(), is_numeric_type(&c.type_name)))
         .collect();
 
     let mut grid = div()
@@ -2231,83 +2941,93 @@ fn result_preview(t: &AstryxTokens, res: &ds_engine::QueryExecutionResult) -> im
                 .w_full()
                 .flex()
                 .bg(t.sunken)
-                .children(cols.iter().map(|c| {
+                .border_b_1()
+                .border_color(t.border)
+                .children(cols.iter().map(|(name, num)| {
                     div()
                         .flex_1()
                         .flex_basis(px(0.0))
                         .min_w_0()
-                        .px(px(10.0))
+                        .px(px(12.0))
                         .py(px(6.0))
                         .overflow_hidden()
                         .whitespace_nowrap()
                         .text_ellipsis()
-                        .text_size(px(type_scale::CAPTION))
+                        .when(*num, |el| el.text_right())
+                        .text_size(px(type_scale::SMALL))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(t.text_secondary)
-                        .child(c.clone())
+                        .child(name.clone())
                 })),
         );
     for row in set.rows.iter().take(RESULT_PREVIEW_ROWS) {
-        grid = grid.child(
-            div()
-                .w_full()
-                .flex()
-                .border_t_1()
-                .border_color(t.border_subtle)
-                .children(row.cells.iter().take(RESULT_PREVIEW_COLS).map(|v| {
-                    div()
-                        .flex_1()
-                        .flex_basis(px(0.0))
-                        .min_w_0()
-                        .px(px(10.0))
-                        .py(px(6.0))
-                        .overflow_hidden()
-                        .whitespace_nowrap()
-                        .text_ellipsis()
-                        .font_family(type_scale::MONO_FAMILY)
-                        .text_size(px(type_scale::SMALL))
-                        .text_color(if v.is_null() {
-                            t.text_muted
-                        } else {
-                            t.text_primary
-                        })
-                        .child(v.display_truncated(60))
-                })),
-        );
+        grid =
+            grid.child(
+                div()
+                    .w_full()
+                    .flex()
+                    .border_b_1()
+                    .border_color(t.border_subtle)
+                    .children(row.cells.iter().take(RESULT_PREVIEW_COLS).enumerate().map(
+                        |(i, v)| {
+                            let num = cols.get(i).is_some_and(|c| c.1);
+                            div()
+                                .flex_1()
+                                .flex_basis(px(0.0))
+                                .min_w_0()
+                                .px(px(12.0))
+                                .py(px(6.0))
+                                .overflow_hidden()
+                                .whitespace_nowrap()
+                                .text_ellipsis()
+                                .when(num, |el| {
+                                    el.text_right().font_family(type_scale::MONO_FAMILY)
+                                })
+                                .text_size(px(type_scale::CODE))
+                                .line_height(px(18.0))
+                                .text_color(if v.is_null() {
+                                    t.text_disabled
+                                } else {
+                                    t.text_primary
+                                })
+                                .child(if v.is_null() {
+                                    "NULL".to_string()
+                                } else if num {
+                                    group_number_text(&v.display_truncated(60))
+                                } else {
+                                    v.display_truncated(60)
+                                })
+                        },
+                    )),
+            );
     }
     let more_cols = set.columns.len().saturating_sub(RESULT_PREVIEW_COLS);
-    div()
-        .flex()
-        .flex_col()
-        .gap(px(6.0))
-        .child(grid)
-        .child(
-            div()
-                .text_size(px(type_scale::CAPTION))
-                .text_color(t.text_secondary)
-                .child(format!(
-                    "{} row{}{}{} · {} ms{}",
-                    set.rows.len(),
-                    if set.rows.len() == 1 { "" } else { "s" },
-                    if set.rows.len() > RESULT_PREVIEW_ROWS {
-                        format!(", showing {RESULT_PREVIEW_ROWS}")
-                    } else {
-                        String::new()
-                    },
-                    if more_cols > 0 {
-                        format!(" · {more_cols} more column(s)")
-                    } else {
-                        String::new()
-                    },
-                    res.metrics.elapsed_ms,
-                    if res.metrics.preview_capped {
-                        " · preview cap reached"
-                    } else {
-                        ""
-                    }
-                )),
-        )
-        .into_any_element()
+    let n = set.rows.len();
+    let meta = format!(
+        "{} row{}{}{} · {} ms{}{auto_note}",
+        group_thousands(n as u64),
+        if n == 1 { "" } else { "s" },
+        if n > RESULT_PREVIEW_ROWS {
+            format!(" · first {RESULT_PREVIEW_ROWS} shown")
+        } else {
+            String::new()
+        },
+        if more_cols > 0 {
+            format!(
+                " · {more_cols} more column{}",
+                if more_cols == 1 { "" } else { "s" }
+            )
+        } else {
+            String::new()
+        },
+        res.metrics.elapsed_ms,
+        if res.metrics.preview_capped {
+            " · preview cap reached"
+        } else {
+            ""
+        },
+    );
+    grid.child(footer(meta)).into_any_element()
 }
 
 /// A rotating loader icon (static in offscreen previews).
@@ -2330,7 +3050,67 @@ pub(super) fn spinner(
 
 #[cfg(test)]
 mod tests {
-    use super::group_thousands;
+    use super::{
+        code_runs, group_number_text, group_thousands, is_numeric_type, referenced_tables,
+        runs_in_transaction,
+    };
+
+    #[test]
+    fn plain_numbers_are_grouped_and_others_left_alone() {
+        assert_eq!(group_number_text("48210.40"), "48,210.40");
+        assert_eq!(group_number_text("-1234567"), "-1,234,567");
+        assert_eq!(group_number_text("312"), "312");
+        assert_eq!(group_number_text("1e10"), "1e10");
+        assert_eq!(group_number_text("12."), "12.");
+        assert_eq!(group_number_text("NaN"), "NaN");
+    }
+    use ds_domain::EngineKind;
+
+    #[test]
+    fn referenced_tables_reads_from_and_join_targets() {
+        assert_eq!(
+            referenced_tables(
+                "SELECT r.name FROM orders o JOIN public.regions r ON r.id = o.region_id JOIN orders x ON true"
+            ),
+            vec!["orders".to_string(), "regions".to_string()]
+        );
+        assert!(referenced_tables("SELECT 1").is_empty());
+        assert!(referenced_tables("SELECT * FROM (SELECT 1) s").is_empty());
+    }
+
+    #[test]
+    fn backtick_spans_become_code_runs() {
+        let (plain, runs) = code_runs("Run `gemini` once, then `Re-scan`.");
+        assert_eq!(plain, "Run gemini once, then Re-scan.");
+        let spans: Vec<&str> = runs.iter().map(|(r, _)| &plain[r.clone()]).collect();
+        assert_eq!(spans, vec!["gemini", "Re-scan"]);
+        let (plain, runs) = code_runs("No code here");
+        assert_eq!(plain, "No code here");
+        assert!(runs.is_empty());
+    }
+
+    #[test]
+    fn numeric_types_are_recognised() {
+        for ty in [
+            "bigint",
+            "numeric(12,2)",
+            "double precision",
+            "INT4",
+            "decimal",
+        ] {
+            assert!(is_numeric_type(ty), "{ty}");
+        }
+        for ty in ["text", "varchar(20)", "timestamptz", "uuid", ""] {
+            assert!(!is_numeric_type(ty), "{ty}");
+        }
+    }
+
+    #[test]
+    fn mysql_ddl_runs_outside_a_transaction() {
+        assert!(runs_in_transaction(EngineKind::Postgres, "CREATE VIEW"));
+        assert!(runs_in_transaction(EngineKind::Mysql, "UPDATE"));
+        assert!(!runs_in_transaction(EngineKind::Mysql, "CREATE VIEW"));
+    }
 
     #[test]
     fn thousands_are_grouped() {

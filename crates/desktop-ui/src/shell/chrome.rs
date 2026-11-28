@@ -2,7 +2,7 @@
 //! connection card), and soft toast notifications.
 
 use super::*;
-use ds_design_system::{icon_button_base, monogram, type_scale};
+use ds_design_system::{icon_button_base, icon_button_sized, monogram_tinted, type_scale};
 
 impl StudioShell {
     pub(super) fn render_title_bar(
@@ -19,88 +19,112 @@ impl StudioShell {
             IconName::Moon
         };
 
-        TitleBar::new().child(
-            div()
-                .flex()
-                .items_center()
-                .w_full()
-                .gap(px(4.0))
-                .pr(px(10.0))
-                .child(
-                    icon_button_base(t, false)
-                        .id("tb-sidebar")
-                        .child(lucide(IconName::PanelLeft, 16.0, t.text_secondary))
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.toggle_sidebar(window, cx);
-                        })),
-                )
-                .child(
-                    icon_button_base(t, false)
-                        .id("tb-new-thread")
-                        .child(lucide(IconName::SquarePen, 16.0, t.text_secondary))
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.start_new_thread(window, cx);
-                        })),
-                )
-                .child(div().flex_1())
-                .child(
-                    div()
-                        .id("tb-search")
-                        .flex()
-                        .items_center()
-                        .gap(px(8.0))
-                        .w(px(360.0))
-                        .h(px(28.0))
-                        .px(px(12.0))
-                        .rounded_full()
-                        .bg(t.surface_raised)
-                        .cursor_pointer()
-                        .hover(|s| s.bg(t.surface_hover))
-                        .child(lucide(IconName::Search, 14.0, t.text_secondary))
-                        .child(
-                            div()
-                                .flex_1()
-                                .text_size(px(type_scale::SMALL + 0.5))
-                                .text_color(t.text_secondary)
-                                .child("Search, jump, or ask the agent"),
-                        )
-                        .child(keycap(t, "⌘K"))
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.toggle_command_palette(window, cx);
-                        })),
-                )
-                .child(div().flex_1())
-                .when(prod, |el| {
-                    el.child(
+        TitleBar::new()
+            .h(px(layout::TITLE_BAR_HEIGHT_PT))
+            // Room for the native traffic lights (16 pt inset, three 12 pt lights, 14 pt gap).
+            .pl(px(82.0))
+            .border_color(t.canvas)
+            .bg(t.canvas)
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .w_full()
+                    .h_full()
+                    .gap(px(6.0))
+                    .pr(px(12.0))
+                    .child(
+                        icon_button_sized(t, 32.0, false)
+                            .id("tb-sidebar")
+                            .child(lucide(IconName::PanelLeft, 16.0, t.text_secondary))
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.toggle_sidebar(window, cx);
+                            })),
+                    )
+                    .child(
+                        icon_button_sized(t, 32.0, false)
+                            .id("tb-new-thread")
+                            .child(lucide(IconName::SquarePen, 16.0, t.text_secondary))
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.start_new_thread(window, cx);
+                            })),
+                    )
+                    .child(div().flex_1())
+                    .child(
                         div()
+                            .id("tb-search")
                             .flex()
                             .items_center()
-                            .gap(px(5.0))
-                            .h(px(24.0))
-                            .px(px(10.0))
+                            .gap(px(8.0))
+                            .w(px(420.0))
+                            .max_w(gpui_kit::relative(0.44))
+                            .h(px(30.0))
+                            .pl(px(12.0))
+                            .pr(px(6.0))
                             .rounded_full()
-                            .bg(t.prod_bg)
-                            .text_size(px(type_scale::CAPTION))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(t.prod_fg)
-                            .child(lucide(IconName::Lock, 12.0, t.prod_fg))
-                            .child("■ Production · read-only"),
+                            .bg(t.surface)
+                            .shadow(t.shadow_low())
+                            .cursor_pointer()
+                            .child(lucide(IconName::Search, 14.0, t.text_muted))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .overflow_hidden()
+                                    .whitespace_nowrap()
+                                    .text_ellipsis()
+                                    .text_size(px(type_scale::BODY))
+                                    .text_color(t.text_muted)
+                                    .child("Search, jump, or ask the agent"),
+                            )
+                            .child(
+                                div()
+                                    .flex_shrink_0()
+                                    .px(px(6.0))
+                                    .h(px(20.0))
+                                    .flex()
+                                    .items_center()
+                                    .rounded(px(radii::INNER))
+                                    .bg(t.surface_raised)
+                                    .text_size(px(11.5))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(t.text_secondary)
+                                    .child("⌘K"),
+                            )
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.toggle_command_palette(window, cx);
+                            })),
                     )
-                })
-                .child(
-                    icon_button_base(t, false)
-                        .id("tb-theme")
-                        .child(lucide(theme_icon, 16.0, t.text_secondary))
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            let next = if this.tokens(window).is_dark {
-                                ThemeMode::Light
-                            } else {
-                                ThemeMode::Dark
-                            };
-                            this.apply_theme(next, window, cx);
-                        })),
-                ),
-        )
+                    .child(div().flex_1())
+                    .when(prod, |el| {
+                        el.child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .h(px(26.0))
+                                .px(px(10.0))
+                                .rounded_full()
+                                .bg(t.prod_bg)
+                                .text_size(px(type_scale::SMALL))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(t.prod_fg)
+                                .child("■ Production · read-only"),
+                        )
+                    })
+                    .child(
+                        icon_button_sized(t, 32.0, false)
+                            .id("tb-theme")
+                            .child(lucide(theme_icon, 16.0, t.text_secondary))
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                let next = if this.tokens(window).is_dark {
+                                    ThemeMode::Light
+                                } else {
+                                    ThemeMode::Dark
+                                };
+                                this.apply_theme(next, window, cx);
+                            })),
+                    ),
+            )
     }
 
     pub(super) fn render_app_sidebar(
@@ -112,39 +136,32 @@ impl StudioShell {
         let on_home = route == AppRoute::Ask && self.vm.ask.active_thread_id.is_none();
 
         let nav_item = |id: &'static str, icon: IconName, label: &'static str, active: bool| {
+            let fg = if active {
+                t.text_primary
+            } else {
+                t.text_secondary
+            };
             div()
                 .id(id)
                 .flex()
                 .items_center()
                 .gap(px(10.0))
-                .h(px(34.0))
+                .h(px(32.0))
                 .px(px(10.0))
                 .rounded(px(radii::ELEMENT))
                 .cursor_pointer()
                 .when(active, |el| el.bg(t.surface_raised))
-                .hover(|s| s.bg(t.surface_hover))
-                .child(lucide(
-                    icon,
-                    16.0,
-                    if active {
-                        t.text_primary
-                    } else {
-                        t.text_secondary
-                    },
-                ))
+                .when(!active, |el| el.hover(|s| s.bg(t.surface_hover)))
+                .child(lucide(icon, 16.0, fg))
                 .child(
                     div()
-                        .text_size(px(type_scale::LABEL + 0.5))
+                        .text_size(px(type_scale::BODY))
                         .font_weight(if active {
+                            FontWeight::SEMIBOLD
+                        } else {
                             FontWeight::MEDIUM
-                        } else {
-                            FontWeight::NORMAL
                         })
-                        .text_color(if active {
-                            t.text_primary
-                        } else {
-                            t.text_secondary
-                        })
+                        .text_color(fg)
                         .child(label),
                 )
         };
@@ -154,7 +171,7 @@ impl StudioShell {
             .flex_col()
             .gap(px(2.0))
             .child(
-                nav_item("nav-ask", IconName::Sparkles, "Ask", on_home).on_click(cx.listener(
+                nav_item("nav-ask", IconName::Sparkle, "Ask", on_home).on_click(cx.listener(
                     |this, _, window, cx| {
                         this.start_new_thread(window, cx);
                     },
@@ -163,7 +180,7 @@ impl StudioShell {
             .child(
                 nav_item(
                     "nav-workspace",
-                    IconName::Table2,
+                    IconName::Table,
                     "Data & SQL",
                     route == AppRoute::Workspace,
                 )
@@ -205,29 +222,32 @@ impl StudioShell {
             .overflow_y_scroll()
             .flex()
             .flex_col()
-            .gap(px(1.0))
+            .gap(px(2.0))
             .child(
                 div()
                     .px(px(10.0))
-                    .pt(px(6.0))
+                    .pt(px(8.0))
                     .pb(px(4.0))
-                    .child(section_header(t, "Threads")),
+                    .text_size(px(type_scale::SMALL))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(t.text_muted)
+                    .child("Threads"),
             );
         if self.vm.ask.threads.is_empty() {
             threads = threads.child(
                 div()
                     .px(px(10.0))
-                    .py(px(4.0))
-                    .text_size(px(type_scale::SMALL))
+                    .py(px(2.0))
+                    .text_size(px(12.5))
                     .line_height(px(18.0))
-                    .text_color(t.text_secondary)
-                    .child("Your conversations with the agent appear here, one per question."),
+                    .text_color(t.text_muted)
+                    .child("Each question you ask becomes a thread here."),
             );
         }
         for th in &self.vm.ask.threads {
             let tid = th.id;
             let active = route == AppRoute::Ask && self.vm.ask.active_thread_id == Some(tid);
-            let review = th.needs_review();
+            let review = super::ask::waits_on_write(th);
             let busy = th.is_busy();
             threads = threads.child(
                 div()
@@ -240,7 +260,7 @@ impl StudioShell {
                     .rounded(px(radii::ELEMENT))
                     .cursor_pointer()
                     .when(active, |el| el.bg(t.surface_raised))
-                    .hover(|s| s.bg(t.surface_hover))
+                    .when(!active, |el| el.hover(|s| s.bg(t.surface_hover)))
                     .child(
                         div()
                             .flex_1()
@@ -248,15 +268,36 @@ impl StudioShell {
                             .overflow_hidden()
                             .whitespace_nowrap()
                             .text_ellipsis()
-                            .text_size(px(type_scale::LABEL))
+                            .text_size(px(type_scale::BODY))
                             .text_color(t.text_primary)
                             .child(th.title.clone()),
                     )
-                    .when(busy, |el| {
-                        el.child(lucide(IconName::LoaderCircle, 13.0, t.text_secondary))
-                    })
                     .when(review && !busy, |el| {
-                        el.child(status_pill(t, "Review", SemanticTone::Warning))
+                        el.child(
+                            div()
+                                .flex_shrink_0()
+                                .h(px(18.0))
+                                .px(px(7.0))
+                                .flex()
+                                .items_center()
+                                .rounded_full()
+                                .bg(t.warning_bg)
+                                .text_size(px(type_scale::CAPTION))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(t.warning)
+                                .child("Review"),
+                        )
+                    })
+                    // The agent is working: a small info dot (the tooltip-free text cue is
+                    // the thread itself, which shows "Planning…" with a spinner).
+                    .when(busy, |el| {
+                        el.child(
+                            div()
+                                .flex_shrink_0()
+                                .size(px(6.0))
+                                .rounded_full()
+                                .bg(t.info),
+                        )
                     })
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.vm.ask.active_thread_id = Some(tid);
@@ -273,11 +314,22 @@ impl StudioShell {
             Some(p) => {
                 let pid = p.id;
                 let prof = p.clone();
+                let mut detail = if connected {
+                    format!("Connected · {}", p.engine.display_name())
+                } else {
+                    format!(
+                        "Not connected · {} · click to connect",
+                        p.engine.display_name()
+                    )
+                };
+                if p.readonly && !p.environment.is_production() {
+                    detail.push_str(" · read-only");
+                }
                 div()
                     .id("sidebar-conn")
                     .flex()
                     .flex_col()
-                    .gap(px(3.0))
+                    .gap(px(2.0))
                     .px(px(12.0))
                     .py(px(10.0))
                     .rounded(px(radii::CONTAINER))
@@ -291,11 +343,12 @@ impl StudioShell {
                             .gap(px(8.0))
                             .child(
                                 div()
+                                    .flex_shrink_0()
                                     .size(px(8.0))
                                     .rounded_full()
                                     .when(connected, |el| el.bg(t.success))
                                     .when(!connected, |el| {
-                                        el.border_1().border_color(t.text_secondary)
+                                        el.border_1().border_color(t.text_muted)
                                     }),
                             )
                             .child(
@@ -305,7 +358,7 @@ impl StudioShell {
                                     .overflow_hidden()
                                     .whitespace_nowrap()
                                     .text_ellipsis()
-                                    .text_size(px(type_scale::LABEL))
+                                    .text_size(px(type_scale::BODY))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(t.text_primary)
                                     .child(p.name.clone()),
@@ -315,21 +368,12 @@ impl StudioShell {
                     .child(
                         div()
                             .pl(px(16.0))
-                            .text_size(px(type_scale::CAPTION))
+                            .text_size(px(type_scale::SMALL))
                             .text_color(t.text_secondary)
                             .overflow_hidden()
                             .whitespace_nowrap()
                             .text_ellipsis()
-                            .child(format!(
-                                "{} · {}{}",
-                                p.engine.display_name(),
-                                if connected {
-                                    "Connected"
-                                } else {
-                                    "Not connected – click to connect"
-                                },
-                                if p.readonly { " · read-only" } else { "" }
-                            )),
+                            .child(detail),
                     )
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if this.vm.active_profile_ids.contains(&pid) {
@@ -351,23 +395,42 @@ impl StudioShell {
                 .shadow(t.shadow_low())
                 .child(
                     div()
-                        .text_size(px(type_scale::LABEL))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(t.text_primary)
-                        .child("No connection yet"),
+                        .flex()
+                        .items_center()
+                        .gap(px(8.0))
+                        .child(
+                            div()
+                                .size(px(8.0))
+                                .rounded_full()
+                                .border_1()
+                                .border_color(t.text_muted),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(type_scale::BODY))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(t.text_primary)
+                                .child("No connection yet"),
+                        ),
                 )
                 .child(
-                    ds_design_system::soft_button(
-                        t,
-                        ds_design_system::ButtonTone::Secondary,
-                        ds_design_system::ButtonSize::Medium,
-                        "Add connection",
-                        false,
-                    )
-                    .id("sidebar-add-conn")
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.open_connection_wizard(None, window, cx);
-                    })),
+                    div()
+                        .id("sidebar-add-conn")
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .h(px(32.0))
+                        .rounded(px(radii::ELEMENT))
+                        .bg(t.surface_raised)
+                        .cursor_pointer()
+                        .hover(|s| s.bg(t.surface_hover))
+                        .text_size(px(type_scale::BODY))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(t.text_primary)
+                        .child("Add connection")
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.open_connection_wizard(None, window, cx);
+                        })),
                 )
                 .into_any_element(),
         };
@@ -379,10 +442,10 @@ impl StudioShell {
             .flex()
             .flex_col()
             .gap(px(12.0))
-            .pl(px(10.0))
-            .pr(px(8.0))
-            .pt(px(4.0))
-            .pb(px(10.0))
+            .pl(px(12.0))
+            .pr(px(10.0))
+            .pt(px(6.0))
+            .pb(px(12.0))
             .bg(t.rail)
             .child(
                 div()
@@ -390,23 +453,29 @@ impl StudioShell {
                     .flex()
                     .items_center()
                     .gap(px(8.0))
-                    .h(px(34.0))
-                    .px(px(10.0))
+                    .h(px(36.0))
+                    .px(px(12.0))
                     .rounded(px(radii::ELEMENT))
-                    .bg(t.surface)
+                    .bg(t.accent)
                     .shadow(t.shadow_low())
                     .cursor_pointer()
-                    .hover(|s| s.bg(t.surface_hover))
-                    .child(lucide(IconName::SquarePen, 15.0, t.text_primary))
+                    .hover(|s| s.bg(t.accent_hover))
+                    .child(lucide(IconName::SquarePen, 16.0, t.on_accent))
                     .child(
                         div()
                             .flex_1()
-                            .text_size(px(type_scale::LABEL + 0.5))
+                            .text_size(px(type_scale::BODY))
                             .font_weight(FontWeight::MEDIUM)
-                            .text_color(t.text_primary)
+                            .text_color(t.on_accent)
                             .child("New thread"),
                     )
-                    .child(keycap(t, "⌘N"))
+                    .child(
+                        div()
+                            .text_size(px(type_scale::SMALL))
+                            .text_color(t.on_accent)
+                            .opacity(0.7)
+                            .child("⌘N"),
+                    )
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.start_new_thread(window, cx);
                     })),
@@ -419,18 +488,26 @@ impl StudioShell {
                     .flex()
                     .items_center()
                     .gap(px(10.0))
-                    .px(px(4.0))
-                    .child(monogram(t, "DS", 28.0))
+                    .pl(px(4.0))
+                    .pr(px(2.0))
+                    .pt(px(2.0))
+                    .child(monogram_tinted(
+                        "LW",
+                        28.0,
+                        12.0,
+                        t.accent_secondary_bg,
+                        t.accent_secondary,
+                    ))
                     .child(
                         div()
                             .flex_1()
-                            .text_size(px(type_scale::LABEL))
+                            .text_size(px(type_scale::BODY))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(t.text_primary)
                             .child("Local workspace"),
                     )
                     .child(
-                        icon_button_base(t, route == AppRoute::Settings)
+                        icon_button_sized(t, 32.0, route == AppRoute::Settings)
                             .id("sidebar-settings")
                             .child(lucide(IconName::Settings2, 16.0, t.text_secondary))
                             .on_click(cx.listener(|this, _, _, cx| {
