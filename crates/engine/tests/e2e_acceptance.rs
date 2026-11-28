@@ -306,3 +306,48 @@ fn ac11_tls_and_secret_redaction_invariants() {
     assert!(!clean.contains("MyS3cretPass"));
     assert!(!clean.contains("tok_123456789"));
 }
+
+#[tokio::test]
+async fn deleting_a_profile_removes_its_keychain_secret_and_keeps_others() {
+    let dir = TempDir::new().unwrap();
+    let services = test_services(&dir);
+
+    let mut doomed = ConnectionProfile::new_network(
+        "orders-db",
+        EngineKind::Postgres,
+        "db.example.com",
+        5432,
+        "orders",
+        "app",
+        Environment::Staging,
+    );
+    doomed.remember_secret = true;
+    doomed.auth_secret_ref = Some(doomed.secret_handle());
+    let kept = ConnectionProfile::new_sqlite("local", "/tmp/acme.sqlite3".into());
+    for p in [&doomed, &kept] {
+        services.repo.upsert_profile(p).unwrap();
+        services
+            .secrets
+            .put_persistent(&p.secret_handle(), &SecretString::new("pw"))
+            .unwrap();
+    }
+
+    services.delete_profile(&doomed).await.unwrap();
+
+    assert!(
+        services
+            .secrets
+            .get(&doomed.secret_handle())
+            .unwrap()
+            .is_none()
+    );
+    assert!(services.repo.get_profile(doomed.id).unwrap().is_none());
+    assert!(
+        services
+            .secrets
+            .get(&kept.secret_handle())
+            .unwrap()
+            .is_some()
+    );
+    assert!(services.repo.get_profile(kept.id).unwrap().is_some());
+}

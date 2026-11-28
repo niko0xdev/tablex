@@ -113,6 +113,52 @@ impl StudioShell {
         .detach();
     }
 
+    /// Deletes a saved connection with its Keychain secrets. If a secret cannot be removed the
+    /// profile is kept and the error is shown, so nothing is orphaned in the Keychain.
+    pub(super) fn delete_profile(&mut self, profile: ConnectionProfile, cx: &mut Context<Self>) {
+        let pid = profile.id;
+        let services = self.services.clone();
+        let handle = self.tokio.clone();
+        cx.spawn(async move |this, cx| {
+            let name = profile.name.clone();
+            let res = handle
+                .spawn(async move { services.delete_profile(&profile).await })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                match res {
+                    Ok(Ok(())) => {
+                        this.vm.active_profile_ids.retain(|id| *id != pid);
+                        this.vm.explorer.namespaces.remove(&pid);
+                        this.vm.tabs.retain(|t| t.profile_id != pid);
+                        if this
+                            .vm
+                            .active_tab_id
+                            .is_some_and(|id| !this.vm.tabs.iter().any(|t| t.id == id))
+                        {
+                            this.vm.active_tab_id = this.vm.tabs.last().map(|t| t.id);
+                        }
+                        if this.vm.selected_profile_id == Some(pid) {
+                            this.vm.selected_profile_id = None;
+                        }
+                        this.vm.banner_info = Some(format!("Deleted {name}."));
+                    }
+                    Ok(Err(e)) => {
+                        this.vm.banner_error = Some((
+                            format!("{name} was kept: {}", e.message),
+                            e.remediation.or(e.detail),
+                        ));
+                    }
+                    Err(e) => {
+                        this.vm.banner_error = Some((format!("Delete failed: {e}"), None));
+                    }
+                }
+                this.vm.profiles = this.services.repo.list_profiles().unwrap_or_default();
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     pub(super) fn open_table_tab(
         &mut self,
         profile_id: Uuid,

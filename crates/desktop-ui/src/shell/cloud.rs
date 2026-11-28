@@ -115,6 +115,22 @@ fn expired_remediation(acc: &CloudAccount) -> String {
     }
 }
 
+/// Confirmation copy for deleting a profile. It only mentions the Keychain when the profile
+/// has a saved password there.
+fn delete_confirm_copy(p: &ConnectionProfile) -> String {
+    if p.remember_secret || p.auth_secret_ref.is_some() {
+        format!(
+            "Delete {}? Its saved password is removed from Keychain too. This cannot be undone.",
+            p.name
+        )
+    } else {
+        format!(
+            "Delete {}? It is disconnected and removed from this Mac. This cannot be undone.",
+            p.name
+        )
+    }
+}
+
 fn hop_name(h: &TransportHop) -> &'static str {
     match h {
         TransportHop::Direct => "Direct",
@@ -360,6 +376,7 @@ impl StudioShell {
         let prof_open = p.clone();
         let prof_check = p.clone();
         let prof_edit = p.clone();
+        let prof_delete = p.clone();
 
         let status = div()
             .flex()
@@ -552,10 +569,7 @@ impl StudioShell {
                             .text_size(px(type_scale::SMALL))
                             .line_height(px(18.0))
                             .text_color(t.danger)
-                            .child(format!(
-                                "Delete '{}'? It is disconnected and removed from this Mac. This cannot be undone.",
-                                p.name
-                            )),
+                            .child(delete_confirm_copy(p)),
                     )
                     .child(
                         div()
@@ -563,12 +577,20 @@ impl StudioShell {
                             .justify_end()
                             .gap(px(8.0))
                             .child(
-                                soft_button(t, ButtonTone::Ghost, ButtonSize::Small, "Cancel", false)
-                                    .id(SharedString::from(format!("conn-del-cancel-{pid}")))
-                                    .on_click(cx.listener(|_, _, _, cx| {
+                                soft_button(
+                                    t,
+                                    ButtonTone::Ghost,
+                                    ButtonSize::Small,
+                                    "Cancel",
+                                    false,
+                                )
+                                .id(SharedString::from(format!("conn-del-cancel-{pid}")))
+                                .on_click(cx.listener(
+                                    |_, _, _, cx| {
                                         cx.default_global::<ConnectionsUi>().confirm_delete = None;
                                         cx.notify();
-                                    })),
+                                    },
+                                )),
                             )
                             .child(
                                 soft_button(
@@ -579,17 +601,12 @@ impl StudioShell {
                                     false,
                                 )
                                 .id(SharedString::from(format!("conn-del-confirm-{pid}")))
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    cx.default_global::<ConnectionsUi>().confirm_delete = None;
-                                    this.disconnect_profile(pid, cx);
-                                    let _ = this.services.repo.delete_profile(pid);
-                                    this.vm.profiles =
-                                        this.services.repo.list_profiles().unwrap_or_default();
-                                    if this.vm.selected_profile_id == Some(pid) {
-                                        this.vm.selected_profile_id = None;
-                                    }
-                                    cx.notify();
-                                })),
+                                .on_click(cx.listener(
+                                    move |this, _, _, cx| {
+                                        cx.default_global::<ConnectionsUi>().confirm_delete = None;
+                                        this.delete_profile(prof_delete.clone(), cx);
+                                    },
+                                )),
                             ),
                     ),
             );
@@ -1359,7 +1376,10 @@ fn resource_row(
 
 #[cfg(test)]
 mod tests {
-    use super::{azure_bastion_parts, draft_from_database, engine_from_hint, route_summary};
+    use super::{
+        azure_bastion_parts, delete_confirm_copy, draft_from_database, engine_from_hint,
+        route_summary,
+    };
     use crate::state::TransportKindChoice;
     use ds_domain::{
         CloudProvider, ConnectionProfile, DiscoveredResource, DiscoveredResourceKind, EngineKind,
@@ -1421,5 +1441,16 @@ mod tests {
             Environment::Production,
         );
         assert_eq!(route_summary(&p), "Direct · TLS verify full");
+    }
+
+    #[test]
+    fn delete_copy_mentions_keychain_only_when_a_password_is_saved() {
+        let mut p = ConnectionProfile::new_sqlite("local", "/tmp/a.sqlite3".into());
+        assert!(!delete_confirm_copy(&p).contains("Keychain"));
+        p.remember_secret = true;
+        assert!(
+            delete_confirm_copy(&p)
+                .starts_with("Delete local? Its saved password is removed from Keychain too.")
+        );
     }
 }

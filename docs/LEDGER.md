@@ -63,7 +63,7 @@ Known limitations and follow-ups:
 - Threads live for the session only. They are not persisted, because plans contain SQL text and production history policy (ADR-009) omits SQL; persistence needs a redaction design first.
 - Interactive GUI QA in a visible window (VoiceOver, IME, pointer flows) is still manual (AC12); screen capture of a live window was unavailable on this host without Screen Recording permission, so visual checks used the offscreen renderer.
 - Grid edits are refused in `ops.rs` (not only disabled in the UI) for read-only profiles and for production when `strict_prod_readonly` is on; the connection dialog also locks read-only on for production.
-- Deleting a saved connection does not yet remove its Keychain item (unchanged behaviour).
+- Deleting a saved connection now removes the Keychain items it owns (database password and any SSH or SOCKS5 secrets) through `ds_credential_store::delete_profile_secrets`; if Keychain removal fails, the connection is kept and the error is shown (`cargo test -p ds-credential-store`, `cargo test -p ds-engine --test e2e_acceptance`).
 
 ## Remaining External / Environment-Dependent Gates
 
