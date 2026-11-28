@@ -552,7 +552,12 @@ impl StudioShell {
                     .py(px(7.0))
                     .rounded(px(radii::ELEMENT))
                     .cursor_pointer()
-                    .when(active, |el| el.bg(t.surface_raised))
+                    .when(active, |el| {
+                        el.bg(t.surface)
+                            .border_1()
+                            .border_color(t.border)
+                            .font_weight(FontWeight::SEMIBOLD)
+                    })
                     .when(!active, |el| el.hover(|s| s.bg(t.surface_hover)))
                     .child(div().pt(px(2.0)).child(lucide(
                         IconName::MessageSquare,
@@ -656,7 +661,7 @@ impl StudioShell {
                         div()
                             .flex_1()
                             .text_size(px(type_scale::BODY))
-                            .font_weight(FontWeight::MEDIUM)
+                            .font_weight(FontWeight::SEMIBOLD)
                             .text_color(t.on_accent)
                             .child("New chat"),
                     )

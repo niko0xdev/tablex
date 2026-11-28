@@ -1,11 +1,11 @@
-//! Astryx Native semantic tokens for Database Studio.
+//! Aurora semantic tokens for Database Studio.
 //!
-//! The palette follows the Astryx "Neutral" theme (as published on astryx.atmeta.com):
-//! monochrome primary actions, soft warm-neutral surfaces, generous radii, and low,
-//! diffuse shadows. Status colours are muted tints with dark-on-light (or light-on-dark)
-//! text so every foreground/background pair meets WCAG 2.1 AA (>= 4.5:1).
+//! The palette follows the Aurora workspace design system: warm paper neutrals (`page`,
+//! `surf`, `soft`, `line`), a single violet accent for primary actions and focus, muted
+//! status tints, and pastel tiles for identity marks. Every foreground/background text pair
+//! meets WCAG 2.1 AA (>= 4.5:1); the tests below pin the pairs the interface uses.
 //!
-//! Field names are stable across the redesign so feature code reads semantic roles
+//! Field names are stable across redesigns so feature code reads semantic roles
 //! (`surface`, `text_secondary`, `danger_bg`, …) and never raw hex values.
 
 use ds_domain::{ThemeMode, UiDensity};
@@ -13,27 +13,34 @@ use gpui_kit::component::highlighter::{HighlightTheme, SyntaxColors};
 use gpui_kit::component::{Theme, ThemeMode as ComponentThemeMode};
 use gpui_kit::{App, BoxShadow, Hsla, Rgba, Window, point, px, rgb, rgba};
 
+use crate::fonts;
+
 #[derive(Debug, Clone, Copy)]
 pub struct AstryxTokens {
     pub is_dark: bool,
-    /// Window background behind the sidebar and floating panels (`color-background-body`).
+    /// Window background behind the sidebar and the floating main panel (Aurora `page`).
     pub canvas: Hsla,
     /// Sidebar background; equal to `canvas` so the main panel floats.
     pub rail: Hsla,
-    /// Main panel and card background (`color-background-surface`).
+    /// Main panel and card background (Aurora `surf`).
     pub surface: Hsla,
-    /// Neutral fill for chips, secondary buttons, and keycaps (`color-neutral`).
+    /// Quiet fill for chips, secondary buttons, segmented controls, and keycaps (Aurora `soft`).
     pub surface_raised: Hsla,
-    /// Hover overlay (`color-overlay-hover`).
+    /// Translucent hover overlay, visible on both `surface` and `surface_raised`.
     pub surface_hover: Hsla,
-    /// Popovers, composer, and dialogs (`color-background-popover`).
+    /// Selected navigation row and active segment track (Aurora `act`).
+    pub active: Hsla,
+    /// Popovers, the composer, and dialogs. In dark mode this equals `surface` so `soft`
+    /// tracks and chips keep their contrast inside dialogs; the ring and shadow lift it.
     pub popover: Hsla,
-    /// Sunken areas such as code blocks and the SQL editor gutter.
+    /// Sunken areas such as code blocks, the SQL editor, and command previews (Aurora `page`).
     pub sunken: Hsla,
-    /// Modal scrim (`color-overlay`).
+    /// Modal scrim.
     pub scrim: Hsla,
+    /// Hairline used as a 1 pt ring around cards and panels (Aurora `line`).
     pub border: Hsla,
     pub border_subtle: Hsla,
+    /// Inputs, unchecked radios, and switch tracks (Aurora `line-strong`).
     pub border_strong: Hsla,
     /// Focus ring colour (kept under its historical name).
     pub border_glow: Hsla,
@@ -41,12 +48,16 @@ pub struct AstryxTokens {
     pub text_secondary: Hsla,
     pub text_muted: Hsla,
     pub text_disabled: Hsla,
-    /// Primary action fill (`color-accent`): near-black in light, near-white in dark.
+    /// Text on an ink fill, e.g. a selected filter chip (Aurora `on-ink`).
+    pub on_ink: Hsla,
+    /// Primary action fill and focus colour (Aurora `g`, violet).
     pub accent: Hsla,
     pub accent_hover: Hsla,
+    /// Accent text on its tint, links, and the `Violet` tone (Aurora `g-d` on `g-t`).
     pub accent_secondary: Hsla,
     pub accent_secondary_bg: Hsla,
     pub on_accent: Hsla,
+    /// Running and informational states (Aurora `bl`).
     pub info: Hsla,
     pub info_bg: Hsla,
     pub selection: Hsla,
@@ -63,9 +74,9 @@ pub struct AstryxTokens {
     /// Solid fill for a confirmed destructive action (`Delete 16 rows`).
     pub danger_solid: Hsla,
     pub on_danger: Hsla,
-    /// Border of a write step card that still waits for review.
+    /// Ring of a card that waits for review (Aurora amber at 45 %).
     pub warning_border: Hsla,
-    /// Tree-sitter SQL palette (Astryx Neutral syntax tokens).
+    /// Tree-sitter SQL palette, drawn from the Aurora pastel foregrounds.
     pub syntax_keyword: Hsla,
     pub syntax_string: Hsla,
     pub syntax_number: Hsla,
@@ -74,52 +85,104 @@ pub struct AstryxTokens {
     shadow_ring: Option<Hsla>,
 }
 
+/// Aurora pastel tiles for identity marks (engines, providers, avatars, quick actions).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Tint {
+    Lilac,
+    Peach,
+    Sky,
+    Butter,
+    Rose,
+    Mint,
+    Ink,
+}
+
+impl Tint {
+    pub const ALL: [Tint; 7] = [
+        Tint::Lilac,
+        Tint::Peach,
+        Tint::Sky,
+        Tint::Butter,
+        Tint::Rose,
+        Tint::Mint,
+        Tint::Ink,
+    ];
+
+    /// `(foreground, background)` hex colours for the given mode.
+    pub fn hex(self, dark: bool) -> (u32, u32) {
+        match (self, dark) {
+            (Tint::Lilac, false) => (0x5B3FB5, 0xEFEAFC),
+            (Tint::Lilac, true) => (0xBCAAF2, 0x2A2540),
+            (Tint::Peach, false) => (0xA4502A, 0xFDEEE4),
+            (Tint::Peach, true) => (0xF1B391, 0x36281F),
+            (Tint::Sky, false) => (0x235F9A, 0xE6F1FB),
+            (Tint::Sky, true) => (0x93C2EE, 0x1C2A38),
+            (Tint::Butter, false) => (0x7D6310, 0xFBF4DC),
+            (Tint::Butter, true) => (0xE5CF7F, 0x34301C),
+            (Tint::Rose, false) => (0xA33A57, 0xFCEBEF),
+            (Tint::Rose, true) => (0xF29DB4, 0x3A2229),
+            (Tint::Mint, false) => (0x1F6B45, 0xE3F4EA),
+            (Tint::Mint, true) => (0x86D7A8, 0x15291E),
+            (Tint::Ink, false) => (0x1F1D1A, 0xECE9E4),
+            (Tint::Ink, true) => (0xECEBE6, 0x252B28),
+        }
+    }
+}
+
 impl AstryxTokens {
+    /// `(foreground, background)` of a pastel tile in the active mode.
+    pub fn tint(&self, tint: Tint) -> (Hsla, Hsla) {
+        let (fg, bg) = tint.hex(self.is_dark);
+        (rgb(fg).into(), rgb(bg).into())
+    }
+
     pub fn light() -> Self {
         Self {
             is_dark: false,
-            canvas: rgb(0xF1F1F1).into(),
-            rail: rgb(0xF1F1F1).into(),
+            canvas: rgb(0xF5F3EE).into(),
+            rail: rgb(0xF5F3EE).into(),
             surface: rgb(0xFFFFFF).into(),
-            surface_raised: rgba(0x0000000F).into(),
-            surface_hover: rgba(0x0000000D).into(),
+            surface_raised: rgb(0xEFECE5).into(),
+            surface_hover: rgba(0x2A27230D).into(),
+            active: rgb(0xEBE7DF).into(),
             popover: rgb(0xFFFFFF).into(),
-            sunken: rgb(0xF7F7F7).into(),
-            scrim: rgba(0x00000052).into(),
-            border: rgba(0x00000014).into(),
-            border_subtle: rgba(0x0000000D).into(),
-            border_strong: rgb(0xD4D4D4).into(),
-            border_glow: rgb(0x0074E2).into(),
-            text_primary: rgb(0x0A0A0A).into(),
-            text_secondary: rgb(0x474747).into(),
-            text_muted: rgb(0x5E5E5E).into(),
-            text_disabled: rgb(0x919191).into(),
-            accent: rgb(0x1B1B1B).into(),
-            accent_hover: rgb(0x333333).into(),
-            accent_secondary: rgb(0x5C0E6C).into(),
-            accent_secondary_bg: rgb(0xF7E6FB).into(),
+            sunken: rgb(0xF5F3EE).into(),
+            scrim: rgba(0x140F0A61).into(),
+            border: rgb(0xE4E0D7).into(),
+            border_subtle: rgb(0xECE9E2).into(),
+            border_strong: rgb(0xD2CDC2).into(),
+            border_glow: rgb(0x6D28D9).into(),
+            text_primary: rgb(0x1F1D1A).into(),
+            text_secondary: rgb(0x5F5A52).into(),
+            text_muted: rgb(0x69645A).into(),
+            text_disabled: rgb(0x8A847A).into(),
+            on_ink: rgb(0xFFFFFF).into(),
+            accent: rgb(0x6D28D9).into(),
+            accent_hover: rgb(0x5B21B6).into(),
+            accent_secondary: rgb(0x5B21B6).into(),
+            accent_secondary_bg: rgb(0xEFE9FF).into(),
             on_accent: rgb(0xFFFFFF).into(),
-            info: rgb(0x0067CE).into(),
-            info_bg: rgb(0xE3EEFF).into(),
-            selection: rgba(0x0074E21F).into(),
-            focus_ring: rgb(0x0074E2).into(),
-            success: rgb(0x1F6B22).into(),
-            success_bg: rgb(0xE3F2E2).into(),
-            danger: rgb(0xB01F26).into(),
-            danger_bg: rgb(0xFFE7E4).into(),
-            warning: rgb(0x735A00).into(),
-            warning_bg: rgb(0xFFF3CC).into(),
-            prod_bg: rgb(0xFFE7E4).into(),
-            prod_fg: rgb(0x8A0011).into(),
-            prod_border: rgb(0xFFAEA7).into(),
-            danger_solid: rgb(0xB01F26).into(),
+            info: rgb(0x0E7490).into(),
+            info_bg: rgb(0xDCF4F8).into(),
+            selection: rgba(0x6D28D91F).into(),
+            focus_ring: rgb(0x6D28D9).into(),
+            success: rgb(0x166534).into(),
+            success_bg: rgb(0xDCFCE7).into(),
+            danger: rgb(0xB42318).into(),
+            danger_bg: rgb(0xFDECEA).into(),
+            warning: rgb(0xA8570A).into(),
+            warning_bg: rgb(0xFBF0E2).into(),
+            prod_bg: rgb(0xFDECEA).into(),
+            prod_fg: rgb(0x8F1C13).into(),
+            prod_border: rgb(0xE7A59D).into(),
+            danger_solid: rgb(0xB42318).into(),
             on_danger: rgb(0xFFFFFF).into(),
-            warning_border: rgb(0xE9C46A).into(),
-            syntax_keyword: rgb(0x6B187C).into(),
-            syntax_string: rgb(0x0B5615).into(),
-            syntax_number: rgb(0x733100).into(),
-            syntax_function: rgb(0x00458C).into(),
-            syntax_comment: rgb(0x525252).into(),
+            warning_border: rgb(0xD8B391).into(),
+            syntax_keyword: rgb(0x5B21B6).into(),
+            syntax_string: rgb(0x1F6B45).into(),
+            syntax_number: rgb(0xA4502A).into(),
+            syntax_function: rgb(0x235F9A).into(),
+            syntax_comment: rgb(0x5F5A52).into(),
             shadow_ring: None,
         }
     }
@@ -127,49 +190,51 @@ impl AstryxTokens {
     pub fn dark() -> Self {
         Self {
             is_dark: true,
-            canvas: rgb(0x1B1B1B).into(),
-            rail: rgb(0x1B1B1B).into(),
-            surface: rgb(0x262626).into(),
-            surface_raised: rgba(0xFFFFFF1A).into(),
+            canvas: rgb(0x1A1917).into(),
+            rail: rgb(0x1A1917).into(),
+            surface: rgb(0x232220).into(),
+            surface_raised: rgb(0x2A2825).into(),
             surface_hover: rgba(0xFFFFFF0D).into(),
-            popover: rgb(0x303030).into(),
-            sunken: rgb(0x1F1F1F).into(),
+            active: rgb(0x302E2A).into(),
+            popover: rgb(0x232220).into(),
+            sunken: rgb(0x1A1917).into(),
             scrim: rgba(0x00000099).into(),
-            border: rgba(0xFFFFFF1A).into(),
-            border_subtle: rgba(0xFFFFFF0F).into(),
-            border_strong: rgb(0x525252).into(),
-            border_glow: rgb(0x6D9CFE).into(),
-            text_primary: rgb(0xF5F5F5).into(),
-            text_secondary: rgb(0xA3A3A3).into(),
-            text_muted: rgb(0x9A9A9A).into(),
-            text_disabled: rgb(0x5C5C5C).into(),
-            accent: rgb(0xF1F1F1).into(),
-            accent_hover: rgb(0xFFFFFF).into(),
-            accent_secondary: rgb(0xEAACF8).into(),
-            accent_secondary_bg: rgb(0x4A2F51).into(),
-            on_accent: rgb(0x111111).into(),
-            info: rgb(0xA1CAFF).into(),
-            info_bg: rgb(0x253C5A).into(),
-            selection: rgba(0x6D9CFE33).into(),
-            focus_ring: rgb(0x6D9CFE).into(),
-            success: rgb(0x90CA90).into(),
-            success_bg: rgb(0x2B422B).into(),
-            danger: rgb(0xFFAEA7).into(),
-            danger_bg: rgb(0x5B2B28).into(),
-            warning: rgb(0xEEC448).into(),
-            warning_bg: rgb(0x453A1C).into(),
-            prod_bg: rgb(0x5B2B28).into(),
-            prod_fg: rgb(0xFFAEA7).into(),
-            prod_border: rgb(0xFA6762).into(),
-            danger_solid: rgb(0xFFAEA7).into(),
-            on_danger: rgb(0x3A0A06).into(),
-            warning_border: rgb(0x7A6526).into(),
-            syntax_keyword: rgb(0xEFA8FF).into(),
-            syntax_string: rgb(0xA4D6A3).into(),
-            syntax_number: rgb(0xFFB37E).into(),
-            syntax_function: rgb(0xA1CAFF).into(),
-            syntax_comment: rgb(0xB9B9B9).into(),
-            shadow_ring: Some(rgba(0xFFFFFF14).into()),
+            border: rgb(0x34322E).into(),
+            border_subtle: rgb(0x2C2A27).into(),
+            border_strong: rgb(0x46433D).into(),
+            border_glow: rgb(0xA78BFA).into(),
+            text_primary: rgb(0xECEBE6).into(),
+            text_secondary: rgb(0xA39F96).into(),
+            text_muted: rgb(0x9A968D).into(),
+            text_disabled: rgb(0x5F5B54).into(),
+            on_ink: rgb(0x14131F).into(),
+            accent: rgb(0xA78BFA).into(),
+            accent_hover: rgb(0xB9A3FB).into(),
+            accent_secondary: rgb(0xD8B4FE).into(),
+            accent_secondary_bg: rgb(0x24164A).into(),
+            on_accent: rgb(0x14131F).into(),
+            info: rgb(0x22D3EE).into(),
+            info_bg: rgb(0x0F2C36).into(),
+            selection: rgba(0xA78BFA33).into(),
+            focus_ring: rgb(0xA78BFA).into(),
+            success: rgb(0x86EFAC).into(),
+            success_bg: rgb(0x12301C).into(),
+            danger: rgb(0xFF8A7C).into(),
+            danger_bg: rgb(0x3A201C).into(),
+            warning: rgb(0xF2A65A).into(),
+            warning_bg: rgb(0x2F2416).into(),
+            prod_bg: rgb(0x3A201C).into(),
+            prod_fg: rgb(0xFFB4A9).into(),
+            prod_border: rgb(0x8A3A30).into(),
+            danger_solid: rgb(0xFF8A7C).into(),
+            on_danger: rgb(0x2A0A06).into(),
+            warning_border: rgb(0x805E3A).into(),
+            syntax_keyword: rgb(0xBCAAF2).into(),
+            syntax_string: rgb(0x86D7A8).into(),
+            syntax_number: rgb(0xF1B391).into(),
+            syntax_function: rgb(0x93C2EE).into(),
+            syntax_comment: rgb(0xA39F96).into(),
+            shadow_ring: Some(rgba(0xFFFFFF0F).into()),
         }
     }
 
@@ -191,10 +256,11 @@ impl AstryxTokens {
         let mut out: Vec<BoxShadow> = layers
             .iter()
             .map(|&(y, blur, alpha)| BoxShadow {
+                // Aurora shadows are warm: rgba(42, 39, 35, a) in light mode.
                 color: Hsla {
-                    h: 0.0,
-                    s: 0.0,
-                    l: 0.0,
+                    h: if self.is_dark { 0.0 } else { 34.0 / 360.0 },
+                    s: if self.is_dark { 0.0 } else { 0.09 },
+                    l: if self.is_dark { 0.0 } else { 0.15 },
                     a: alpha,
                 },
                 offset: point(px(0.0), px(y)),
@@ -218,36 +284,37 @@ impl AstryxTokens {
         out
     }
 
-    /// `shadow-low`: resting cards and the floating main panel.
+    /// Resting cards and the floating main panel. Aurora draws these with a 1 pt `line`
+    /// ring rather than a shadow, so the light shadow is barely there.
     pub fn shadow_low(&self) -> Vec<BoxShadow> {
         if self.is_dark {
-            self.shadow(&[(1.0, 2.0, 0.30), (2.0, 8.0, 0.35)], 0.08)
+            self.shadow(&[(1.0, 2.0, 0.25)], 0.06)
         } else {
-            self.shadow(&[(1.0, 2.0, 0.04), (2.0, 6.0, 0.06)], 0.0)
+            self.shadow(&[(1.0, 2.0, 0.03)], 0.0)
         }
     }
 
-    /// `shadow-med`: the composer and hovered cards.
+    /// The composer and hovered cards (`0 6px 24px rgba(42, 39, 35, .06)`).
     pub fn shadow_med(&self) -> Vec<BoxShadow> {
         if self.is_dark {
-            self.shadow(&[(2.0, 4.0, 0.35), (6.0, 16.0, 0.45)], 0.10)
+            self.shadow(&[(6.0, 24.0, 0.30)], 0.08)
         } else {
-            self.shadow(&[(2.0, 4.0, 0.05), (6.0, 16.0, 0.08)], 0.0)
+            self.shadow(&[(6.0, 24.0, 0.06)], 0.0)
         }
     }
 
-    /// `shadow-high`: popovers and dialogs.
+    /// Menus, popovers, and dialogs (Aurora `menu-sh`: `0 12px 32px`, .12 light, .40 dark).
     pub fn shadow_high(&self) -> Vec<BoxShadow> {
         if self.is_dark {
-            self.shadow(&[(4.0, 8.0, 0.45), (16.0, 40.0, 0.60)], 0.12)
+            self.shadow(&[(12.0, 32.0, 0.40)], 0.10)
         } else {
-            self.shadow(&[(4.0, 8.0, 0.08), (16.0, 40.0, 0.14)], 0.0)
+            self.shadow(&[(12.0, 32.0, 0.12)], 0.0)
         }
     }
 }
 
 /// Synchronises `gpui-component`'s global theme (Input, Editor, Button, TitleBar)
-/// with the active Astryx palette.
+/// with the active Aurora palette and typefaces.
 pub fn sync_gpui_component_theme(mode: ThemeMode, window: &mut Window, cx: &mut App) {
     let sys_dark = matches!(
         window.appearance(),
@@ -275,7 +342,7 @@ pub fn sync_gpui_component_theme(mode: ThemeMode, window: &mut Window, cx: &mut 
     theme.primary = tokens.accent;
     theme.primary_foreground = tokens.on_accent;
     theme.primary_hover = tokens.accent_hover;
-    theme.accent = tokens.surface_hover;
+    theme.accent = tokens.surface_raised;
     theme.accent_foreground = tokens.text_primary;
     theme.title_bar = tokens.canvas;
     theme.title_bar_border = tokens.canvas;
@@ -289,6 +356,9 @@ pub fn sync_gpui_component_theme(mode: ThemeMode, window: &mut Window, cx: &mut 
     theme.popover_foreground = tokens.text_primary;
     theme.radius = px(radii::ELEMENT);
     theme.radius_lg = px(radii::CONTAINER);
+    theme.font_family = fonts::UI_FAMILY.into();
+    theme.mono_font_family = fonts::MONO_FAMILY.into();
+    theme.mono_font_size = px(type_scale::CODE);
 
     if let Some(highlight) = astryx_highlight_theme(&tokens, &theme.highlight_theme) {
         theme.highlight_theme = std::sync::Arc::new(highlight);
@@ -305,7 +375,7 @@ fn hex(c: Hsla) -> String {
     )
 }
 
-/// Applies the Astryx Neutral SQL syntax palette and editor colours on top of the
+/// Applies the Aurora SQL syntax palette and editor colours on top of the
 /// component library's default highlight theme. Returns `None` if the palette cannot be
 /// expressed (the default theme then stays in place).
 fn astryx_highlight_theme(tokens: &AstryxTokens, base: &HighlightTheme) -> Option<HighlightTheme> {
@@ -349,14 +419,23 @@ pub mod spacing {
     pub const XXL: f32 = 32.0;
 }
 
-/// Astryx radius scale (`radius-inner`, `radius-element`, `radius-container`, `radius-page`, `radius-chat`).
+/// Aurora radius scale. Buttons, chips, segmented tracks, and status pills are full pills
+/// (`rounded_full`); these constants cover everything else.
 pub mod radii {
+    /// Inline code, keycaps, and harness tags.
     pub const INNER: f32 = 6.0;
+    /// Navigation rows, inputs, and list rows.
     pub const ELEMENT: f32 = 10.0;
+    /// Cards, the floating main panel, and banners' inner boxes.
     pub const CONTAINER: f32 = 12.0;
+    /// Live cards, list rows with a ring, and quick-start tiles.
+    pub const CARD: f32 = 14.0;
+    /// Notes, approval cards, and dialogs.
     pub const PANEL: f32 = 16.0;
-    pub const CHAT: f32 = 24.0;
-    pub const PAGE: f32 = 28.0;
+    /// The thread composer.
+    pub const CHAT: f32 = 22.0;
+    /// The home composer.
+    pub const PAGE: f32 = 26.0;
     // Historical aliases kept for feature code written against the previous scale.
     pub const SM: f32 = INNER;
     pub const MD: f32 = ELEMENT;
@@ -364,25 +443,29 @@ pub mod radii {
     pub const XL: f32 = PANEL;
 }
 
-/// Astryx element heights (`size-element-sm|md|lg`).
+/// Aurora control heights.
 pub mod sizes {
+    /// Small pills, chips inside dense rows, and icon buttons in toolbars.
     pub const ELEMENT_SM: f32 = 28.0;
+    /// Small pill buttons (`.pill.sm`), chips, and segmented tabs.
     pub const ELEMENT_MD: f32 = 32.0;
+    /// Standard pill buttons and navigation rows.
     pub const ELEMENT_LG: f32 = 36.0;
 }
 
-/// Astryx type scale (points).
+/// Aurora type scale (points). Plus Jakarta Sans for UI, IBM Plex Mono for code.
 pub mod type_scale {
-    pub const DISPLAY: f32 = 30.0;
-    pub const HEADING_1: f32 = 22.0;
+    pub const DISPLAY: f32 = 34.0;
+    pub const HEADING_1: f32 = 26.0;
     pub const HEADING_2: f32 = 18.0;
     pub const HEADING_3: f32 = 15.0;
-    pub const BODY: f32 = 13.5;
+    pub const BODY: f32 = 14.0;
     pub const LABEL: f32 = 13.0;
-    pub const SMALL: f32 = 12.0;
-    pub const CAPTION: f32 = 11.0;
+    pub const SMALL: f32 = 12.5;
+    pub const CAPTION: f32 = 11.5;
     pub const CODE: f32 = 12.5;
-    pub const MONO_FAMILY: &str = "Menlo";
+    pub const UI_FAMILY: &str = crate::fonts::UI_FAMILY;
+    pub const MONO_FAMILY: &str = crate::fonts::MONO_FAMILY;
 }
 
 pub mod layout {
@@ -396,7 +479,7 @@ pub mod layout {
     /// Width of the chat's Context panel.
     pub const CONTEXT_PANEL_PT: f32 = 300.0;
     pub const THREAD_MAX_WIDTH_PT: f32 = 760.0;
-    pub const COMPOSER_MAX_WIDTH_PT: f32 = 720.0;
+    pub const COMPOSER_MAX_WIDTH_PT: f32 = 760.0;
     pub const NARROW_BREAKPOINT_PT: f32 = 1100.0;
     pub const TITLE_BAR_HEIGHT_PT: f32 = 44.0;
     pub const MIN_WINDOW_WIDTH_PT: f32 = 900.0;
@@ -439,41 +522,60 @@ mod tests {
     }
 
     #[test]
-    fn neutral_light_pairs_meet_wcag_aa() {
-        for bg in [0xFFFFFF, 0xF1F1F1, 0xF7F7F7] {
-            aa(0x0A0A0A, bg);
-            aa(0x474747, bg);
-            aa(0x5E5E5E, bg);
+    fn aurora_light_pairs_meet_wcag_aa() {
+        // surf, page, soft, act
+        for bg in [0xFFFFFF, 0xF5F3EE, 0xEFECE5, 0xEBE7DF] {
+            aa(0x1F1D1A, bg);
+            aa(0x5F5A52, bg);
+            aa(0x69645A, bg);
         }
-        aa(0xFFFFFF, 0x1B1B1B);
-        aa(0x1F6B22, 0xE3F2E2);
-        aa(0xB01F26, 0xFFE7E4);
-        aa(0x735A00, 0xFFF3CC);
-        aa(0x8A0011, 0xFFE7E4);
-        aa(0x0067CE, 0xE3EEFF);
-        aa(0x5C0E6C, 0xF7E6FB);
-        for syn in [0x6B187C, 0x0B5615, 0x733100, 0x00458C, 0x525252] {
+        aa(0xFFFFFF, 0x6D28D9);
+        aa(0xFFFFFF, 0x5B21B6);
+        aa(0xFFFFFF, 0x1F1D1A);
+        aa(0xFFFFFF, 0xB42318);
+        aa(0x5B21B6, 0xEFE9FF);
+        aa(0x0E7490, 0xDCF4F8);
+        aa(0x166534, 0xDCFCE7);
+        aa(0xB42318, 0xFDECEA);
+        aa(0xA8570A, 0xFBF0E2);
+        aa(0x8F1C13, 0xFDECEA);
+        for syn in [0x5B21B6, 0x1F6B45, 0xA4502A, 0x235F9A, 0x5F5A52] {
             aa(syn, 0xFFFFFF);
-            aa(syn, 0xF7F7F7);
+            aa(syn, 0xF5F3EE);
         }
     }
 
     #[test]
-    fn neutral_dark_pairs_meet_wcag_aa() {
-        for bg in [0x262626, 0x1B1B1B, 0x303030, 0x1F1F1F] {
-            aa(0xF5F5F5, bg);
-            aa(0xA3A3A3, bg);
-            aa(0x9A9A9A, bg);
+    fn aurora_dark_pairs_meet_wcag_aa() {
+        // surf and popover, page, soft, act
+        for bg in [0x232220, 0x1A1917, 0x2A2825, 0x302E2A] {
+            aa(0xECEBE6, bg);
+            aa(0xA39F96, bg);
+            aa(0x9A968D, bg);
         }
-        aa(0x111111, 0xF1F1F1);
-        aa(0x90CA90, 0x2B422B);
-        aa(0xFFAEA7, 0x5B2B28);
-        aa(0xEEC448, 0x453A1C);
-        aa(0xA1CAFF, 0x253C5A);
-        aa(0xEAACF8, 0x4A2F51);
-        for syn in [0xEFA8FF, 0xA4D6A3, 0xFFB37E, 0xA1CAFF, 0xB9B9B9] {
-            aa(syn, 0x1F1F1F);
-            aa(syn, 0x262626);
+        aa(0x14131F, 0xA78BFA);
+        aa(0x14131F, 0xB9A3FB);
+        aa(0x14131F, 0xECEBE6);
+        aa(0x2A0A06, 0xFF8A7C);
+        aa(0xD8B4FE, 0x24164A);
+        aa(0x22D3EE, 0x0F2C36);
+        aa(0x86EFAC, 0x12301C);
+        aa(0xFF8A7C, 0x3A201C);
+        aa(0xF2A65A, 0x2F2416);
+        aa(0xFFB4A9, 0x3A201C);
+        for syn in [0xBCAAF2, 0x86D7A8, 0xF1B391, 0x93C2EE, 0xA39F96] {
+            aa(syn, 0x1A1917);
+            aa(syn, 0x232220);
+        }
+    }
+
+    #[test]
+    fn pastel_tiles_keep_text_contrast_in_both_modes() {
+        for tint in Tint::ALL {
+            for dark in [false, true] {
+                let (fg, bg) = tint.hex(dark);
+                aa(fg, bg);
+            }
         }
     }
 
@@ -483,8 +585,15 @@ mod tests {
         let themed = astryx_highlight_theme(&AstryxTokens::light(), &base)
             .expect("palette deserialises into SyntaxColors");
         assert_ne!(themed.style.syntax, base.style.syntax);
-        assert_eq!(hex(AstryxTokens::light().syntax_keyword), "#6B187C");
-        assert_eq!(hex(AstryxTokens::dark().syntax_string), "#A4D6A3");
+        assert_eq!(hex(AstryxTokens::light().syntax_keyword), "#5B21B6");
+        assert_eq!(hex(AstryxTokens::dark().syntax_string), "#86D7A8");
+    }
+
+    #[test]
+    fn primary_action_is_the_aurora_violet() {
+        assert_eq!(hex(AstryxTokens::light().accent), "#6D28D9");
+        assert_eq!(hex(AstryxTokens::dark().accent), "#A78BFA");
+        assert_eq!(hex(AstryxTokens::light().canvas), "#F5F3EE");
     }
 
     #[test]

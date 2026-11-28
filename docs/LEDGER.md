@@ -127,6 +127,18 @@ Live: `cargo test -p ds-agent --test live_agents -- --ignored --nocapture` passe
 
 Gates on 29/11/2026: `cargo fmt --all -- --check` → PASS; `cargo clippy --workspace --all-targets --all-features -- -D warnings` → PASS; `cargo test --workspace` → PASS (184 passed, 0 failed, live tests ignored by default).
 
+### Aurora design system (29/11/2026)
+
+| Area | What changed | Evidence |
+|---|---|---|
+| Palette | `AstryxTokens` now carries the Aurora values: warm paper `page` / `surf` / `soft` / `act` neutrals, a violet accent (`#6D28D9` light, `#A78BFA` dark) for primary actions and focus, Aurora status tints, and warm shadows. New `active` and `on_ink` roles; dark popovers equal `surface` so `soft` tracks stay visible in dialogs. | `ds-design-system` WCAG AA tests for every text pair in both modes |
+| Pastel tiles | `Tint` (lilac, peach, sky, butter, rose, mint, ink) with `tint_tile`; engine marks moved onto them (PostgreSQL sky, MySQL butter, MariaDB peach, SQLite mint). | Tile and engine contrast tests; renders 02, 10 |
+| Typefaces | Plus Jakarta Sans (UI) and IBM Plex Mono (code) embedded from their upstream repositories under SIL OFL 1.1, registered at start-up and in previews, and set as the gpui-component default families. | `fonts` test; `assets/fonts/README.md` |
+| Shapes | Pill buttons (`button_colours` shared with `page_button` and `action_button`, new Line and Tint tones), `soft` chips that turn ink when selected, pill segmented tracks, round icon buttons, 34 pt navigation rows, Aurora status pills, and a one-line composer whose hint ellipsises before the send button would wrap. | Renders 02, 04, 09, 13, 21 |
+| Spec | `design/DESIGN_SPEC.md` 3.0 documents the Aurora tokens, tiles, type, shapes, and components; `design/previews` re-rendered. | – |
+
+Gates: `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets --all-features -- -D warnings`, and `cargo test --workspace` → **PASS**. The preview example renders 76 scenarios.
+
 ## Remaining External / Environment-Dependent Gates
 
 - **AC04 / AC05 / AC06 live cloud tests**: Require dedicated least-privilege AWS, GCP, and Azure test environments (no production credentials were used or fabricated).

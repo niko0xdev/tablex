@@ -49,7 +49,10 @@ pub fn capture_previews(
         Arc::new(StudioAssets),
         gpui_kit::platform::current_headless_renderer,
     );
-    cx.update(gpui_kit::init);
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        ds_design_system::fonts::register_fonts(cx);
+    });
 
     let mut written = Vec::new();
     for sc in scenarios() {

@@ -1,9 +1,9 @@
 # Database Studio – UI/UX Design Specification
 
-**Version:** 2.0 (AI-first on Astryx Neutral) · **Date:** 28/11/2026
+**Version:** 3.0 (AI-first on Aurora) · **Date:** 29/11/2026
 **Platform:** macOS 14+ (Apple Silicon, native Rust + GPUI, no WebView)
-**Design system:** [Astryx](https://astryx.atmeta.com/), "Neutral" theme, ported to native tokens in `crates/design-system` (ADR-002, ADR-015)
-**Supersedes:** 1.1 "Grok × Muse Neon" (see git history for the previous palette)
+**Design system:** Aurora workspace design system, ported to native tokens in `crates/design-system` (ADR-002, ADR-015)
+**Supersedes:** 2.0 "Astryx Neutral" and 1.1 "Grok × Muse Neon" (see git history for the previous palettes)
 
 ---
 
@@ -11,7 +11,7 @@
 
 Database Studio is an **AI-first** SQL client. The first thing you see is a question box, not a connection tree. A local agent CLI that you already use (Claude Code, Codex CLI, OpenCode, Gemini CLI, Pi, or Goose) turns a plain-language question into a **plan of SQL steps**; Database Studio shows the plan, and runs only the steps you approve. The classic tools (data grid, SQL editor, structure view) are still there as **canvases** you open from an answer or from the sidebar.
 
-The look follows Astryx Neutral: soft, monochrome-first, calm. Primary actions are near-black in light mode and near-white in dark mode; colour is reserved for meaning (environment, status, risk). Surfaces float on a warm neutral ground with generous radii and low, diffuse shadows, similar in feel to Grok and Meta's AI apps.
+The look follows Aurora: warm paper neutrals, one violet accent for primary actions and focus, and calm, tinted meaning colours (environment, status, risk). The main panel floats on the paper ground with a 1 pt hairline ring rather than a heavy shadow. Buttons, chips, segmented tracks, and status pills are full pills; identity marks (engines, agents, providers) sit on pastel tiles. Type is Plus Jakarta Sans for the interface and IBM Plex Mono for SQL, values, and paths.
 
 ### Non-negotiables
 
@@ -72,47 +72,50 @@ Composer controls, left to right: attach (reserved), **connection chip** (name, 
 
 ---
 
-## 4. Tokens (Astryx Neutral)
+## 4. Tokens (Aurora)
 
 Token names are the `AstryxTokens` fields in `crates/design-system/src/tokens.rs`. Every text pair is covered by the WCAG AA tests in that file.
 
 | Token | Light | Dark | Role |
 |---|---|---|---|
-| `canvas` / `rail` | `#F1F1F1` | `#1B1B1B` | Window ground and sidebar |
-| `surface` | `#FFFFFF` | `#262626` | Main panel, cards |
-| `popover` | `#FFFFFF` | `#303030` | Composer, popovers, dialogs |
-| `sunken` | `#F7F7F7` | `#1F1F1F` | Code blocks, grid headers |
-| `surface_raised` | `#0000000F` | `#FFFFFF1A` | Chips, secondary buttons, selected rows |
-| `surface_hover` | `#0000000D` | `#FFFFFF0D` | Hover overlay |
-| `border` / `border_subtle` / `border_strong` | `#00000014` / `#0000000D` / `#D4D4D4` | `#FFFFFF1A` / `#FFFFFF0F` / `#525252` | Hairlines |
-| `text_primary` / `text_secondary` / `text_muted` / `text_disabled` | `#0A0A0A` / `#474747` / `#5E5E5E` / `#919191` | `#F5F5F5` / `#A3A3A3` / `#9A9A9A` / `#5C5C5C` | Text |
-| `accent` / `on_accent` | `#1B1B1B` / `#FFFFFF` | `#F1F1F1` / `#111111` | Primary actions |
-| `info` / `info_bg` | `#0067CE` / `#E3EEFF` | `#A1CAFF` / `#253C5A` | Links, running |
-| `focus_ring` / `selection` | `#0074E2` / `#0074E21F` | `#6D9CFE` / `#6D9CFE33` | Focus, active cell |
-| `success` / `success_bg` | `#1F6B22` / `#E3F2E2` | `#90CA90` / `#2B422B` | Pass, connected, DEV |
-| `warning` / `warning_bg` | `#735A00` / `#FFF3CC` | `#EEC448` / `#453A1C` | Writes, staging, pending edits |
-| `danger` / `danger_bg` | `#B01F26` / `#FFE7E4` | `#FFAEA7` / `#5B2B28` | Errors, destructive |
-| `prod_fg` / `prod_bg` | `#8A0011` / `#FFE7E4` | `#FFAEA7` / `#5B2B28` | Production pill |
-| `accent_secondary` / `_bg` | `#5C0E6C` / `#F7E6FB` | `#EAACF8` / `#4A2F51` | Types, inspector |
+| `canvas` / `rail` / `sunken` | `#F5F3EE` | `#1A1917` | Paper ground, sidebar, code blocks, editor |
+| `surface` | `#FFFFFF` | `#232220` | Main panel, cards |
+| `popover` | `#FFFFFF` | `#232220` | Composer, popovers, dialogs (lifted by ring and shadow) |
+| `surface_raised` | `#EFECE5` | `#2A2825` | `soft`: chips, secondary buttons, segmented tracks, keycaps |
+| `active` | `#EBE7DF` | `#302E2A` | `act`: current navigation row, chip hover |
+| `surface_hover` | `#2A27230D` | `#FFFFFF0D` | Hover overlay |
+| `border` / `border_subtle` / `border_strong` | `#E4E0D7` / `#ECE9E2` / `#D2CDC2` | `#34322E` / `#2C2A27` / `#46433D` | `line`, `line-strong` |
+| `text_primary` / `text_secondary` / `text_muted` / `text_disabled` | `#1F1D1A` / `#5F5A52` / `#69645A` / `#8A847A` | `#ECEBE6` / `#A39F96` / `#9A968D` / `#5F5B54` | Text (`text_muted` is Aurora `faint`, darkened to pass AA) |
+| `on_ink` | `#FFFFFF` | `#14131F` | Text on an ink fill (selected chip) |
+| `accent` / `accent_hover` / `on_accent` | `#6D28D9` / `#5B21B6` / `#FFFFFF` | `#A78BFA` / `#B9A3FB` / `#14131F` | Primary actions (`g`, `g-d`) |
+| `accent_secondary` / `_bg` | `#5B21B6` / `#EFE9FF` | `#D8B4FE` / `#24164A` | Accent text on its tint, types, inspector |
+| `focus_ring` / `selection` | `#6D28D9` / `#6D28D91F` | `#A78BFA` / `#A78BFA33` | Focus, active cell |
+| `info` / `info_bg` | `#0E7490` / `#DCF4F8` | `#22D3EE` / `#0F2C36` | Running, links |
+| `success` / `success_bg` | `#166534` / `#DCFCE7` | `#86EFAC` / `#12301C` | Pass, connected, DEV |
+| `warning` / `warning_bg` | `#A8570A` / `#FBF0E2` | `#F2A65A` / `#2F2416` | Writes, staging, pending edits |
+| `danger` / `danger_bg` | `#B42318` / `#FDECEA` | `#FF8A7C` / `#3A201C` | Errors, destructive |
+| `prod_fg` / `prod_bg` | `#8F1C13` / `#FDECEA` | `#FFB4A9` / `#3A201C` | Production pill |
+
+Pastel tiles (`Tint`, foreground / background, all ≥ 4.5:1): lilac `#5B3FB5`/`#EFEAFC` (dark `#BCAAF2`/`#2A2540`), peach `#A4502A`/`#FDEEE4` (`#F1B391`/`#36281F`), sky `#235F9A`/`#E6F1FB` (`#93C2EE`/`#1C2A38`), butter `#7D6310`/`#FBF4DC` (`#E5CF7F`/`#34301C`), rose `#A33A57`/`#FCEBEF` (`#F29DB4`/`#3A2229`), mint `#1F6B45`/`#E3F4EA` (`#86D7A8`/`#15291E`), ink `#1F1D1A`/`#ECE9E4` (`#ECEBE6`/`#252B28`).
 
 Environment badges: **○ LOCAL** (neutral), **◇ DEV** (success tint), **△ STAGING** (warning tint), **■ PROD** (production tint).
 
 ### SQL syntax (Tree-sitter)
 
-| Token | Light (on `#FFFFFF` / `#F7F7F7`) | Dark (on `#1F1F1F` / `#262626`) |
+| Token | Light (on `#FFFFFF` / `#F5F3EE`) | Dark (on `#1A1917` / `#232220`) |
 |---|---|---|
-| Keyword, type | `#6B187C` | `#EFA8FF` |
-| String | `#0B5615` | `#A4D6A3` |
-| Number, constant | `#733100` | `#FFB37E` |
-| Function | `#00458C` | `#A1CAFF` |
-| Comment, punctuation | `#525252` | `#B9B9B9` |
+| Keyword, type | `#5B21B6` | `#BCAAF2` |
+| String | `#1F6B45` | `#86D7A8` |
+| Number, constant | `#A4502A` | `#F1B391` |
+| Function | `#235F9A` | `#93C2EE` |
+| Comment, punctuation | `#5F5A52` | `#A39F96` |
 
 ### Shape, size, and type
 
-- Radius: inner 6, element 10 (buttons, inputs, tabs), container 12 (cards), panel 16 (main panel, popovers, toasts), chat 24 (composer, palette), page 28 (dialogs), full (pills, avatars).
-- Element height: small 28, medium 32, large 36. Composer ~110 tall.
-- Shadows: `shadow_low` (panel, cards), `shadow_med` (composer), `shadow_high` (popovers, dialogs, toasts); dark mode adds a 1 pt inset ring at 8 % white so edges stay crisp.
-- Type: SF Pro (Astryx's default system stack) – display 30/400, H1 22/600, H2 18/600, H3 15/600, body 13.5, label 13/500, small 12, caption 11. SF Mono for SQL, numbers, paths, and identifiers (12.5).
+- Radius: full for buttons, chips, segmented tracks and segments, status pills, icon buttons, and avatars; inner 6 (keycaps, inline code), element 10 (navigation rows, inputs), container 12 (cards, main panel), card 14 (list rows, quick starts), panel 16 (notes, banners, dialogs), chat 22 (thread composer), page 26 (home composer). Tracks that wrap onto two lines use 16.
+- Element height: small 28, medium 32 (small pills, chips, segments), large 36 (pill buttons); navigation rows 34. Composer about 110 tall, at most 760 wide.
+- Shadows are warm (`rgba(42, 39, 35, a)`): `shadow_low` is barely there because cards use a 1 pt `line` ring; `shadow_med` (`0 6 24`, .06) for the composer; `shadow_high` (`0 12 32`, .12 light, .40 dark) for menus, popovers, and dialogs. Dark mode adds a 1 pt inset ring at 6 % white.
+- Type: Plus Jakarta Sans (embedded, SIL OFL 1.1) – display 34/700, H1 26/600, H2 18/600, H3 15/600, body 14, label 13/500, small 12.5, caption 11.5; status pills 12/500. IBM Plex Mono (embedded, SIL OFL 1.1) for SQL, numbers, paths, and identifiers (12.5). See `crates/design-system/assets/fonts/README.md`.
 - Sentence case everywhere. No uppercase section labels, glows, gradients, or left-border accent cards.
 
 ---
@@ -121,17 +124,21 @@ Environment badges: **○ LOCAL** (neutral), **◇ DEV** (success tint), **△ S
 
 | Component | Implementation | States |
 |---|---|---|
-| Button (`soft_button`) | Primary, Secondary, Ghost, Destructive × Small/Medium/Large | default, hover, disabled |
-| Chip (`chip`) | Pill, used for suggestions, follow-ups, filters | default, hover, selected |
-| Icon button (`icon_button_base`) | 28 pt square, radius 10 | default, hover, active |
+| Button (`soft_button`, `button_colours`) | Pill: Primary (violet), Secondary (`soft`), Ghost, Destructive (`soft` + danger text), Line (surface + ring), Tint (violet tint) × Small/Medium/Large | default, hover, disabled |
+| Chip (`chip`) | `soft` pill for suggestions, follow-ups, filters; ink when selected | default, hover, selected |
+| Segmented control (`segmented_track`, `segment`, `settings::seg_track`) | `soft` pill track; the selected segment lifts onto `surface` | default, hover, selected |
+| Navigation row (`nav_row`) | 34 pt, radius 10, `active` fill and semibold when current | default, hover, current |
+| Switch (`switch_toggle`) | 38 × 22 pill, violet when on | off, on, locked |
+| Tile (`tint_tile`) | pastel rounded square for identity marks | lilac, peach, sky, butter, rose, mint, ink |
+| Icon button (`icon_button_base`) | 28 pt round | default, hover, active |
 | Environment badge (`env_badge`) | symbol + text + tint | LOCAL, DEV, STAGING, PROD |
-| Engine mark (`engine_badge`, `engine_glyph`) | Simple Icons brand glyph for PostgreSQL, MySQL (dolphin only), MariaDB, and SQLite in its brand colour, on a tinted tile; always next to the connection or engine name | light, dark (glyph keeps ≥ 3:1 against its tile) |
+| Engine mark (`engine_badge`, `engine_glyph`) | Simple Icons brand glyph for PostgreSQL (sky tile), MySQL (dolphin only, butter), MariaDB (peach), and SQLite (mint), tinted with its tile's foreground; always next to the connection or engine name | light, dark (glyph keeps ≥ 4.5:1 against its tile) |
 | Status pill (`status_pill`) | tinted text pill | Neutral, Accent, Violet, Success, Warning, Danger |
 | Composer | `ask.rs::render_composer` | idle, busy (spinner), no agent, production (Act locked), pickers open |
 | Plan step card | `ask.rs::render_step` | waiting, queued, running, done (preview), failed, skipped, blocked, write (warning border) |
 | Banner (`state_banner`) | tinted card with optional "What to do" line | Neutral, Accent, Success, Warning, Danger |
 | Diagnostic stage (`diagnostic_stage_row`) | symbol dot + title + pill + timing + remediation | Pending, Running, Pass, Warn, Fail, Skip |
-| Dialog (`ask.rs::dialog_frame`) | scrim + 28 pt radius popover, header, scrolling body, footer | – |
+| Dialog (`ask.rs::dialog_frame`) | warm scrim + rounded popover, header, scrolling body, footer | – |
 | Toast (`chrome.rs::render_toasts`) | bottom-right popover | info, error with remediation |
 
 ---
@@ -142,4 +149,4 @@ Environment badges: **○ LOCAL** (neutral), **◇ DEV** (success tint), **△ S
 2. Component sheet for the components above, with hover, focus-visible, disabled, and error states.
 3. Artboards at 1320 × 840 and a 900 × 600 narrow check for: Ask home (first run, connected, agent picker open, production), Ask thread (planning, plan ready, Act running, write review, blocked, agent error), Data & SQL (grid, pending changes, read-only), SQL editor (error with "Fix with agent", destructive confirm), Connections, Activity, Settings › AI & agents, and the four dialogs.
 4. The SQL syntax palette above on both editor grounds.
-5. App icon: 1024 × 1024 macOS squircle, monochrome ground with a single soft spark mark, no text.
+5. App icon: 1024 × 1024 macOS squircle, Aurora violet ground with a single white spark mark, no text.

@@ -554,6 +554,7 @@ pub fn launch_desktop_app(services: Arc<AppServices>, tokio: TokioHandle) {
         .with_assets(ds_design_system::StudioAssets)
         .run(move |cx| {
             gpui_kit::init(cx);
+            ds_design_system::fonts::register_fonts(cx);
 
             cx.bind_keys([
                 KeyBinding::new("cmd-k", OpenCommandPalette, None),

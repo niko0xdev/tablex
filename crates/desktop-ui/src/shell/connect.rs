@@ -758,7 +758,7 @@ impl StudioShell {
             .grid_cols(4)
             .gap(px(2.0))
             .p(px(2.0))
-            .rounded(px(radii::ELEMENT))
+            .rounded_full()
             .bg(t.surface_raised)
             .children(
                 [
@@ -789,7 +789,7 @@ impl StudioShell {
                         .h(px(32.0))
                         .min_w_0()
                         .px(px(8.0))
-                        .rounded(px(8.0))
+                        .rounded_full()
                         .cursor_pointer()
                         .text_size(px(type_scale::CODE))
                         .when(on, |el| {
@@ -1025,7 +1025,7 @@ impl StudioShell {
                             sizes::ELEMENT_SM,
                             false,
                         )
-                        .rounded(px(8.0))
+                        .rounded_full()
                         .id("wiz-paste-apply")
                         .on_click(cx.listener(
                             move |this, _, window, cx| {
@@ -1091,7 +1091,7 @@ impl StudioShell {
                     .items_center()
                     .h(px(30.0))
                     .px(px(12.0))
-                    .rounded(px(8.0))
+                    .rounded_full()
                     .cursor_pointer()
                     .whitespace_nowrap()
                     .text_size(px(type_scale::SMALL))
@@ -1244,8 +1244,12 @@ impl StudioShell {
         }
 
         let kind = w.transport_kind;
-        let transports = seg_track(t).grid().grid_cols(4).gap(px(2.0)).children(
-            TransportKindChoice::ALL.iter().copied().map(|tk| {
+        let transports = seg_track(t)
+            .rounded(px(radii::PANEL))
+            .grid()
+            .grid_cols(4)
+            .gap(px(2.0))
+            .children(TransportKindChoice::ALL.iter().copied().map(|tk| {
                 seg(t, transport_name(tk), kind == tk, 8.0)
                     .h(px(30.0))
                     .justify_center()
@@ -1254,8 +1258,7 @@ impl StudioShell {
                         this.vm.wizard.transport_kind = tk;
                         cx.notify();
                     }))
-            }),
-        );
+            }));
 
         let host = self.wiz_host.read(cx).value().to_string();
         let port = self.wiz_port.read(cx).value().to_string();
@@ -1428,25 +1431,29 @@ impl StudioShell {
             ));
         }
 
-        let methods = seg_track(t).flex_wrap().gap(px(2.0)).children(
-            [
-                AuthMethod::Password,
-                AuthMethod::None,
-                AuthMethod::AwsRdsIam,
-                AuthMethod::GcpCloudSqlIam,
-                AuthMethod::AzureEntra,
-            ]
-            .into_iter()
-            .map(|am| {
-                seg(t, auth_name(am), w.auth_method == am, 12.0)
-                    .h(px(30.0))
-                    .id(SharedString::from(format!("am-{am:?}")))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.vm.wizard.auth_method = am;
-                        cx.notify();
-                    }))
-            }),
-        );
+        let methods = seg_track(t)
+            .rounded(px(radii::PANEL))
+            .flex_wrap()
+            .gap(px(2.0))
+            .children(
+                [
+                    AuthMethod::Password,
+                    AuthMethod::None,
+                    AuthMethod::AwsRdsIam,
+                    AuthMethod::GcpCloudSqlIam,
+                    AuthMethod::AzureEntra,
+                ]
+                .into_iter()
+                .map(|am| {
+                    seg(t, auth_name(am), w.auth_method == am, 12.0)
+                        .h(px(30.0))
+                        .id(SharedString::from(format!("am-{am:?}")))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.vm.wizard.auth_method = am;
+                            cx.notify();
+                        }))
+                }),
+            );
 
         let mut col =
             div()
@@ -1843,11 +1850,11 @@ fn engine_seg(t: &AstryxTokens, engine: EngineKind, active: bool) -> Div {
         .flex()
         .items_center()
         .gap(px(6.0))
-        .h(px(28.0))
+        .h(px(30.0))
         .pl(px(10.0))
         .pr(px(14.0))
-        .rounded(px(8.0))
-        .text_size(px(type_scale::CODE))
+        .rounded_full()
+        .text_size(px(type_scale::LABEL))
         .child(engine_glyph(t, engine, 14.0))
         .child(engine.display_name())
         .when(active, |el| {

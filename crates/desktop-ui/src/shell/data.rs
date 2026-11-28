@@ -3,7 +3,9 @@
 //! primitives the SQL results reuse.
 
 use super::*;
-use ds_design_system::{ButtonSize, ButtonTone, icon_button_base, sizes, soft_button, type_scale};
+use ds_design_system::{
+    ButtonSize, ButtonTone, button_colours, icon_button_base, sizes, soft_button, type_scale,
+};
 use ds_domain::{ColumnMeta, Row};
 use gpui_kit::{ClickEvent, Div, Hsla};
 use std::cell::RefCell;
@@ -364,8 +366,8 @@ pub(super) fn tint_pill(
         .child(label.into())
 }
 
-/// Page-level button following the design: `height` 32 (label 13) or 28 (label 12.5),
-/// radius 10, optional leading icon. Destructive is a quiet danger-coloured text button.
+/// Page-level Aurora pill button: `height` 36 or 32 (label 13) or 28 (label 12.5), optional
+/// leading icon. Destructive is a `soft` pill with danger text.
 /// Callers add `.id()` and, when enabled, `.on_click()`.
 pub(super) fn page_button(
     t: &AstryxTokens,
@@ -375,18 +377,10 @@ pub(super) fn page_button(
     height: f32,
     disabled: bool,
 ) -> Div {
-    let (bg, fg, hover): (Hsla, Hsla, Hsla) = match tone {
-        ButtonTone::Primary => (t.accent, t.on_accent, t.accent_hover),
-        ButtonTone::Secondary => (t.surface_raised, t.text_primary, t.surface_hover),
-        ButtonTone::Ghost => (
-            gpui_kit::transparent_black(),
-            t.text_primary,
-            t.surface_hover,
-        ),
-        ButtonTone::Destructive => (gpui_kit::transparent_black(), t.danger, t.danger_bg),
-    };
+    let (bg, fg, hover): (Hsla, Hsla, Hsla) = button_colours(t, tone);
+    let ring = tone == ButtonTone::Line && !disabled;
     let fg = if disabled { t.text_disabled } else { fg };
-    let bg = if disabled && tone != ButtonTone::Ghost && tone != ButtonTone::Destructive {
+    let bg = if disabled && tone != ButtonTone::Ghost {
         t.surface_raised
     } else {
         bg
@@ -399,16 +393,21 @@ pub(super) fn page_button(
         .justify_center()
         .gap(px(6.0))
         .h(px(height))
-        .px(px(if small { 10.0 } else { 12.0 }))
-        .rounded(px(radii::ELEMENT))
+        .px(px(if small { 12.0 } else { 16.0 }))
+        .rounded_full()
         .bg(bg)
+        .when(ring, |el| el.border_1().border_color(t.border))
         .whitespace_nowrap()
         .text_size(px(if small {
             type_scale::CODE
         } else {
             type_scale::LABEL
         }))
-        .font_weight(FontWeight::MEDIUM)
+        .font_weight(if tone == ButtonTone::Primary {
+            FontWeight::SEMIBOLD
+        } else {
+            FontWeight::MEDIUM
+        })
         .text_color(fg)
         .children(icon.map(|i| lucide(i, 14.0, fg)))
         .child(label.into());
@@ -432,16 +431,8 @@ pub(super) fn action_button(
     shortcut: Option<&'static str>,
     disabled: bool,
 ) -> Div {
-    let (bg, fg, hover): (Hsla, Hsla, Hsla) = match tone {
-        ButtonTone::Primary => (t.accent, t.on_accent, t.accent_hover),
-        ButtonTone::Secondary => (t.surface_raised, t.text_primary, t.surface_hover),
-        ButtonTone::Ghost => (
-            gpui_kit::transparent_black(),
-            t.text_primary,
-            t.surface_hover,
-        ),
-        ButtonTone::Destructive => (t.danger_bg, t.danger, t.danger_bg),
-    };
+    let (bg, fg, hover): (Hsla, Hsla, Hsla) = button_colours(t, tone);
+    let ring = tone == ButtonTone::Line && !disabled;
     let (bg, fg) = if disabled {
         (t.surface_raised, t.text_disabled)
     } else {
@@ -454,9 +445,10 @@ pub(super) fn action_button(
         .justify_center()
         .gap(px(6.0))
         .h(px(sizes::ELEMENT_SM))
-        .px(px(10.0))
-        .rounded(px(radii::ELEMENT))
+        .px(px(12.0))
+        .rounded_full()
         .bg(bg)
+        .when(ring, |el| el.border_1().border_color(t.border))
         .text_size(px(type_scale::LABEL))
         .font_weight(FontWeight::MEDIUM)
         .text_color(fg)
@@ -934,7 +926,7 @@ impl StudioShell {
                     .size(px(28.0))
                     .ml(px(2.0))
                     .mb(px(3.0))
-                    .rounded(px(radii::ELEMENT))
+                    .rounded_full()
                     .child(lucide(IconName::Plus, 14.0, t.text_secondary))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.open_new_sql_tab(pid, window, cx);
@@ -1234,7 +1226,7 @@ impl StudioShell {
                         .gap(px(6.0))
                         .h(px(sizes::ELEMENT_MD))
                         .px(px(12.0))
-                        .rounded(px(radii::ELEMENT))
+                        .rounded_full()
                         .bg(t.warning_bg)
                         .cursor_pointer()
                         .text_size(px(type_scale::LABEL))
@@ -1708,7 +1700,7 @@ impl StudioShell {
                     .h(px(28.0))
                     .pl(px(6.0))
                     .pr(px(10.0))
-                    .rounded(px(radii::ELEMENT))
+                    .rounded_full()
                     .text_size(px(type_scale::CODE))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(prev_fg)
@@ -1735,7 +1727,7 @@ impl StudioShell {
                     .h(px(28.0))
                     .pl(px(10.0))
                     .pr(px(6.0))
-                    .rounded(px(radii::ELEMENT))
+                    .rounded_full()
                     .bg(raised)
                     .text_size(px(type_scale::CODE))
                     .font_weight(FontWeight::MEDIUM)
@@ -1984,7 +1976,7 @@ impl StudioShell {
                     .items_center()
                     .justify_center()
                     .size(px(28.0))
-                    .rounded(px(radii::ELEMENT))
+                    .rounded_full()
                     .cursor_pointer()
                     .hover(move |s| s.bg(hover))
                     .child(lucide(IconName::ChevronDown, 14.0, t.text_secondary))

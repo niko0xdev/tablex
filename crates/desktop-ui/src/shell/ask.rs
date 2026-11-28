@@ -187,7 +187,7 @@ impl StudioShell {
                     .child(
                         div()
                             .size(px(32.0))
-                            .rounded(px(radii::ELEMENT))
+                            .rounded_full()
                             .bg(tint.0)
                             .flex()
                             .items_center()
@@ -411,10 +411,14 @@ impl StudioShell {
                 .items_center()
                 .gap(px(5.0))
                 .h(px(28.0))
-                .px(px(11.0))
+                .px(px(12.0))
                 .rounded_full()
-                .text_size(px(type_scale::BODY))
-                .font_weight(FontWeight::MEDIUM)
+                .text_size(px(type_scale::LABEL))
+                .font_weight(if on {
+                    FontWeight::SEMIBOLD
+                } else {
+                    FontWeight::MEDIUM
+                })
                 .text_color(fg)
                 .when(on, |el| el.bg(t.surface).shadow(t.shadow_low()))
                 .when(!disabled && !on, |el| el.cursor_pointer())
@@ -567,10 +571,9 @@ impl StudioShell {
 
         let attach = div()
             .flex_shrink_0()
-            .size(px(32.0))
+            .size(px(34.0))
             .rounded_full()
-            .border_1()
-            .border_color(t.border)
+            .bg(t.surface_raised)
             .flex()
             .items_center()
             .justify_center()
@@ -591,7 +594,7 @@ impl StudioShell {
                 .border_color(t.border_strong)
                 .cursor_pointer()
                 .hover(|s| s.bg(t.surface_hover))
-                .text_size(px(type_scale::BODY))
+                .text_size(px(type_scale::LABEL))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(t.text_secondary)
                 .child(lucide(IconName::Database, 14.0, t.text_secondary))
@@ -610,18 +613,14 @@ impl StudioShell {
                 .pl(px(10.0))
                 .pr(px(5.0))
                 .rounded_full()
-                .border_1()
-                .border_color(if self.vm.ask.show_profile_picker {
-                    t.border_strong
+                .bg(if self.vm.ask.show_profile_picker {
+                    t.active
                 } else {
-                    t.border
-                })
-                .when(self.vm.ask.show_profile_picker, |el| {
-                    el.bg(t.surface_raised)
+                    t.surface_raised
                 })
                 .cursor_pointer()
-                .hover(|s| s.bg(t.surface_hover))
-                .text_size(px(type_scale::BODY))
+                .hover(|s| s.bg(t.active))
+                .text_size(px(type_scale::LABEL))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(t.text_primary)
                 .child(match profile.as_ref() {
@@ -663,22 +662,20 @@ impl StudioShell {
             .pl(px(10.0))
             .pr(px(8.0))
             .rounded_full()
-            .border_1()
-            .border_color(if self.vm.ask.show_agent_picker {
-                t.border_strong
+            .bg(if self.vm.ask.show_agent_picker {
+                t.active
             } else {
-                t.border
+                t.surface_raised
             })
-            .when(self.vm.ask.show_agent_picker, |el| el.bg(t.surface_raised))
             .cursor_pointer()
-            .hover(|s| s.bg(t.surface_hover))
-            .text_size(px(type_scale::BODY))
+            .hover(|s| s.bg(t.active))
+            .text_size(px(type_scale::LABEL))
             .font_weight(FontWeight::MEDIUM)
             .child(monogram_tinted(
                 agent.as_ref().map(|a| a.kind.monogram()).unwrap_or("?"),
                 18.0,
                 9.5,
-                t.surface_raised,
+                t.surface,
                 t.text_primary,
             ))
             .child(
@@ -723,11 +720,11 @@ impl StudioShell {
             .flex()
             .flex_col()
             .gap(px(12.0))
-            .pt(px(16.0))
-            .pb(px(12.0))
-            .pl(px(20.0))
+            .pt(px(14.0))
+            .pb(px(10.0))
+            .pl(px(16.0))
             .pr(px(12.0))
-            .rounded(px(radii::CHAT))
+            .rounded(px(radii::PAGE))
             .bg(t.popover)
             .border_1()
             .border_color(t.border)
@@ -740,9 +737,10 @@ impl StudioShell {
                     .child(Input::new(&self.ask_input).appearance(false)),
             )
             .child(
+                // One row: the tools never wrap, the hint shrinks and ellipsises first, and
+                // the send button always stays at the end.
                 div()
                     .flex()
-                    .flex_wrap()
                     .items_center()
                     .gap(px(6.0))
                     .child(attach)
@@ -751,12 +749,16 @@ impl StudioShell {
                     .child(self.render_mode_toggle(t, "mode", false, cx))
                     .child(
                         div()
+                            .flex_1()
+                            .min_w_0()
                             .pl(px(4.0))
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .text_ellipsis()
                             .text_size(px(type_scale::SMALL))
                             .text_color(t.text_muted)
                             .child(hint),
                     )
-                    .child(div().flex_1())
                     .child(self.render_send_button(t, 36.0, cx)),
             );
 
@@ -849,7 +851,7 @@ impl StudioShell {
                             .px(px(6.0))
                             .flex()
                             .items_center()
-                            .rounded(px(8.0))
+                            .rounded_full()
                             .cursor_pointer()
                             .hover(|s| s.bg(t.surface_hover))
                             .text_size(px(type_scale::SMALL))
@@ -3045,7 +3047,7 @@ fn button_base(
         .gap(px(6.0))
         .h(px(height))
         .px(px(if kind == ActionKind::Ghost { 10.0 } else { pad }))
-        .rounded(px(radii::ELEMENT))
+        .rounded_full()
         .text_size(px(type_scale::BODY))
         .font_weight(FontWeight::MEDIUM)
         .child(label.into());

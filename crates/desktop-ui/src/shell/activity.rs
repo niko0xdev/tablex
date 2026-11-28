@@ -367,7 +367,7 @@ impl StudioShell {
                             .gap(px(8.0))
                             .h(px(32.0))
                             .px(px(10.0))
-                            .rounded(px(radii::ELEMENT))
+                            .rounded_full()
                             .cursor_pointer()
                             .hover(move |s| s.bg(hover))
                             .child(
@@ -823,7 +823,7 @@ impl StudioShell {
             div()
                 .id(SharedString::from(id))
                 .size(px(28.0))
-                .rounded(px(radii::ELEMENT))
+                .rounded_full()
                 .flex()
                 .items_center()
                 .justify_center()
