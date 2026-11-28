@@ -319,7 +319,9 @@ fn mask_and_split(sql: &str, backslash_escapes: bool) -> Vec<String> {
 fn destructive_reason(sql: &str) -> Option<String> {
     mask_and_split(sql, false)
         .iter()
-        .find_map(|stmt| ds_db_core::analyze_destructive_sql(stmt))
+        // The detector looks for " WHERE " with spaces; agents often put WHERE on a new line.
+        .map(|stmt| stmt.split_whitespace().collect::<Vec<_>>().join(" "))
+        .find_map(|stmt| ds_db_core::analyze_destructive_sql(&stmt))
         .map(|w| w.reason)
 }
 

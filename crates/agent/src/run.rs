@@ -8,13 +8,14 @@ use std::ffi::OsString;
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::sync::LazyLock;
+use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};
 
 use ds_domain::AgentKind;
 use regex::Regex;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::process::Command;
+use tokio::sync::watch;
 
 use crate::detect::{DetectedAgent, agent_search_dirs, dedupe_absolute};
 use crate::error::AgentError;
@@ -77,6 +78,63 @@ impl fmt::Debug for AgentInvocation {
             .field("stdin_bytes", &self.stdin.as_ref().map(String::len))
             .field("output_file", &self.output_file)
             .finish()
+    }
+}
+
+/// Stops an in-flight agent run. Clones share one signal, so the UI can keep a clone while the
+/// run owns another. Cancelling kills the agent's process group and the run returns
+/// [`AgentError::Cancelled`]; nothing the agent produced is used.
+#[derive(Clone)]
+pub struct AgentCancel {
+    tx: Arc<watch::Sender<bool>>,
+}
+
+impl Default for AgentCancel {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl fmt::Debug for AgentCancel {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("AgentCancel")
+            .field("cancelled", &self.is_cancelled())
+            .finish()
+    }
+}
+
+impl AgentCancel {
+    pub fn new() -> Self {
+        let (tx, _rx) = watch::channel(false);
+        Self { tx: Arc::new(tx) }
+    }
+
+    /// Requests cancellation. Idempotent; later runs with this handle stop immediately.
+    pub fn cancel(&self) {
+        self.tx.send_replace(true);
+    }
+
+    pub fn is_cancelled(&self) -> bool {
+        *self.tx.borrow()
+    }
+
+    /// True when both handles control the same run.
+    pub fn same_as(&self, other: &AgentCancel) -> bool {
+        Arc::ptr_eq(&self.tx, &other.tx)
+    }
+
+    /// Resolves once [`AgentCancel::cancel`] has been called.
+    pub async fn cancelled(&self) {
+        let mut rx = self.tx.subscribe();
+        // The sender lives as long as `self`, so this only returns once cancelled.
+        let _ = rx.wait_for(|cancelled| *cancelled).await;
+    }
+}
+
+async fn wait_cancelled(cancel: Option<&AgentCancel>) {
+    match cancel {
+        Some(c) => c.cancelled().await,
+        None => std::future::pending().await,
     }
 }
 
@@ -291,6 +349,20 @@ pub async fn run_agent(
     sandbox: &Path,
     timeout: Duration,
 ) -> Result<String, AgentError> {
+    run_agent_cancellable(invocation, sandbox, timeout, None).await
+}
+
+/// Like [`run_agent`], but stops early when `cancel` fires: the agent's whole process group is
+/// killed and [`AgentError::Cancelled`] is returned.
+pub async fn run_agent_cancellable(
+    invocation: &AgentInvocation,
+    sandbox: &Path,
+    timeout: Duration,
+    cancel: Option<&AgentCancel>,
+) -> Result<String, AgentError> {
+    if cancel.is_some_and(AgentCancel::is_cancelled) {
+        return Err(AgentError::Cancelled);
+    }
     prepare_sandbox(sandbox)?;
     if let Some(file) = &invocation.output_file {
         // Never mistake a previous run's reply for this one.
@@ -312,6 +384,9 @@ pub async fn run_agent(
         })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    // Its own process group, so stopping the agent also stops anything it started.
+    #[cfg(unix)]
+    cmd.process_group(0);
 
     let started = Instant::now();
     let mut child = cmd.spawn().map_err(|e| {
@@ -321,6 +396,7 @@ pub async fn run_agent(
         ))
     })?;
     tracing::info!(agent = %program_name, "agent process started");
+    let child_pid = child.id();
 
     let stdin_pipe = child.stdin.take();
     let stdout_pipe = child.stdout.take();
@@ -344,15 +420,30 @@ pub async fn run_agent(
         (stdout, truncated, stderr, status)
     };
 
-    let (stdout, truncated, stderr, status) = match tokio::time::timeout(timeout, io).await {
-        Ok(done) => done,
-        Err(_) => {
-            let _ = child.start_kill();
-            let _ = tokio::time::timeout(Duration::from_secs(2), child.wait()).await;
+    let outcome = tokio::select! {
+        done = tokio::time::timeout(timeout, io) => Some(done),
+        () = wait_cancelled(cancel) => None,
+    };
+    let (stdout, truncated, stderr, status) = match outcome {
+        Some(Ok(done)) => done,
+        Some(Err(_)) => {
+            stop_process_tree(&mut child, child_pid).await;
             tracing::warn!(agent = %program_name, timeout_ms = timeout.as_millis() as u64, "agent timed out");
             return Err(AgentError::Timeout {
                 secs: timeout.as_secs_f64().ceil() as u64,
             });
+        }
+        None => {
+            stop_process_tree(&mut child, child_pid).await;
+            if let Some(file) = &invocation.output_file {
+                let _ = std::fs::remove_file(file);
+            }
+            tracing::info!(
+                agent = %program_name,
+                elapsed_ms = started.elapsed().as_millis() as u64,
+                "agent run stopped by the user"
+            );
+            return Err(AgentError::Cancelled);
         }
     };
     let status =
@@ -403,6 +494,25 @@ pub async fn run_agent(
     Ok(reply)
 }
 
+/// Kills the agent and every process in its group, then reaps the agent (bounded wait).
+async fn stop_process_tree(child: &mut tokio::process::Child, pid: Option<u32>) {
+    #[cfg(unix)]
+    if let Some(pid) = pid {
+        // `kill -KILL -- -<pgid>` with an explicit argument array (never a shell). The agent was
+        // started with `process_group(0)`, so its group id equals its pid.
+        let _ = std::process::Command::new("/bin/kill")
+            .args(["-KILL", "--", &format!("-{pid}")])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    }
+    #[cfg(not(unix))]
+    let _ = pid;
+    let _ = child.start_kill();
+    let _ = tokio::time::timeout(Duration::from_secs(2), child.wait()).await;
+}
+
 fn require_binary(agent: &DetectedAgent) -> Result<&Path, AgentError> {
     agent
         .path
@@ -426,9 +536,30 @@ pub async fn ask_agent_in(
     sandbox: &Path,
     timeout: Duration,
 ) -> Result<AgentPlan, AgentError> {
+    ask_agent_cancellable_in(agent, prompt, sandbox, timeout, None).await
+}
+
+/// Like [`ask_agent`], but stops (killing the agent) when `cancel` fires.
+pub async fn ask_agent_cancellable(
+    agent: &DetectedAgent,
+    prompt: &str,
+    timeout: Duration,
+    cancel: &AgentCancel,
+) -> Result<AgentPlan, AgentError> {
+    ask_agent_cancellable_in(agent, prompt, &default_sandbox_dir(), timeout, Some(cancel)).await
+}
+
+/// Like [`ask_agent_in`], with an optional cancellation handle.
+pub async fn ask_agent_cancellable_in(
+    agent: &DetectedAgent,
+    prompt: &str,
+    sandbox: &Path,
+    timeout: Duration,
+    cancel: Option<&AgentCancel>,
+) -> Result<AgentPlan, AgentError> {
     let binary = require_binary(agent)?;
     let invocation = invocation_for(agent.kind, binary, prompt, sandbox);
-    let raw = run_agent(&invocation, sandbox, timeout).await?;
+    let raw = run_agent_cancellable(&invocation, sandbox, timeout, cancel).await?;
     parse_agent_reply(&raw)
 }
 
@@ -457,6 +588,17 @@ pub async fn summarise_in(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cancel_handles_share_one_signal() {
+        let a = AgentCancel::new();
+        let b = a.clone();
+        assert!(a.same_as(&b));
+        assert!(!a.same_as(&AgentCancel::new()));
+        assert!(!b.is_cancelled());
+        a.cancel();
+        assert!(b.is_cancelled());
+    }
 
     #[test]
     fn strips_colour_and_osc_sequences() {

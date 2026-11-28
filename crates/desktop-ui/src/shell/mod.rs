@@ -432,12 +432,7 @@ impl Render for StudioShell {
             .bg(t.canvas)
             .text_color(t.text_primary)
             .on_action(cx.listener(|this, _: &OpenCommandPalette, window, cx| {
-                this.vm.show_command_palette = !this.vm.show_command_palette;
-                if this.vm.show_command_palette {
-                    this.palette_input
-                        .update(cx, |inp, cx| inp.set_value("", window, cx));
-                }
-                cx.notify();
+                this.toggle_command_palette(window, cx);
             }))
             .on_action(cx.listener(|this, _: &DismissOverlay, _, cx| {
                 if this.vm.show_command_palette {
@@ -566,6 +561,27 @@ pub fn launch_desktop_app(services: Arc<AppServices>, tokio: TokioHandle) {
                 KeyBinding::new("cmd-1", SwitchToWorkspace, None),
                 KeyBinding::new("cmd-2", SwitchToCloud, None),
                 KeyBinding::new("cmd-3", SwitchToSettings, None),
+                // Palette keys win over the input's own bindings and the global ⌘↵.
+                KeyBinding::new(
+                    "up",
+                    palette::PaletteSelectPrevious,
+                    Some("CommandPalette > Input"),
+                ),
+                KeyBinding::new(
+                    "down",
+                    palette::PaletteSelectNext,
+                    Some("CommandPalette > Input"),
+                ),
+                KeyBinding::new(
+                    "enter",
+                    palette::PaletteConfirm,
+                    Some("CommandPalette > Input"),
+                ),
+                KeyBinding::new(
+                    "cmd-enter",
+                    palette::PaletteAskInActMode,
+                    Some("CommandPalette > Input"),
+                ),
             ]);
 
             cx.set_menus(vec![

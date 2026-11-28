@@ -216,6 +216,18 @@ fn hidden_destructive_statement_is_flagged() {
 }
 
 #[test]
+fn where_on_its_own_line_is_not_reported_as_missing() {
+    let step = PlanStep::new(
+        0,
+        "Re-point orders".to_string(),
+        "UPDATE orders o\nSET customer_id = 17\nWHERE o.customer_id = 42".to_string(),
+        None,
+    );
+    assert_eq!(step.access, StepAccess::Write);
+    assert!(step.destructive_reason.is_none());
+}
+
+#[test]
 fn parses_summary_reply() {
     let s = parse_summary_reply(
         "```json\n{\"answer\": \"42 users signed up.\", \"follow_ups\": [\"By country?\", \"\"]}\n```",

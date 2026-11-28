@@ -5,14 +5,22 @@
 //! Act mode auto-runs reads, writes always need review, production blocks writes).
 
 use super::*;
-use crate::state::{AgentThread, StepRun, StepStatus, ThreadTurn, TurnStatus};
-use ds_agent::{
-    ConversationTurn, SchemaContext, StepAccess, StepPolicy, StepResultForSummary, TableContext,
-    TurnRole, build_fix_prompt, build_plan_prompt, build_summary_prompt, effective_mode,
-    step_policy,
+use crate::state::{
+    AgentThread, EditorFixState, ReviewState, RowEstimate, StepRun, StepStatus, ThreadTurn,
+    TurnStatus, WriteOutcome,
 };
-use ds_domain::{AgentMode, Environment};
+use ds_agent::{
+    AgentCancel, AgentError, ConversationTurn, MAX_EDITOR_FIX_CHARS, SchemaContext, StepAccess,
+    StepPolicy, StepResultForSummary, TableContext, TurnRole, build_editor_fix_prompt,
+    build_fix_prompt, build_plan_prompt, build_summary_prompt, confirmation_matches,
+    describe_write, editor_fix_from_plan, effective_mode, explain_estimate_sql,
+    plan_rows_from_explain_cell, step_policy,
+};
+use ds_domain::{AgentKind, AgentMode, Environment, QueryEvent, TransactionState};
 use std::time::Duration;
+
+/// How long the review dialog waits for a planner row estimate.
+const ESTIMATE_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Tables described in full (columns) per prompt; the rest are listed by name only.
 const DESCRIBED_TABLE_LIMIT: usize = 25;
@@ -69,6 +77,18 @@ impl StudioShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.submit_question_in_mode(preset, None, window, cx);
+    }
+
+    /// Like [`Self::submit_question`], with an optional mode for this question (production
+    /// connections still force Plan mode).
+    pub(super) fn submit_question_in_mode(
+        &mut self,
+        preset: Option<String>,
+        mode_override: Option<AgentMode>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let question = preset
             .unwrap_or_else(|| self.ask_input.read(cx).value().to_string())
             .trim()
@@ -92,7 +112,7 @@ impl StudioShell {
 
         let profile_id = self.vm.selected_profile_id;
         let (env, _) = self.thread_guard(profile_id);
-        let mode = effective_mode(self.vm.ask.mode, env);
+        let mode = effective_mode(mode_override.unwrap_or(self.vm.ask.mode), env);
         let turn = ThreadTurn {
             id: Uuid::new_v4(),
             question: question.clone(),
@@ -102,6 +122,7 @@ impl StudioShell {
             steps: Vec::new(),
             summary: None,
             summary_follow_ups: Vec::new(),
+            planning_tables: None,
         };
         let turn_id = turn.id;
 
@@ -226,9 +247,14 @@ impl StudioShell {
         let timeout = Duration::from_secs(self.vm.settings.ai.timeout_secs.max(30));
         let services = self.services.clone();
         let handle = self.tokio.clone();
+        let cancel = AgentCancel::new();
+        if let Some(old) = self.vm.ask.planning_cancels.insert(turn_id, cancel.clone()) {
+            old.cancel();
+        }
 
         cx.spawn(async move |this, cx| {
-            let res = handle
+            // Stage 1: the schema context (cached names, enriched live when connected).
+            let schema = handle
                 .spawn(async move {
                     let mut schema = SchemaContext {
                         profile_name: profile
@@ -246,7 +272,6 @@ impl StudioShell {
                         readonly: profile.as_ref().is_some_and(|p| p.readonly),
                         tables: cached_tables,
                     };
-                    // Enrich with live column metadata when the profile is connected.
                     if let Some(p) = profile.as_ref()
                         && let Some(conn) = services.orchestrator.get_active(p.id).await
                     {
@@ -284,50 +309,154 @@ impl StudioShell {
                             schema.tables = tables;
                         }
                     }
+                    schema
+                })
+                .await;
+
+            let schema = match schema {
+                Ok(schema) => schema,
+                Err(e) => {
+                    let _ = this.update(cx, |this, cx| {
+                        this.finish_planning(
+                            thread_id,
+                            turn_id,
+                            &cancel,
+                            Err(format!("The agent task stopped unexpectedly: {e}")),
+                            thread.agent,
+                            cx,
+                        );
+                    });
+                    return;
+                }
+            };
+            let still_current = this
+                .update(cx, |this, cx| {
+                    if !this.is_current_planning(turn_id, &cancel) {
+                        return false;
+                    }
+                    if let Some(t) = this.vm.ask.thread_mut(thread_id)
+                        && let Some(x) = t.turns.iter_mut().find(|x| x.id == turn_id)
+                    {
+                        x.planning_tables = Some(schema.tables.len());
+                    }
+                    cx.notify();
+                    true
+                })
+                .unwrap_or(false);
+            if !still_current {
+                return;
+            }
+
+            // Stage 2: the agent run, which Stop kills.
+            let run_cancel = cancel.clone();
+            let res = handle
+                .spawn(async move {
                     let prompt = build_plan_prompt(&turn.question, &schema, &history);
-                    ds_agent::ask_agent(&agent, &prompt, timeout).await
+                    ds_agent::ask_agent_cancellable(&agent, &prompt, timeout, &run_cancel).await
                 })
                 .await;
 
             let _ = this.update(cx, |this, cx| {
-                let (env, readonly) = this.thread_guard(thread.profile_id);
-                let mode = effective_mode(thread.mode, env);
-                if let Some(t) = this.vm.ask.thread_mut(thread_id)
-                    && let Some(turn) = t.turns.iter_mut().find(|x| x.id == turn_id)
-                {
-                    match res {
-                        Ok(Ok(plan)) => {
-                            turn.steps = plan
-                                .steps
-                                .iter()
-                                .map(|s| StepRun {
-                                    policy: step_policy(s, mode, env, readonly),
-                                    status: StepStatus::Proposed,
-                                    show_sql: s.access == StepAccess::Write,
-                                })
-                                .collect();
-                            turn.plan = Some(plan);
-                            turn.status = TurnStatus::Ready;
-                        }
-                        Ok(Err(e)) => {
-                            turn.status = TurnStatus::Failed {
-                                remediation: e.remediation_for(agent_kind_of(&thread)),
-                                message: e.to_string(),
-                            };
-                        }
-                        Err(e) => {
-                            turn.status = TurnStatus::Failed {
-                                message: format!("The agent task stopped unexpectedly: {e}"),
-                                remediation: None,
-                            };
-                        }
-                    }
-                }
-                cx.notify();
-                this.advance_auto_steps(thread_id, turn_id, cx);
+                let res = match res {
+                    Ok(r) => Ok(r),
+                    Err(e) => Err(format!("The agent task stopped unexpectedly: {e}")),
+                };
+                this.finish_planning(thread_id, turn_id, &cancel, res, thread.agent, cx);
             });
         })
         .detach();
+    }
+
+    /// True while `cancel` is the live stop handle of `turn_id`.
+    fn is_current_planning(&self, turn_id: Uuid, cancel: &AgentCancel) -> bool {
+        self.vm
+            .ask
+            .planning_cancels
+            .get(&turn_id)
+            .is_some_and(|c| c.same_as(cancel))
+    }
+
+    fn finish_planning(
+        &mut self,
+        thread_id: Uuid,
+        turn_id: Uuid,
+        cancel: &AgentCancel,
+        res: Result<Result<ds_agent::AgentPlan, AgentError>, String>,
+        agent_kind: AgentKind,
+        cx: &mut Context<Self>,
+    ) {
+        // A stopped or superseded run must not overwrite the turn.
+        if !self.is_current_planning(turn_id, cancel) {
+            return;
+        }
+        self.vm.ask.planning_cancels.remove(&turn_id);
+        let profile_id = self
+            .vm
+            .ask
+            .threads
+            .iter()
+            .find(|t| t.id == thread_id)
+            .and_then(|t| t.profile_id);
+        let thread_mode = self
+            .vm
+            .ask
+            .threads
+            .iter()
+            .find(|t| t.id == thread_id)
+            .map(|t| t.mode)
+            .unwrap_or_default();
+        let (env, readonly) = self.thread_guard(profile_id);
+        let mode = effective_mode(thread_mode, env);
+        if let Some(t) = self.vm.ask.thread_mut(thread_id)
+            && let Some(turn) = t.turns.iter_mut().find(|x| x.id == turn_id)
+        {
+            match res {
+                Ok(Ok(plan)) => {
+                    turn.steps = plan
+                        .steps
+                        .iter()
+                        .map(|s| StepRun {
+                            policy: step_policy(s, mode, env, readonly),
+                            status: StepStatus::Proposed,
+                            show_sql: s.access == StepAccess::Write,
+                        })
+                        .collect();
+                    turn.plan = Some(plan);
+                    turn.status = TurnStatus::Ready;
+                }
+                Ok(Err(AgentError::Cancelled)) => {
+                    turn.status = TurnStatus::Stopped;
+                }
+                Ok(Err(e)) => {
+                    turn.status = TurnStatus::Failed {
+                        remediation: e.remediation_for(agent_kind),
+                        message: e.to_string(),
+                    };
+                }
+                Err(message) => {
+                    turn.status = TurnStatus::Failed {
+                        message,
+                        remediation: None,
+                    };
+                }
+            }
+        }
+        cx.notify();
+        self.advance_auto_steps(thread_id, turn_id, cx);
+    }
+
+    /// Stops a planning turn: kills the agent process and marks the turn Stopped.
+    pub(super) fn stop_planning(&mut self, thread_id: Uuid, turn_id: Uuid, cx: &mut Context<Self>) {
+        if let Some(cancel) = self.vm.ask.planning_cancels.remove(&turn_id) {
+            cancel.cancel();
+        }
+        if let Some(t) = self.vm.ask.thread_mut(thread_id)
+            && let Some(turn) = t.turns.iter_mut().find(|x| x.id == turn_id)
+            && matches!(turn.status, TurnStatus::Planning)
+        {
+            turn.status = TurnStatus::Stopped;
+        }
+        cx.notify();
     }
 
     pub(super) fn retry_turn(&mut self, thread_id: Uuid, turn_id: Uuid, cx: &mut Context<Self>) {
@@ -338,9 +467,24 @@ impl StudioShell {
             turn.plan = None;
             turn.steps.clear();
             turn.summary = None;
+            turn.planning_tables = None;
         }
         cx.notify();
         self.plan_turn(thread_id, turn_id, cx);
+    }
+
+    /// Re-plans the same question with another agent after the first one failed.
+    pub(super) fn retry_turn_with(
+        &mut self,
+        thread_id: Uuid,
+        turn_id: Uuid,
+        agent: AgentKind,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(t) = self.vm.ask.thread_mut(thread_id) {
+            t.agent = agent;
+        }
+        self.retry_turn(thread_id, turn_id, cx);
     }
 
     /// Runs the next auto-runnable step (Act mode reads) if nothing is running.
@@ -426,6 +570,13 @@ impl StudioShell {
             );
             return;
         };
+        if step.access == StepAccess::Write {
+            // Writes run only from the review dialog, with any typed confirmation satisfied.
+            if self.review_allows_run(thread_id, turn_id, idx, &step.sql, cx) {
+                self.run_write_step(thread_id, turn_id, idx, pid, step.sql.clone(), cx);
+            }
+            return;
+        }
         self.set_step_status(thread_id, turn_id, idx, StepStatus::Running, cx);
 
         let services = self.services.clone();
@@ -433,6 +584,7 @@ impl StudioShell {
         let row_cap = self.vm.settings.preview_row_cap;
         let byte_cap = self.vm.settings.preview_byte_cap_mb * 1024 * 1024;
         let sql = step.sql.clone();
+        let source = Some(ds_domain::QuerySource::Agent(thread.agent));
 
         cx.spawn(async move |this, cx| {
             let res = handle
@@ -447,6 +599,7 @@ impl StudioShell {
                         preview_row_cap: row_cap,
                         preview_byte_cap: byte_cap,
                         timeout_secs: conn.profile.query_timeout_secs,
+                        source,
                         ..Default::default()
                     };
                     let result = services
@@ -668,9 +821,9 @@ impl StudioShell {
         .detach();
     }
 
-    /// Asks the agent to fix the SQL in the active editor tab after an error; the
-    /// proposal lands in a new thread so the user reviews it like any other plan.
-    pub(super) fn ask_agent_to_fix(
+    /// Continues a failed editor query in a new thread: the agent's proposal lands there so the
+    /// user reviews it like any other plan.
+    pub(super) fn continue_fix_in_thread(
         &mut self,
         sql: String,
         error_message: String,
@@ -689,23 +842,13 @@ impl StudioShell {
             .active_tab()
             .map(|t| t.profile_id)
             .or(self.vm.selected_profile_id);
-        let profile = pid.and_then(|id| self.vm.profiles.iter().find(|p| p.id == id).cloned());
-        let tables = pid
-            .map(|p| self.cached_schema_tables(p))
-            .unwrap_or_default();
-        let schema = SchemaContext {
-            profile_name: profile.as_ref().map(|p| p.name.clone()).unwrap_or_default(),
-            engine: profile
-                .as_ref()
-                .map(|p| p.engine)
-                .unwrap_or(ds_domain::EngineKind::Postgres),
-            environment: profile
-                .as_ref()
-                .map(|p| p.environment)
-                .unwrap_or(Environment::Local),
-            readonly: profile.as_ref().is_some_and(|p| p.readonly),
-            tables,
-        };
+        if let Some(tab_id) = self.vm.active_tab_id
+            && let Some(EditorFixState::Asking { cancel, .. }) =
+                self.vm.ask.editor_fixes.remove(&tab_id)
+        {
+            cancel.cancel();
+        }
+        let schema = self.fix_schema(pid);
         let prompt = build_fix_prompt(&sql, &error_message, &schema);
         let (env, _) = self.thread_guard(pid);
         let mode = effective_mode(self.vm.ask.mode, env);
@@ -718,6 +861,7 @@ impl StudioShell {
             steps: Vec::new(),
             summary: None,
             summary_follow_ups: Vec::new(),
+            planning_tables: Some(schema.tables.len()),
         };
         let turn_id = turn.id;
         let thread = AgentThread {
@@ -734,47 +878,622 @@ impl StudioShell {
         self.vm.ask.active_thread_id = Some(thread_id);
         self.vm.route = Some(AppRoute::Ask);
         let _ = window;
+        let cancel = AgentCancel::new();
+        self.vm.ask.planning_cancels.insert(turn_id, cancel.clone());
         cx.notify();
 
         let timeout = Duration::from_secs(self.vm.settings.ai.timeout_secs.max(30));
         let handle = self.tokio.clone();
+        let run_cancel = cancel.clone();
+        let kind = agent.kind;
         cx.spawn(async move |this, cx| {
             let res = handle
-                .spawn(async move { ds_agent::ask_agent(&agent, &prompt, timeout).await })
-                .await;
+                .spawn(async move {
+                    ds_agent::ask_agent_cancellable(&agent, &prompt, timeout, &run_cancel).await
+                })
+                .await
+                .map_err(|e| format!("The agent task stopped unexpectedly: {e}"));
             let _ = this.update(cx, |this, cx| {
-                let (env, readonly) = this.thread_guard(pid);
-                if let Some(t) = this.vm.ask.thread_mut(thread_id)
-                    && let Some(turn) = t.turns.iter_mut().find(|x| x.id == turn_id)
-                {
-                    match res {
-                        Ok(Ok(plan)) => {
-                            turn.steps = plan
-                                .steps
-                                .iter()
-                                .map(|s| StepRun {
-                                    policy: step_policy(s, AgentMode::Plan, env, readonly),
-                                    status: StepStatus::Proposed,
-                                    show_sql: true,
-                                })
-                                .collect();
-                            turn.plan = Some(plan);
-                            turn.status = TurnStatus::Ready;
-                        }
-                        Ok(Err(e)) => {
-                            turn.status = TurnStatus::Failed {
-                                remediation: e.remediation(),
-                                message: e.to_string(),
-                            };
-                        }
-                        Err(e) => {
-                            turn.status = TurnStatus::Failed {
-                                message: format!("The agent task stopped unexpectedly: {e}"),
-                                remediation: None,
-                            };
-                        }
+                // Fix proposals are reviewed step by step: force Plan mode for their policy.
+                if let Some(t) = this.vm.ask.thread_mut(thread_id) {
+                    t.mode = AgentMode::Plan;
+                }
+                this.finish_planning(thread_id, turn_id, &cancel, res, kind, cx);
+                if let Some(t) = this.vm.ask.thread_mut(thread_id) {
+                    t.mode = mode;
+                    for run in t.turns.iter_mut().flat_map(|x| x.steps.iter_mut()) {
+                        run.show_sql = true;
                     }
                 }
+            });
+        })
+        .detach();
+    }
+
+    /// Schema-only context (cached, no I/O) for fix prompts.
+    fn fix_schema(&self, pid: Option<Uuid>) -> SchemaContext {
+        let profile = pid.and_then(|id| self.vm.profiles.iter().find(|p| p.id == id).cloned());
+        let tables = pid
+            .map(|p| self.cached_schema_tables(p))
+            .unwrap_or_default();
+        SchemaContext {
+            profile_name: profile.as_ref().map(|p| p.name.clone()).unwrap_or_default(),
+            engine: profile
+                .as_ref()
+                .map(|p| p.engine)
+                .unwrap_or(ds_domain::EngineKind::Postgres),
+            environment: profile
+                .as_ref()
+                .map(|p| p.environment)
+                .unwrap_or(Environment::Local),
+            readonly: profile.as_ref().is_some_and(|p| p.readonly),
+            tables,
+        }
+    }
+
+    /// Asks the agent for an inline fix of the active editor tab's text. The suggestion appears
+    /// under the error; applying it only replaces the editor text and never runs anything.
+    pub(super) fn ask_agent_to_fix(
+        &mut self,
+        sql: String,
+        error_message: String,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(tab_id) = self.vm.active_tab_id else {
+            return;
+        };
+        let Some(agent) = self.vm.ask.resolved_agent().cloned() else {
+            self.vm.banner_error = Some((
+                "No local agent found on this Mac.".to_string(),
+                Some("Install a supported agent CLI, then re-scan in Settings.".to_string()),
+            ));
+            cx.notify();
+            return;
+        };
+        if sql.chars().count() > MAX_EDITOR_FIX_CHARS {
+            self.vm.ask.editor_fixes.insert(
+                tab_id,
+                EditorFixState::Failed {
+                    agent: agent.kind,
+                    message: format!(
+                        "The editor text is longer than {MAX_EDITOR_FIX_CHARS} characters, so an inline fix could drop part of it."
+                    ),
+                    remediation: Some(
+                        "Continue in a thread instead, or keep only the failing statement in this tab."
+                            .to_string(),
+                    ),
+                },
+            );
+            cx.notify();
+            return;
+        }
+        let pid = self.active_tab().map(|t| t.profile_id);
+        let prompt = build_editor_fix_prompt(&sql, &error_message, &self.fix_schema(pid));
+        let cancel = AgentCancel::new();
+        if let Some(EditorFixState::Asking { cancel: old, .. }) = self.vm.ask.editor_fixes.insert(
+            tab_id,
+            EditorFixState::Asking {
+                agent: agent.kind,
+                cancel: cancel.clone(),
+            },
+        ) {
+            old.cancel();
+        }
+        cx.notify();
+
+        let timeout = Duration::from_secs(self.vm.settings.ai.timeout_secs.max(30));
+        let handle = self.tokio.clone();
+        let kind = agent.kind;
+        let run_cancel = cancel.clone();
+        cx.spawn(async move |this, cx| {
+            let res = handle
+                .spawn(async move {
+                    ds_agent::ask_agent_cancellable(&agent, &prompt, timeout, &run_cancel).await
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                // Ignore a reply that was dismissed or superseded.
+                let current = matches!(
+                    this.vm.ask.editor_fixes.get(&tab_id),
+                    Some(EditorFixState::Asking { cancel: c, .. }) if c.same_as(&cancel)
+                );
+                if !current {
+                    return;
+                }
+                let state = match res {
+                    Ok(Ok(plan)) => match editor_fix_from_plan(&plan, &sql) {
+                        Ok(fix) => EditorFixState::Ready {
+                            agent: kind,
+                            original: sql.clone(),
+                            fix,
+                            asked_at: Utc::now(),
+                        },
+                        Err(message) => EditorFixState::Failed {
+                            agent: kind,
+                            message,
+                            remediation: Some(
+                                "Edit the SQL yourself, or continue in a thread to ask follow-up questions."
+                                    .to_string(),
+                            ),
+                        },
+                    },
+                    Ok(Err(e)) => EditorFixState::Failed {
+                        agent: kind,
+                        remediation: e.remediation_for(kind),
+                        message: e.to_string(),
+                    },
+                    Err(e) => EditorFixState::Failed {
+                        agent: kind,
+                        message: format!("The agent task stopped unexpectedly: {e}"),
+                        remediation: None,
+                    },
+                };
+                this.vm.ask.editor_fixes.insert(tab_id, state);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Replaces the editor text with the suggested fix. Never executes anything.
+    pub(super) fn apply_editor_fix(
+        &mut self,
+        tab_id: Uuid,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(EditorFixState::Ready { original, fix, .. }) =
+            self.vm.ask.editor_fixes.get(&tab_id).cloned()
+        else {
+            return;
+        };
+        if self.vm.active_tab_id != Some(tab_id) {
+            return;
+        }
+        let current = self.sql_input.read(cx).value().to_string();
+        if current != original {
+            self.vm.banner_error = Some((
+                "The editor text changed after the fix was suggested.".to_string(),
+                Some(
+                    "Run the query again and ask for a fresh fix, so nothing you typed is lost."
+                        .to_string(),
+                ),
+            ));
+            cx.notify();
+            return;
+        }
+        self.vm.ask.editor_fixes.remove(&tab_id);
+        let new_sql = fix.new_sql.clone();
+        if let Some(t) = self.active_tab_mut() {
+            t.sql_text = new_sql.clone();
+            t.dirty = true;
+        }
+        self.sql_input
+            .update(cx, |inp, cx| inp.set_value(new_sql, window, cx));
+        self.vm.banner_info = Some(
+            "Fix applied to the editor. Nothing ran; press Run when you are ready.".to_string(),
+        );
+        cx.notify();
+    }
+
+    /// Dismisses (and, while asking, stops) the inline fix for `tab_id`.
+    pub(super) fn dismiss_editor_fix(&mut self, tab_id: Uuid, cx: &mut Context<Self>) {
+        if let Some(EditorFixState::Asking { cancel, .. }) =
+            self.vm.ask.editor_fixes.remove(&tab_id)
+        {
+            cancel.cancel();
+        }
+        cx.notify();
+    }
+
+    // -----------------------------------------------------------------------------------------
+    // Write review
+    // -----------------------------------------------------------------------------------------
+
+    /// Opens the review dialog for a write step and asks the planner for a row estimate where
+    /// that is safe (see `ds_agent::explain_estimate_sql`).
+    pub(super) fn open_review(
+        &mut self,
+        thread_id: Uuid,
+        turn_id: Uuid,
+        idx: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(thread) = self.vm.ask.threads.iter().find(|t| t.id == thread_id) else {
+            return;
+        };
+        let profile_id = thread.profile_id;
+        let Some(sql) = thread
+            .turns
+            .iter()
+            .find(|t| t.id == turn_id)
+            .and_then(|t| t.plan.as_ref())
+            .and_then(|p| p.steps.get(idx))
+            .map(|s| s.sql.clone())
+        else {
+            return;
+        };
+        let facts = describe_write(&sql);
+        let (confirm_input, subscription) = if let Some(word) = facts.confirm_word() {
+            let input = cx.new(|cx| {
+                InputState::new(window, cx).placeholder(format!("Type {word} to confirm"))
+            });
+            let sub = cx.subscribe(&input, |_this, _input, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Change) {
+                    cx.notify();
+                }
+            });
+            (Some(input), Some(sub))
+        } else {
+            (None, None)
+        };
+        let profile = profile_id.and_then(|id| self.vm.profiles.iter().find(|p| p.id == id));
+        let estimate_sql = profile.and_then(|p| explain_estimate_sql(p.engine, &sql));
+        let estimate = match (profile, &estimate_sql) {
+            (None, _) => RowEstimate::NotEstimated("no connection is chosen".to_string()),
+            (Some(p), None) if p.engine != EngineKind::Postgres => {
+                RowEstimate::NotEstimated(format!(
+                    "{} has no estimate that is safe to ask for without running the change",
+                    p.engine.display_name()
+                ))
+            }
+            (Some(_), None) => RowEstimate::NotEstimated(
+                "the planner only estimates single UPDATE, DELETE, INSERT, or MERGE statements"
+                    .to_string(),
+            ),
+            (Some(p), Some(_)) if !self.vm.active_profile_ids.contains(&p.id) => {
+                RowEstimate::NotEstimated("the connection is not open".to_string())
+            }
+            (Some(_), Some(_)) => RowEstimate::Pending,
+        };
+        self.vm.ask.review = Some(ReviewState {
+            thread_id,
+            turn_id,
+            step: idx,
+            estimate: estimate.clone(),
+            confirm_input,
+            failure_acknowledged: false,
+            _confirm_subscription: subscription,
+        });
+        self.vm.modal = Some(ModalKind::ReviewStep {
+            thread_id,
+            turn_id,
+            step: idx,
+        });
+        cx.notify();
+
+        let (Some(explain), Some(pid), RowEstimate::Pending) = (estimate_sql, profile_id, estimate)
+        else {
+            return;
+        };
+        let services = self.services.clone();
+        let handle = self.tokio.clone();
+        cx.spawn(async move |this, cx| {
+            let res = handle
+                .spawn(async move {
+                    let conn = services
+                        .orchestrator
+                        .get_active(pid)
+                        .await
+                        .ok_or_else(|| "the connection is not open".to_string())?;
+                    // Plain EXPLAIN plans the statement without executing it. It is sent
+                    // straight to the session so it never lands in query history.
+                    let (tx, mut rx) = tokio::sync::mpsc::channel(8);
+                    let opts = ExecuteOptions {
+                        preview_row_cap: 4,
+                        timeout_secs: ESTIMATE_TIMEOUT.as_secs(),
+                        ..Default::default()
+                    };
+                    let session = conn.session.clone();
+                    let run = tokio::spawn(async move {
+                        tokio::time::timeout(
+                            ESTIMATE_TIMEOUT,
+                            session.execute_stream(&explain, &[], opts, tx),
+                        )
+                        .await
+                    });
+                    let mut first_cell = None;
+                    while let Some(ev) = rx.recv().await {
+                        if let QueryEvent::Batch { batch, .. } = ev
+                            && first_cell.is_none()
+                        {
+                            first_cell = batch.rows.first().and_then(|r| r.cells.first()).cloned();
+                        }
+                    }
+                    match run.await {
+                        Ok(Ok(Ok(_))) => {}
+                        Ok(Ok(Err(e))) => {
+                            return Err(format!(
+                                "the planner could not estimate it ({})",
+                                e.message
+                            ));
+                        }
+                        Ok(Err(_)) => return Err("the planner did not answer in time".to_string()),
+                        Err(e) => return Err(format!("the estimate task stopped ({e})")),
+                    }
+                    first_cell
+                        .as_ref()
+                        .and_then(plan_rows_from_explain_cell)
+                        .ok_or_else(|| "the planner output had no row estimate".to_string())
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                if let Some(review) = this.vm.ask.review.as_mut()
+                    && review.is_for(thread_id, turn_id, idx)
+                {
+                    review.estimate = match res {
+                        Ok(Ok(rows)) => RowEstimate::Rows(rows),
+                        Ok(Err(why)) => RowEstimate::NotEstimated(why),
+                        Err(e) => {
+                            RowEstimate::NotEstimated(format!("the estimate task stopped ({e})"))
+                        }
+                    };
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// The text typed into the review dialog's confirmation field.
+    pub(super) fn review_confirm_text(&self, cx: &Context<Self>) -> String {
+        self.vm
+            .ask
+            .review
+            .as_ref()
+            .and_then(|r| r.confirm_input.as_ref())
+            .map(|i| i.read(cx).value().to_string())
+            .unwrap_or_default()
+    }
+
+    /// A write may run only from its open review dialog, and a destructive one only once the
+    /// target has been typed.
+    fn review_allows_run(
+        &self,
+        thread_id: Uuid,
+        turn_id: Uuid,
+        idx: usize,
+        sql: &str,
+        cx: &Context<Self>,
+    ) -> bool {
+        let Some(review) = self.vm.ask.review.as_ref() else {
+            return false;
+        };
+        let dialog_open = self.vm.modal
+            == Some(ModalKind::ReviewStep {
+                thread_id,
+                turn_id,
+                step: idx,
+            });
+        if !dialog_open || !review.is_for(thread_id, turn_id, idx) {
+            return false;
+        }
+        match describe_write(sql).confirm_word() {
+            Some(word) => confirmation_matches(&self.review_confirm_text(cx), &word),
+            None => true,
+        }
+    }
+
+    /// "Review again" after a failure: back to the review state (confirmation cleared).
+    pub(super) fn review_again(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(review) = self.vm.ask.review.as_mut() {
+            review.failure_acknowledged = true;
+            if let Some(input) = review.confirm_input.clone() {
+                input.update(cx, |inp, cx| inp.set_value("", window, cx));
+            }
+        }
+        cx.notify();
+    }
+
+    /// Runs a reviewed write. When the engine supports it (always for PostgreSQL and SQLite;
+    /// for MySQL and MariaDB only data changes, because their DDL commits implicitly) the step
+    /// runs inside one transaction that is rolled back if any statement fails.
+    fn run_write_step(
+        &mut self,
+        thread_id: Uuid,
+        turn_id: Uuid,
+        idx: usize,
+        pid: Uuid,
+        sql: String,
+        cx: &mut Context<Self>,
+    ) {
+        self.vm.ask.write_outcomes.remove(&(turn_id, idx));
+        if let Some(review) = self.vm.ask.review.as_mut() {
+            review.failure_acknowledged = false;
+        }
+        self.set_step_status(thread_id, turn_id, idx, StepStatus::Running, cx);
+        let facts = describe_write(&sql);
+        let target = facts
+            .target
+            .clone()
+            .unwrap_or_else(|| "the affected tables".to_string());
+        let data_change = matches!(
+            facts.verb.as_str(),
+            "INSERT" | "UPDATE" | "DELETE" | "MERGE" | "REPLACE"
+        );
+        let services = self.services.clone();
+        let handle = self.tokio.clone();
+        let row_cap = self.vm.settings.preview_row_cap;
+        let byte_cap = self.vm.settings.preview_byte_cap_mb * 1024 * 1024;
+        let source = self
+            .vm
+            .ask
+            .threads
+            .iter()
+            .find(|t| t.id == thread_id)
+            .map(|t| ds_domain::QuerySource::Agent(t.agent));
+
+        cx.spawn(async move |this, cx| {
+            let res = handle
+                .spawn(async move {
+                    let Some(conn) = services.orchestrator.get_active(pid).await else {
+                        return (
+                            Err(WriteOutcome::NotStarted {
+                                error: "This connection is not open. Connect it from the composer, then review the change again.".to_string(),
+                            }),
+                            Vec::new(),
+                        );
+                    };
+                    let session = conn.session.clone();
+                    if matches!(
+                        session.transaction_state(),
+                        TransactionState::Active | TransactionState::Committing
+                    ) {
+                        return (
+                            Err(WriteOutcome::NotStarted {
+                                error: "Another transaction is open on this connection, so the change was not started.".to_string(),
+                            }),
+                            Vec::new(),
+                        );
+                    }
+                    let caps = session.capabilities();
+                    let use_tx = caps.transactions && (data_change || caps.transactional_ddl);
+                    let no_tx_reason = if !caps.transactions {
+                        "this engine does not support transactions".to_string()
+                    } else {
+                        format!(
+                            "{} commits schema changes immediately",
+                            conn.profile.engine.display_name()
+                        )
+                    };
+                    if use_tx && let Err(e) = session.begin_transaction(false).await {
+                        return (
+                            Err(WriteOutcome::NotStarted {
+                                error: format!("Could not start a transaction: {}", e.message),
+                            }),
+                            Vec::new(),
+                        );
+                    }
+                    let opts = ExecuteOptions {
+                        preview_row_cap: row_cap,
+                        preview_byte_cap: byte_cap,
+                        timeout_secs: conn.profile.query_timeout_secs,
+                        source,
+                        ..Default::default()
+                    };
+                    let executed = services
+                        .query
+                        .execute_sql(
+                            &conn.profile,
+                            &session,
+                            conn.generation,
+                            &sql,
+                            None,
+                            true,
+                            opts,
+                        )
+                        .await;
+                    let failure = match &executed {
+                        Ok(r) => r
+                            .error
+                            .as_ref()
+                            .map(app_error_text)
+                            .or_else(|| {
+                                (r.status == ds_domain::QueryStatus::Cancelled)
+                                    .then(|| "The statement was cancelled.".to_string())
+                            }),
+                        Err(e) => Some(app_error_text(e)),
+                    };
+                    let outcome = match (failure, use_tx) {
+                        (Some(error), true) => match session.rollback_transaction().await {
+                            Ok(()) => Err(WriteOutcome::RolledBack { error }),
+                            Err(rb) => Err(WriteOutcome::RollbackFailed {
+                                error,
+                                rollback_error: rb.message,
+                            }),
+                        },
+                        (Some(error), false) => Err(WriteOutcome::FailedWithoutTransaction {
+                            error,
+                            reason: no_tx_reason,
+                        }),
+                        (None, true) => match session.commit_transaction().await {
+                            Ok(()) => executed.map_err(|e| WriteOutcome::CommitUnknown {
+                                error: e.message,
+                            }),
+                            Err(e) if e.category == ds_domain::ErrorCategory::TransactionUnknown => {
+                                Err(WriteOutcome::CommitUnknown { error: app_error_text(&e) })
+                            }
+                            Err(e) => Err(WriteOutcome::CommitFailed { error: app_error_text(&e) }),
+                        },
+                        (None, false) => executed.map_err(|e| WriteOutcome::FailedWithoutTransaction {
+                            error: e.message,
+                            reason: no_tx_reason,
+                        }),
+                    };
+                    let history = services
+                        .repo
+                        .list_history(None, None, 100)
+                        .unwrap_or_default();
+                    (outcome, history)
+                })
+                .await;
+
+            let _ = this.update(cx, |this, cx| {
+                let outcome = match res {
+                    Ok((outcome, history)) => {
+                        if !history.is_empty() {
+                            this.vm.history = history;
+                        }
+                        outcome
+                    }
+                    Err(e) => Err(WriteOutcome::CommitUnknown {
+                        error: format!("The write task stopped unexpectedly: {e}"),
+                    }),
+                };
+                let reviewing = matches!(
+                    this.vm.modal,
+                    Some(ModalKind::ReviewStep { thread_id: t, turn_id: u, step: s })
+                        if t == thread_id && u == turn_id && s == idx
+                );
+                let status = match outcome {
+                    Ok(result) => {
+                        this.vm.last_query_ms = Some(result.metrics.elapsed_ms);
+                        if reviewing {
+                            this.vm.modal = None;
+                            this.vm.ask.review = None;
+                        }
+                        StepStatus::Done(Box::new(result))
+                    }
+                    Err(outcome) => {
+                        let summary = outcome.summary(&target);
+                        this.vm.ask.write_outcomes.insert((turn_id, idx), outcome);
+                        StepStatus::Failed(summary)
+                    }
+                };
+                this.set_step_status(thread_id, turn_id, idx, status, cx);
+                this.advance_auto_steps(thread_id, turn_id, cx);
+            });
+        })
+        .detach();
+    }
+
+    /// Asks the database to cancel the running write; its transaction then rolls back.
+    pub(super) fn cancel_running_write(
+        &mut self,
+        profile_id: Option<Uuid>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(pid) = profile_id else {
+            return;
+        };
+        let services = self.services.clone();
+        let handle = self.tokio.clone();
+        self.vm.banner_info = Some("Cancelling the change…".to_string());
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let _ = handle
+                .spawn(async move {
+                    if let Some(conn) = services.orchestrator.get_active(pid).await {
+                        let _ = conn.session.cancel_active().await;
+                    }
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.vm.banner_info = Some(
+                    "Cancellation sent to the database. The dialog shows what happened."
+                        .to_string(),
+                );
                 cx.notify();
             });
         })
@@ -782,8 +1501,11 @@ impl StudioShell {
     }
 }
 
-fn agent_kind_of(thread: &AgentThread) -> ds_domain::AgentKind {
-    thread.agent
+fn app_error_text(e: &ds_domain::AppError) -> String {
+    match &e.error_code {
+        Some(code) => format!("{} (SQLSTATE {code})", e.message),
+        None => e.message.clone(),
+    }
 }
 
 /// A short sidebar title from the first question.
