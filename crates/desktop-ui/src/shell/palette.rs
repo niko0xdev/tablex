@@ -5,7 +5,7 @@
 
 use super::ask::group_thousands;
 use super::*;
-use ds_design_system::type_scale;
+use ds_design_system::{engine_badge, type_scale};
 use ds_domain::{AgentMode, SchemaObject, WorkspaceTab};
 
 actions!(
@@ -108,7 +108,8 @@ enum PaletteAction {
 #[derive(Clone)]
 struct PaletteEntry {
     group: &'static str,
-    /// Short text glyph shown in the row's tile (✦ thread, ▦ table, ›_ SQL, PG connection).
+    /// Short text glyph shown in the row's tile (✦ thread, ▦ table, ›_ SQL); connections show
+    /// their engine mark instead.
     glyph: &'static str,
     label: String,
     hint: Option<String>,
@@ -116,15 +117,6 @@ struct PaletteEntry {
     mono_hint: bool,
     env: Option<Environment>,
     action: PaletteAction,
-}
-
-fn engine_glyph(engine: EngineKind) -> &'static str {
-    match engine {
-        EngineKind::Postgres => "PG",
-        EngineKind::Mysql => "MY",
-        EngineKind::MariaDb => "MA",
-        EngineKind::Sqlite => "SL",
-    }
 }
 
 /// Lower-case words of a palette query, ignoring one-letter words and common joiners.
@@ -352,7 +344,7 @@ impl StudioShell {
             };
             out.push(PaletteEntry {
                 group: "Connections",
-                glyph: engine_glyph(p.engine),
+                glyph: "",
                 label: p.name.clone(),
                 hint: Some(hint),
                 mono_hint: false,
@@ -541,6 +533,15 @@ impl StudioShell {
             last_group = entry.group;
             let is_sel = i == selected;
             let action = entry.action.clone();
+            let connection_engine = match &entry.action {
+                PaletteAction::Connection(pid) => self
+                    .vm
+                    .profiles
+                    .iter()
+                    .find(|p| p.id == *pid)
+                    .map(|p| p.engine),
+                _ => None,
+            };
             let row = if let PaletteAction::Ask(_) = &entry.action {
                 let place = match profile {
                     Some(p) => format!("New thread on {} · {} mode", p.name, mode.label()),
@@ -617,8 +618,9 @@ impl StudioShell {
                     .cursor_pointer()
                     .when(is_sel, |el| el.bg(t.surface_raised))
                     .when(!is_sel, |el| el.hover(|s| s.bg(t.surface_hover)))
-                    .child(
-                        div()
+                    .child(match connection_engine {
+                        Some(engine) => engine_badge(t, engine, 24.0).into_any_element(),
+                        None => div()
                             .flex_shrink_0()
                             .size(px(24.0))
                             .rounded(px(8.0))
@@ -629,8 +631,9 @@ impl StudioShell {
                             .text_size(px(type_scale::CAPTION))
                             .font_weight(FontWeight::BOLD)
                             .text_color(t.text_secondary)
-                            .child(entry.glyph),
-                    )
+                            .child(entry.glyph)
+                            .into_any_element(),
+                    })
                     .child(
                         div()
                             .flex_1()

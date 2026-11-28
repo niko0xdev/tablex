@@ -9,7 +9,7 @@ use super::cloud::hop_name;
 use super::data::page_button;
 use super::settings::{PageInput, page_input_value};
 use super::*;
-use ds_design_system::{ButtonTone, sizes, type_scale};
+use ds_design_system::{ButtonTone, engine_glyph, sizes, type_scale};
 use ds_domain::{AppError, ErrorCategory, SchemaObject, SchemaObjectKind};
 use std::cell::RefCell;
 use std::collections::HashSet;
@@ -138,6 +138,7 @@ impl StudioShell {
                             .when(connected, |el| el.bg(t.success))
                             .when(!connected, |el| el.border_1().border_color(t.border_strong)),
                     )
+                    .child(engine_glyph(t, p.engine, 16.0))
                     .child(
                         div()
                             .flex_1()
@@ -154,7 +155,7 @@ impl StudioShell {
             }))
             .children(profile.as_ref().map(|p| {
                 div()
-                    .pl(px(16.0))
+                    .pl(px(40.0))
                     .overflow_hidden()
                     .whitespace_nowrap()
                     .text_ellipsis()

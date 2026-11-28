@@ -6,7 +6,7 @@ use super::diagnostics::DiagnosticsOrigin;
 use super::explorer::env_pill;
 use super::settings::{ensure_placeholder, field, select_pill};
 use super::*;
-use ds_design_system::{ButtonTone, sizes, type_scale};
+use ds_design_system::{ButtonTone, engine_badge, sizes, type_scale};
 use ds_domain::{
     CloudIdentityInfo, ConnectProgress, DiscoveredResource, ErrorCategory, TransportHop,
 };
@@ -751,20 +751,7 @@ impl StudioShell {
             .flex()
             .items_start()
             .gap(px(10.0))
-            .child(
-                div()
-                    .flex_shrink_0()
-                    .size(px(36.0))
-                    .rounded(px(radii::ELEMENT))
-                    .bg(t.surface_raised)
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .text_size(px(type_scale::LABEL))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(t.text_primary)
-                    .child(profile_monogram(&p.name)),
-            )
+            .child(engine_badge(t, p.engine, 36.0))
             .child(
                 div()
                     .flex()
@@ -1792,21 +1779,6 @@ impl StudioShell {
     }
 }
 
-/// Two-letter monogram from a profile name: `orders-db` -> `OD`.
-fn profile_monogram(name: &str) -> String {
-    let mut parts = name.split(['-', '_', ' ', '.']).filter(|s| !s.is_empty());
-    let first = parts.next().and_then(|s| s.chars().next());
-    let second = parts
-        .next()
-        .and_then(|s| s.chars().next())
-        .or_else(|| name.chars().nth(1));
-    first
-        .into_iter()
-        .chain(second)
-        .collect::<String>()
-        .to_uppercase()
-}
-
 /// Where a profile points: `host:port/database`, or the file path with `~` for home.
 fn profile_target(p: &ConnectionProfile) -> String {
     if p.engine.is_file_based() {
@@ -1914,8 +1886,7 @@ fn icon_pill(
 mod tests {
     use super::{
         azure_bastion_parts, connecting_text, delete_confirm_copy, draft_from_database,
-        engine_from_hint, profile_monogram, profile_target, route_line, short_principal,
-        sign_in_command,
+        engine_from_hint, profile_target, route_line, short_principal, sign_in_command,
     };
     use crate::state::TransportKindChoice;
     use ds_domain::{
@@ -1982,9 +1953,7 @@ mod tests {
     }
 
     #[test]
-    fn monograms_and_principals_read_short() {
-        assert_eq!(profile_monogram("orders-db"), "OD");
-        assert_eq!(profile_monogram("analytics"), "AN");
+    fn principals_read_short() {
         assert_eq!(
             short_principal("arn:aws:sts::000000000000:assumed-role/ReadOnly/analyst"),
             "assumed-role/ReadOnly"

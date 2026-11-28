@@ -6,7 +6,7 @@ use super::data::page_button;
 use super::diagnostics::DiagnosticsOrigin;
 use super::settings::{PageInput, checkbox, page_input, page_input_value, seg, seg_track, switch};
 use super::*;
-use ds_design_system::{ButtonTone, sizes, type_scale};
+use ds_design_system::{ButtonTone, engine_glyph, sizes, type_scale};
 use ds_domain::{HelperStatus, TransportHop};
 use gpui_kit::{App, Div, Global};
 
@@ -1059,7 +1059,7 @@ impl StudioShell {
             ]
             .into_iter()
             .map(|eng| {
-                seg(t, eng.display_name(), w.engine == eng, 14.0)
+                engine_seg(t, eng, w.engine == eng)
                     .h(px(30.0))
                     .id(SharedString::from(format!("eng-{eng:?}")))
                     .on_click(cx.listener(move |this, _, window, cx| {
@@ -1828,6 +1828,34 @@ fn helper_notice(t: &AstryxTokens, needed: &[&'static str], helpers: &[HelperSta
             )
         }),
     ))
+}
+
+/// Engine choice in the connection dialog: the engine's mark, then its name.
+fn engine_seg(t: &AstryxTokens, engine: EngineKind, active: bool) -> Div {
+    let hover = t.surface_hover;
+    div()
+        .flex()
+        .items_center()
+        .gap(px(6.0))
+        .h(px(28.0))
+        .pl(px(10.0))
+        .pr(px(14.0))
+        .rounded(px(8.0))
+        .text_size(px(type_scale::CODE))
+        .child(engine_glyph(t, engine, 14.0))
+        .child(engine.display_name())
+        .when(active, |el| {
+            el.bg(t.surface)
+                .shadow(t.shadow_low())
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(t.text_primary)
+        })
+        .when(!active, |el| {
+            el.font_weight(FontWeight::MEDIUM)
+                .text_color(t.text_secondary)
+                .cursor_pointer()
+                .hover(move |s| s.bg(hover))
+        })
 }
 
 #[cfg(test)]

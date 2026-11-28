@@ -20,7 +20,7 @@ use ds_domain::{
     ThemeMode, TlsMode, ToolchainSupervisor, TypedValue, UiDensity, WorkspaceTab,
 };
 use ds_engine::{AppServices, ExportFormat, ExportOptions};
-use gpui_kit::assets::{AllAssets, IconName};
+use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     TitleBar,
     input::{Editor, EditorState, Input, InputEvent, InputState},
@@ -550,7 +550,7 @@ impl Render for StudioShell {
 /// Launches the native macOS GPUI window with integrated TitleBar, full Lucide assets, menus, and clean shutdown.
 pub fn launch_desktop_app(services: Arc<AppServices>, tokio: TokioHandle) {
     gpui_kit::application()
-        .with_assets(AllAssets)
+        .with_assets(ds_design_system::StudioAssets)
         .run(move |cx| {
             gpui_kit::init(cx);
 

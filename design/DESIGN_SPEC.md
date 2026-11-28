@@ -122,6 +122,7 @@ Environment badges: **○ LOCAL** (neutral), **◇ DEV** (success tint), **△ S
 | Chip (`chip`) | Pill, used for suggestions, follow-ups, filters | default, hover, selected |
 | Icon button (`icon_button_base`) | 28 pt square, radius 10 | default, hover, active |
 | Environment badge (`env_badge`) | symbol + text + tint | LOCAL, DEV, STAGING, PROD |
+| Engine mark (`engine_badge`, `engine_glyph`) | Simple Icons brand glyph for PostgreSQL, MySQL (dolphin only), MariaDB, and SQLite in its brand colour, on a tinted tile; always next to the connection or engine name | light, dark (glyph keeps ≥ 3:1 against its tile) |
 | Status pill (`status_pill`) | tinted text pill | Neutral, Accent, Violet, Success, Warning, Danger |
 | Composer | `ask.rs::render_composer` | idle, busy (spinner), no agent, production (Act locked), pickers open |
 | Plan step card | `ask.rs::render_step` | waiting, queued, running, done (preview), failed, skipped, blocked, write (warning border) |
