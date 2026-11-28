@@ -84,6 +84,14 @@ Gates after merging both branches: `cargo fmt --all -- --check`, both `cargo cli
 
 Not done, by design or for want of engine support: "Sign in again" shows and copies the CLI command rather than running it; there is no Cancel while connecting (the orchestrator has no safe cancel); multi-hop routes report as one stage; the write transaction and its Cancel use the connection's shared session, so a query started in another tab at the same moment joins it (the same limit as grid edits).
 
+### Design parity check (28/11/2026)
+
+Every v2 canvas artboard and state was rendered locally (a small static renderer for the `.dc.html` files in headless Chrome) and compared side by side with the app's offscreen render of the same state, in light and dark. 68 pairs were brought to match in layout, spacing, radii, colours, type, icons, and copy, including the shared chrome (filled New thread button, white ⌘K pill, 44 pt title bar), Ask home and threads (syntax-coloured step SQL, right-aligned numeric results, compact follow-up composer), the Review change dialog, `⌘K`, the SQL editor, Data & SQL, Structure, Connections, Activity, Settings, and the connection, connection check, and cloud dialogs. A new `ds_design_system::syntax` module colours read-only SQL with the Astryx syntax palette.
+
+Intentional differences: real data replaces the canvas samples (for example "PostgreSQL" instead of "PostgreSQL 16", schema-derived suggestions, true row counts), and copy stays truthful where the canvas implied behaviour the engine does not have (no streamed row counts while running, no line number on errors that carry none, "Nothing runs from here" on blocked reviews).
+
+Gates after merging: `cargo fmt --all -- --check`, both `cargo clippy … -D warnings` runs, and `cargo test --workspace` → **PASS** (147 passed, 0 failed, 2 ignored live tests). The preview example renders 76 scenarios.
+
 ## Remaining External / Environment-Dependent Gates
 
 - **AC04 / AC05 / AC06 live cloud tests**: Require dedicated least-privilege AWS, GCP, and Azure test environments (no production credentials were used or fabricated).
