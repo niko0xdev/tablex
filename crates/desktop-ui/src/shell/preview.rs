@@ -199,6 +199,15 @@ fn scenarios() -> Vec<Scenario> {
         height: 600.0,
         setup: |s, w, cx| s.preview_thread(w, cx),
     });
+    for (name, dark, width, height, setup) in super::preview_data::scenarios() {
+        out.push(Scenario {
+            name,
+            dark,
+            width,
+            height,
+            setup,
+        });
+    }
     out
 }
 
