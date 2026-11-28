@@ -240,6 +240,11 @@ pub fn icon_button_base(tokens: &AstryxTokens, active: bool) -> Div {
         .hover(move |s| s.bg(hover))
 }
 
+/// Square icon button of a given size (the title bar and sidebar use 32 pt).
+pub fn icon_button_sized(tokens: &AstryxTokens, size: f32, active: bool) -> Div {
+    icon_button_base(tokens, active).size(px(size))
+}
+
 trait WhenActive {
     fn when_active(self, active: bool, bg: Hsla) -> Self;
 }
@@ -263,6 +268,33 @@ pub fn monogram(tokens: &AstryxTokens, text: impl Into<String>, size: f32) -> Di
         .text_size(px((size * 0.4).max(10.0)))
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(tokens.text_primary)
+        .child(text.into())
+}
+
+/// Circular monogram with an explicit tint, e.g. the violet workspace badge or the
+/// accent-filled agent avatar in a thread.
+pub fn monogram_tinted(
+    text: impl Into<String>,
+    size: f32,
+    font_size: f32,
+    bg: Hsla,
+    fg: Hsla,
+) -> Div {
+    div()
+        .flex_shrink_0()
+        .size(px(size))
+        .rounded_full()
+        .flex()
+        .items_center()
+        .justify_center()
+        .bg(bg)
+        .text_size(px(font_size))
+        .font_weight(if font_size >= 12.0 {
+            FontWeight::SEMIBOLD
+        } else {
+            FontWeight::BOLD
+        })
+        .text_color(fg)
         .child(text.into())
 }
 
