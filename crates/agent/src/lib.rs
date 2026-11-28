@@ -38,7 +38,7 @@ pub use prompt::{
 };
 pub use review::{
     WriteFacts, confirmation_matches, describe_write, explain_estimate_sql,
-    plan_rows_from_explain_json,
+    plan_rows_from_explain_cell, plan_rows_from_explain_json,
 };
 pub use run::{
     APP_BUNDLE_ID, AgentCancel, AgentInvocation, DEFAULT_TIMEOUT, SANDBOX_DIR_NAME, ask_agent,

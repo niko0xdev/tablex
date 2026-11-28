@@ -5,7 +5,7 @@
 //! Like the access classification in `plan`, this is an advisory UI layer. It never decides
 //! whether a write may run; the step policy and the engine's read-only enforcement do that.
 
-use ds_domain::EngineKind;
+use ds_domain::{EngineKind, TypedValue};
 use serde_json::Value;
 
 /// What the review dialog shows about a write step.
@@ -523,6 +523,16 @@ pub fn plan_rows_from_explain_json(value: &Value) -> Option<u64> {
     (rows.is_finite() && rows >= 0.0).then(|| rows.round() as u64)
 }
 
+/// [`plan_rows_from_explain_json`] for the first cell of an `EXPLAIN (FORMAT JSON)` result,
+/// whether the driver decoded it as JSON or as text.
+pub fn plan_rows_from_explain_cell(cell: &TypedValue) -> Option<u64> {
+    match cell {
+        TypedValue::Json(v) => plan_rows_from_explain_json(v),
+        TypedValue::Text(t) => plan_rows_from_explain_json(&serde_json::from_str(t).ok()?),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -673,6 +683,13 @@ mod tests {
         assert_eq!(plan_rows_from_explain_json(&text), Some(1));
 
         assert_eq!(plan_rows_from_explain_json(&Value::Null), None);
+        assert_eq!(
+            plan_rows_from_explain_cell(&TypedValue::Text(
+                r#"[{"Plan": {"Node Type": "Seq Scan", "Plan Rows": 7}}]"#.to_string()
+            )),
+            Some(7)
+        );
+        assert_eq!(plan_rows_from_explain_cell(&TypedValue::Int(7)), None);
         assert_eq!(
             plan_rows_from_explain_json(
                 &serde_json::json!([{"Plan": {"Node Type": "ModifyTable"}}])

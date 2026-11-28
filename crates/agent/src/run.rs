@@ -118,6 +118,11 @@ impl AgentCancel {
         *self.tx.borrow()
     }
 
+    /// True when both handles control the same run.
+    pub fn same_as(&self, other: &AgentCancel) -> bool {
+        Arc::ptr_eq(&self.tx, &other.tx)
+    }
+
     /// Resolves once [`AgentCancel::cancel`] has been called.
     pub async fn cancelled(&self) {
         let mut rx = self.tx.subscribe();
@@ -583,6 +588,17 @@ pub async fn summarise_in(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cancel_handles_share_one_signal() {
+        let a = AgentCancel::new();
+        let b = a.clone();
+        assert!(a.same_as(&b));
+        assert!(!a.same_as(&AgentCancel::new()));
+        assert!(!b.is_cancelled());
+        a.cancel();
+        assert!(b.is_cancelled());
+    }
 
     #[test]
     fn strips_colour_and_osc_sequences() {
