@@ -17,6 +17,8 @@ pub enum AgentError {
     InvalidReply { detail: String },
     #[error("agent process I/O error: {0}")]
     Io(String),
+    #[error("the agent run was stopped before it replied")]
+    Cancelled,
 }
 
 fn exit_label(code: Option<i32>) -> String {
@@ -75,6 +77,7 @@ impl AgentError {
                 "The agent did not return a usable plan. Ask again, rephrase the question, or pick another agent."
                     .to_string(),
             ),
+            Self::Cancelled => None,
             Self::Io(_) => Some(
                 "Check that the agent sandbox folder in Application Support is writable, then try again."
                     .to_string(),

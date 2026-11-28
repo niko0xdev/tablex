@@ -7,7 +7,7 @@
 
 use super::StudioShell;
 use crate::state::{AgentThread, AppRoute, ModalKind, StepRun, StepStatus, ThreadTurn, TurnStatus};
-use ds_agent::{AgentPlan, DetectedAgent, PlanStep, StepAccess, StepPolicy};
+use ds_agent::{AgentPlan, DetectedAgent, PlanStep, SignInState, StepAccess, StepPolicy};
 use ds_domain::{
     AgentKind, AgentMode, ColumnMeta, ConnectionProfile, EngineKind, Environment, HelperStatus,
     NamespaceMeta, QueryHistoryEntry, QueryMetrics, QueryStatus, Row, SchemaObject,
@@ -232,21 +232,25 @@ fn sample_agents() -> Vec<DetectedAgent> {
             kind: AgentKind::ClaudeCode,
             path: Some(PathBuf::from("/opt/homebrew/bin/claude")),
             version: Some("2.1.296".to_string()),
+            sign_in: SignInState::Ready,
         },
         DetectedAgent {
             kind: AgentKind::CodexCli,
             path: Some(PathBuf::from("/opt/homebrew/bin/codex")),
             version: Some("0.167.0".to_string()),
+            sign_in: SignInState::Ready,
         },
         DetectedAgent {
             kind: AgentKind::OpenCode,
             path: Some(PathBuf::from("/usr/local/bin/opencode")),
             version: Some("2.4.1".to_string()),
+            sign_in: SignInState::Ready,
         },
         DetectedAgent {
             kind: AgentKind::GeminiCli,
-            path: None,
+            path: Some(PathBuf::from("/opt/homebrew/bin/gemini")),
             version: None,
+            sign_in: SignInState::NotSignedIn,
         },
     ]
 }

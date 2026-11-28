@@ -7,8 +7,9 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use ds_agent::{
-    AgentError, AgentInvocation, DetectedAgent, StepAccess, ask_agent_in, detect_agents_in,
-    invocation_for, run_agent, summarise_in,
+    AgentCancel, AgentError, AgentInvocation, DetectedAgent, SignInState, StepAccess,
+    ask_agent_cancellable_in, ask_agent_in, detect_agents_in, invocation_for, run_agent,
+    run_agent_cancellable, summarise_in,
 };
 use ds_domain::AgentKind;
 use tempfile::TempDir;
@@ -91,6 +92,7 @@ async fn runs_stub_agent_over_stdin_and_parses_plan() {
         kind: AgentKind::ClaudeCode,
         path: Some(claude),
         version: None,
+        sign_in: SignInState::Ready,
     };
     let plan = ask_agent_in(
         &agent,
@@ -144,6 +146,7 @@ async fn opencode_prompt_is_an_argument_and_ansi_is_stripped() {
         kind: AgentKind::OpenCode,
         path: Some(opencode),
         version: None,
+        sign_in: SignInState::Ready,
     };
     let summary = summarise_in(
         &agent,
@@ -170,6 +173,7 @@ async fn exit_failure_reports_stderr_tail_and_sign_in_hint() {
         kind: AgentKind::GeminiCli,
         path: Some(gemini),
         version: None,
+        sign_in: SignInState::Ready,
     };
     let err = ask_agent_in(&agent, "q", sandbox.path(), Duration::from_secs(20))
         .await
@@ -201,6 +205,7 @@ async fn garbage_output_is_invalid_reply_and_empty_output_is_rejected() {
         kind: AgentKind::ClaudeCode,
         path: Some(chatty),
         version: None,
+        sign_in: SignInState::Ready,
     };
     assert!(matches!(
         ask_agent_in(&agent, "q", sandbox.path(), Duration::from_secs(20)).await,
@@ -248,6 +253,7 @@ async fn missing_binary_is_not_installed() {
         kind: AgentKind::OpenCode,
         path: None,
         version: None,
+        sign_in: SignInState::Ready,
     };
     let sandbox = TempDir::new().unwrap();
     let err = ask_agent_in(&agent, "q", sandbox.path(), Duration::from_secs(1))
@@ -283,4 +289,93 @@ async fn sandbox_is_created_with_owner_only_permissions() {
 #[test]
 fn bundle_id_matches_local_storage() {
     assert_eq!(ds_agent::APP_BUNDLE_ID, ds_local_storage::DEFAULT_BUNDLE_ID);
+}
+
+fn process_alive(pid: &str) -> bool {
+    std::process::Command::new("/bin/kill")
+        .args(["-0", pid])
+        .stderr(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success())
+}
+
+#[tokio::test]
+async fn cancelling_stops_the_agent_and_its_children() {
+    let bin = TempDir::new().unwrap();
+    let sandbox = TempDir::new().unwrap();
+    let pids = TempDir::new().unwrap();
+    let pid_file = pids.path().join("grandchild.pid");
+    // The stub starts a long-running child of its own, records its pid, and waits.
+    let body = format!(
+        "cat > /dev/null\nsleep 30 &\necho $! > '{}'\nwait",
+        pid_file.display()
+    );
+    let slow = write_script(bin.path(), "slow", &body, 0o755);
+    let inv = AgentInvocation {
+        program: slow,
+        args: vec![],
+        stdin: Some("q".to_string()),
+        output_file: None,
+    };
+    let cancel = AgentCancel::new();
+    let trigger = cancel.clone();
+    let pid_path = pid_file.clone();
+    tokio::spawn(async move {
+        // Cancel once the grandchild is running.
+        for _ in 0..200 {
+            if pid_path.exists() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        trigger.cancel();
+    });
+    let started = Instant::now();
+    let err = run_agent_cancellable(&inv, sandbox.path(), Duration::from_secs(60), Some(&cancel))
+        .await
+        .unwrap_err();
+    assert_eq!(err, AgentError::Cancelled);
+    assert!(
+        started.elapsed() < Duration::from_secs(10),
+        "returned promptly after cancelling"
+    );
+    let grandchild = std::fs::read_to_string(&pid_file).unwrap();
+    let grandchild = grandchild.trim();
+    let mut alive = true;
+    for _ in 0..100 {
+        alive = process_alive(grandchild);
+        if !alive {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(!alive, "the agent's child process was killed too");
+}
+
+#[tokio::test]
+async fn a_cancelled_handle_never_starts_the_agent() {
+    let bin = TempDir::new().unwrap();
+    let sandbox = TempDir::new().unwrap();
+    let marker = sandbox.path().join("started");
+    let body = format!("touch '{}'\necho '{{\"answer\":\"x\"}}'", marker.display());
+    let agent = DetectedAgent {
+        kind: AgentKind::ClaudeCode,
+        path: Some(write_script(bin.path(), "claude", &body, 0o755)),
+        version: None,
+        sign_in: SignInState::Ready,
+    };
+    let cancel = AgentCancel::new();
+    cancel.cancel();
+    let err = ask_agent_cancellable_in(
+        &agent,
+        "q",
+        sandbox.path(),
+        Duration::from_secs(5),
+        Some(&cancel),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(err, AgentError::Cancelled);
+    assert!(!marker.exists(), "the agent was not started");
+    assert!(err.remediation().is_none());
 }

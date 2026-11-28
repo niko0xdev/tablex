@@ -595,6 +595,7 @@ mod tests {
             kind,
             path: installed.then(|| PathBuf::from(format!("/opt/bin/{}", kind.binary_name()))),
             version: None,
+            sign_in: ds_agent::SignInState::Ready,
         }
     }
 

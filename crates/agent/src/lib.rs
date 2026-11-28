@@ -15,23 +15,34 @@
 pub mod context;
 pub mod detect;
 pub mod error;
+pub mod fix;
 pub mod plan;
 pub mod prompt;
+pub mod review;
 pub mod run;
 
 pub use context::{ColumnContext, SchemaContext, TableContext};
-pub use detect::{DetectedAgent, agent_search_dirs, detect_agents, detect_agents_in};
+pub use detect::{
+    AgentReadiness, DetectedAgent, SignInProbe, SignInState, agent_search_dirs, detect_agents,
+    detect_agents_in, sign_in_state, sign_in_state_with,
+};
 pub use error::AgentError;
+pub use fix::{DiffKind, DiffLine, EditorFix, diff_lines, editor_fix_from_plan};
 pub use plan::{
     AgentPlan, AgentSummary, PlanStep, StepAccess, StepPolicy, classify_sql_access, effective_mode,
     parse_agent_reply, parse_summary_reply, step_policy,
 };
 pub use prompt::{
-    ConversationTurn, StepResultForSummary, TurnRole, build_fix_prompt, build_plan_prompt,
-    build_summary_prompt,
+    ConversationTurn, MAX_EDITOR_FIX_CHARS, StepResultForSummary, TurnRole,
+    build_editor_fix_prompt, build_fix_prompt, build_plan_prompt, build_summary_prompt,
+};
+pub use review::{
+    WriteFacts, confirmation_matches, describe_write, explain_estimate_sql,
+    plan_rows_from_explain_json,
 };
 pub use run::{
-    APP_BUNDLE_ID, AgentInvocation, DEFAULT_TIMEOUT, SANDBOX_DIR_NAME, ask_agent, ask_agent_in,
-    default_sandbox_dir, default_sandbox_dir_for, invocation_for, run_agent, strip_ansi, summarise,
-    summarise_in,
+    APP_BUNDLE_ID, AgentCancel, AgentInvocation, DEFAULT_TIMEOUT, SANDBOX_DIR_NAME, ask_agent,
+    ask_agent_cancellable, ask_agent_cancellable_in, ask_agent_in, default_sandbox_dir,
+    default_sandbox_dir_for, invocation_for, run_agent, run_agent_cancellable, strip_ansi,
+    summarise, summarise_in,
 };
