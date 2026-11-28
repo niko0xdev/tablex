@@ -1,12 +1,12 @@
-//! Connections page: saved connection profiles as soft cards, then linked cloud accounts and
-//! the resources discovered through them.
+//! Connections page: saved connection profiles as cards, then the linked cloud accounts;
+//! discovery itself happens in the cloud dialog.
 
 use super::data::{page_button, tint_pill};
 use super::diagnostics::DiagnosticsOrigin;
 use super::explorer::env_pill;
-use super::settings::{ensure_placeholder, field, icon_label_button, select_pill};
+use super::settings::{ensure_placeholder, field, select_pill};
 use super::*;
-use ds_design_system::{ButtonSize, ButtonTone, sizes, type_scale};
+use ds_design_system::{ButtonTone, sizes, type_scale};
 use ds_domain::{
     CloudIdentityInfo, ConnectProgress, DiscoveredResource, ErrorCategory, TransportHop,
 };
@@ -114,7 +114,7 @@ pub(super) fn auth_source_label(info: &CloudIdentityInfo) -> String {
 
 /// The exact command that signs the account's CLI in again, e.g.
 /// `aws sso login --profile prod-sso`. Shown in monospace and copied, never run by the app.
-fn sign_in_command(acc: &CloudAccount) -> String {
+pub(super) fn sign_in_command(acc: &CloudAccount) -> String {
     match acc.provider {
         CloudProvider::Aws => format!(
             "aws sso login --profile {}",
@@ -130,7 +130,7 @@ fn sign_in_command(acc: &CloudAccount) -> String {
 }
 
 /// What the expired sign-in was for, e.g. `The AWS SSO session for prod-sso`.
-fn expired_subject(acc: &CloudAccount) -> String {
+pub(super) fn expired_subject(acc: &CloudAccount) -> String {
     match acc.provider {
         CloudProvider::Aws => format!(
             "The AWS SSO session for {}",
@@ -143,96 +143,6 @@ fn expired_subject(acc: &CloudAccount) -> String {
         CloudProvider::Gcp => "The gcloud CLI sign-in".to_string(),
         CloudProvider::Azure => "The Azure CLI sign-in".to_string(),
     }
-}
-
-/// Warning shown when a cloud CLI sign-in has expired: what ended, what is paused, and the
-/// exact command to sign in again, with a copy button. The app never runs the command.
-pub(super) fn expired_sign_in_banner(
-    t: &AstryxTokens,
-    acc: &CloudAccount,
-    detail: Option<&str>,
-    id_prefix: &str,
-    cx: &mut Context<StudioShell>,
-) -> Div {
-    let command = sign_in_command(acc);
-    let copy_command = command.clone();
-    div()
-        .flex()
-        .flex_col()
-        .gap(px(8.0))
-        .px(px(14.0))
-        .py(px(12.0))
-        .rounded(px(radii::CONTAINER))
-        .bg(t.warning_bg)
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(8.0))
-                .text_size(px(type_scale::LABEL))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(t.warning)
-                .child(lucide(IconName::TriangleAlert, 14.0, t.warning))
-                .child("Session expired"),
-        )
-        .child(
-            div()
-                .text_size(px(type_scale::SMALL))
-                .line_height(px(18.0))
-                .text_color(t.warning)
-                .child(format!(
-                    "{} has ended, so Discover is paused. Sign in again in Terminal with this command, then choose Verify:",
-                    expired_subject(acc)
-                )),
-        )
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(8.0))
-                .child(
-                    div()
-                        .px(px(10.0))
-                        .py(px(5.0))
-                        .rounded(px(radii::ELEMENT))
-                        .bg(t.surface)
-                        .border_1()
-                        .border_color(t.border)
-                        .font_family(type_scale::MONO_FAMILY)
-                        .text_size(px(type_scale::CODE))
-                        .text_color(t.text_primary)
-                        .child(command),
-                )
-                .child(
-                    icon_label_button(
-                        t,
-                        ButtonTone::Secondary,
-                        ButtonSize::Small,
-                        IconName::Copy,
-                        "Copy command",
-                        false,
-                    )
-                    .id(SharedString::from(format!("{id_prefix}-copy-{}", acc.id)))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(
-                            copy_command.clone(),
-                        ));
-                        this.vm.banner_info = Some(
-                            "Sign-in command copied. Run it in Terminal, then choose Verify."
-                                .to_string(),
-                        );
-                        cx.notify();
-                    })),
-                ),
-        )
-        .when_some(detail.filter(|d| !d.trim().is_empty()), |el, d| {
-            el.child(
-                div()
-                    .text_size(px(type_scale::CAPTION))
-                    .text_color(t.warning)
-                    .child(d.to_string()),
-            )
-        })
 }
 
 /// `Opening SSH tunnel… 2 of 4`, or the uncounted phase the orchestrator is in. Before the
@@ -947,7 +857,7 @@ impl StudioShell {
                     .text_size(px(type_scale::SMALL))
                     .line_height(px(16.0))
                     .text_color(t.text_secondary)
-                    .child(lucide(route_icon(p), 12.0, t.text_secondary))
+                    .child(lucide(IconName::ArrowRight, 13.0, t.text_secondary))
                     .child(
                         div()
                             .min_w_0()
@@ -1341,14 +1251,8 @@ impl StudioShell {
                         }))
                 }),
         );
-        div()
-            .flex()
-            .flex_col()
+        card_surface(t)
             .gap(px(16.0))
-            .p(px(16.0))
-            .rounded(px(radii::CONTAINER))
-            .border_1()
-            .border_color(t.border)
             .child(
                 div()
                     .flex()
@@ -1479,8 +1383,10 @@ impl StudioShell {
         let state = self.account_state(ui, acc);
         let verifying = matches!(state, AccountState::Verifying);
         let expired = matches!(state, AccountState::Expired);
+        // The last identity the CLI reported, also shown while a sign-in has expired.
         let info = match &state {
             AccountState::Verified(info) => Some(info.clone()),
+            AccountState::Expired => self.vm.cloud.verified_identities.get(&acc.id).cloned(),
             _ => None,
         };
 
@@ -1591,8 +1497,23 @@ impl StudioShell {
                     ),
             )
             .child(
-                tint_pill(method, t.surface_raised, t.text_secondary, 11.5, 22.0, 9.0)
-                    .font_weight(FontWeight::MEDIUM),
+                div()
+                    .flex()
+                    .flex_shrink_0()
+                    .items_center()
+                    .gap(px(5.0))
+                    .h(px(22.0))
+                    .px(px(9.0))
+                    .rounded_full()
+                    .bg(t.surface_raised)
+                    .text_size(px(11.5))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(t.text_secondary)
+                    .whitespace_nowrap()
+                    .when(acc.provider == CloudProvider::Gcp, |el| {
+                        el.child(lucide(IconName::Terminal, 12.0, t.text_secondary))
+                    })
+                    .child(method),
             )
             .child(
                 div()
@@ -1923,7 +1844,7 @@ fn profile_target(p: &ConnectionProfile) -> String {
 
 /// Route line under the target: `SSH tunnel via bastion`, `Cloud SQL Auth Proxy`,
 /// `Direct · TLS verify full`, or `Local file on this Mac`.
-fn route_line(p: &ConnectionProfile) -> String {
+pub(super) fn route_line(p: &ConnectionProfile) -> String {
     if p.engine.is_file_based() {
         return "Local file on this Mac".to_string();
     }
@@ -1936,18 +1857,8 @@ fn route_line(p: &ConnectionProfile) -> String {
     }
 }
 
-fn route_icon(p: &ConnectionProfile) -> IconName {
-    if p.engine.is_file_based() {
-        IconName::HardDrive
-    } else if p.transport.hops.is_empty() {
-        IconName::Lock
-    } else {
-        IconName::Route
-    }
-}
-
 /// The CLI an account signs in through.
-fn cli_name(p: CloudProvider) -> &'static str {
+pub(super) fn cli_name(p: CloudProvider) -> &'static str {
     match p {
         CloudProvider::Aws => "aws CLI",
         CloudProvider::Gcp => "gcloud CLI",
@@ -2005,73 +1916,6 @@ fn icon_pill(
         .whitespace_nowrap()
         .child(lucide(icon, size - 1.0, fg))
         .child(label)
-}
-
-/// One discovered resource: icon, name, details, a Private or Public text pill, and an action.
-pub(super) fn resource_row(
-    t: &AstryxTokens,
-    first: bool,
-    icon: IconName,
-    r: &DiscoveredResource,
-    detail: String,
-    action: AnyElement,
-) -> Div {
-    div()
-        .flex()
-        .items_center()
-        .gap(px(12.0))
-        .px(px(16.0))
-        .py(px(12.0))
-        .when(!first, |el| el.border_t_1().border_color(t.border_subtle))
-        .child(lucide(icon, 16.0, t.text_secondary))
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(2.0))
-                .flex_1()
-                .min_w_0()
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(8.0))
-                        .child(
-                            div()
-                                .overflow_hidden()
-                                .whitespace_nowrap()
-                                .text_ellipsis()
-                                .text_size(px(type_scale::LABEL))
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(t.text_primary)
-                                .child(r.display_name.clone()),
-                        )
-                        .child(if r.private_only {
-                            status_pill(t, "Private", SemanticTone::Neutral)
-                        } else {
-                            status_pill(t, "Public", SemanticTone::Warning)
-                        }),
-                )
-                .child(
-                    div()
-                        .overflow_hidden()
-                        .whitespace_nowrap()
-                        .text_ellipsis()
-                        .font_family(type_scale::MONO_FAMILY)
-                        .text_size(px(type_scale::CAPTION))
-                        .text_color(t.text_secondary)
-                        .child(detail),
-                )
-                .when_some(r.notes.clone(), |el, n| {
-                    el.child(
-                        div()
-                            .text_size(px(type_scale::CAPTION))
-                            .text_color(t.text_secondary)
-                            .child(n),
-                    )
-                }),
-        )
-        .child(action)
 }
 
 #[cfg(test)]

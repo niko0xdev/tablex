@@ -612,6 +612,25 @@ pub(super) fn sql_runs(t: &AstryxTokens, sql: &str) -> Vec<(String, Hsla)> {
     out
 }
 
+/// SQL as one text run with syntax colours, so it can wrap or end in an ellipsis like plain
+/// text.
+pub(super) fn sql_text(t: &AstryxTokens, sql: &str) -> gpui_kit::StyledText {
+    let mut highlights = Vec::new();
+    let mut at = 0;
+    for (s, c) in sql_runs(t, sql) {
+        let end = at + s.len();
+        highlights.push((
+            at..end,
+            gpui_kit::HighlightStyle {
+                color: Some(c),
+                ..Default::default()
+            },
+        ));
+        at = end;
+    }
+    gpui_kit::StyledText::new(sql.to_string()).with_highlights(highlights)
+}
+
 /// A bound parameter as a short SQL-like literal for the pending-change preview.
 fn param_literal(v: &TypedValue) -> String {
     match v {
@@ -762,7 +781,7 @@ impl StudioShell {
                 && tab.kind != TabKind::Sql;
             let icon = match tab.kind {
                 TabKind::Sql => IconName::FileCode,
-                TabKind::Structure => IconName::Layers,
+                TabKind::Structure => IconName::List,
                 _ => IconName::Table,
             };
             let fg = if active {
@@ -1781,7 +1800,7 @@ impl StudioShell {
                         .map(|(i, v)| format!("${} = {}", i + 1, param_literal(v)))
                         .collect::<Vec<_>>()
                         .join(" \u{00b7} ");
-                    let runs = sql_runs(t, stmt.sql.trim());
+                    let sql = sql_text(t, stmt.sql.trim());
                     list = list.child(
                         div()
                             .flex()
@@ -1825,14 +1844,10 @@ impl StudioShell {
                                             .gap(px(2.0))
                                             .child(
                                                 div()
-                                                    .flex()
-                                                    .flex_wrap()
                                                     .font_family(type_scale::MONO_FAMILY)
                                                     .text_size(px(type_scale::CODE))
                                                     .line_height(px(18.0))
-                                                    .children(runs.into_iter().map(|(s, c)| {
-                                                        div().text_color(c).child(s)
-                                                    })),
+                                                    .child(sql),
                                             )
                                             .when(!params.is_empty(), |el| {
                                                 el.child(

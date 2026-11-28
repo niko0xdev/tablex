@@ -2,7 +2,7 @@
 //! who ran the query (you or a named agent) when that was recorded; older entries carry no
 //! source or access and simply show no chip.
 
-use super::data::{page_button, sql_runs, tint_pill};
+use super::data::{page_button, sql_text, tint_pill};
 use super::explorer::env_pill;
 use super::settings::{PageInput, page_input, page_input_value};
 use super::*;
@@ -784,17 +784,16 @@ impl StudioShell {
 
         let sql_view = match &entry.sql_text {
             Some(sql) => div()
-                .flex()
                 .overflow_hidden()
                 .whitespace_nowrap()
+                .text_ellipsis()
                 .font_family(type_scale::MONO_FAMILY)
                 .text_size(px(type_scale::CODE))
                 .line_height(px(18.0))
-                .children(
-                    sql_runs(t, &sql.split_whitespace().collect::<Vec<_>>().join(" "))
-                        .into_iter()
-                        .map(|(s, c)| div().flex_shrink_0().text_color(c).child(s)),
-                ),
+                .child(sql_text(
+                    t,
+                    &sql.split_whitespace().collect::<Vec<_>>().join(" "),
+                )),
             None => div()
                 .overflow_hidden()
                 .whitespace_nowrap()
@@ -898,7 +897,7 @@ impl StudioShell {
                     .child(
                         icon_action(
                             format!("activity-open-{eid}"),
-                            IconName::FileCode,
+                            IconName::SquareTerminal,
                             open_sql.is_some() && profile_exists,
                         )
                         .when_some(

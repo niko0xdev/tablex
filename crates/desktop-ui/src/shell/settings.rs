@@ -3,7 +3,7 @@
 
 use super::data::{page_button, tint_pill};
 use super::*;
-use ds_design_system::{ButtonSize, ButtonTone, sizes, type_scale};
+use ds_design_system::{ButtonTone, sizes, type_scale};
 use ds_domain::{AgentKind, AgentMode};
 use gpui_kit::{App, Div, Global, RenderOnce, ViewElement, WeakEntity};
 use std::collections::HashMap;
@@ -11,60 +11,6 @@ use std::collections::HashMap;
 // -----------------------------------------------------------------------------
 // Shared page primitives
 // -----------------------------------------------------------------------------
-
-/// A card that holds `setting_row`s separated by hairlines.
-pub(super) fn rows_card(t: &AstryxTokens) -> Div {
-    div()
-        .flex()
-        .flex_col()
-        .rounded(px(radii::CONTAINER))
-        .bg(t.surface)
-        .border_1()
-        .border_color(t.border)
-}
-
-/// One labelled row of a settings card: title and explanation left, control right.
-pub(super) fn setting_row(
-    t: &AstryxTokens,
-    first: bool,
-    title: &str,
-    description: &str,
-    control: impl IntoElement,
-) -> Div {
-    div()
-        .flex()
-        .items_center()
-        .justify_between()
-        .gap(px(16.0))
-        .px(px(16.0))
-        .py(px(14.0))
-        .when(!first, |el| el.border_t_1().border_color(t.border_subtle))
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(3.0))
-                .flex_1()
-                .min_w_0()
-                .child(
-                    div()
-                        .text_size(px(type_scale::LABEL))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(t.text_primary)
-                        .child(title.to_string()),
-                )
-                .when(!description.is_empty(), |el| {
-                    el.child(
-                        div()
-                            .text_size(px(type_scale::SMALL))
-                            .line_height(px(18.0))
-                            .text_color(t.text_secondary)
-                            .child(description.to_string()),
-                    )
-                }),
-        )
-        .child(div().flex_shrink_0().child(control))
-}
 
 /// Pill selector: inactive `surface_raised`, active `accent` with `on_accent` text and a tick
 /// (so the selection never relies on colour alone).
@@ -92,45 +38,6 @@ pub(super) fn select_pill(t: &AstryxTokens, label: impl Into<String>, active: bo
             .hover(move |s| s.bg(hover))
             .child(label.into())
     }
-}
-
-/// Switch with an explicit "On" / "Off" label.
-pub(super) fn toggle_switch(t: &AstryxTokens, on: bool) -> Div {
-    let track = div()
-        .flex()
-        .items_center()
-        .w(px(34.0))
-        .h(px(20.0))
-        .p(px(2.0))
-        .rounded_full()
-        .when(on, |el| el.justify_end().bg(t.accent))
-        .when(!on, |el| {
-            el.justify_start()
-                .bg(t.surface_raised)
-                .border_1()
-                .border_color(t.border_strong)
-        })
-        .child(
-            div()
-                .size(px(if on { 16.0 } else { 14.0 }))
-                .rounded_full()
-                .bg(if on { t.on_accent } else { t.surface })
-                .shadow(t.shadow_low()),
-        );
-    div()
-        .flex()
-        .items_center()
-        .gap(px(8.0))
-        .cursor_pointer()
-        .child(
-            div()
-                .w(px(24.0))
-                .text_size(px(type_scale::SMALL))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(t.text_secondary)
-                .child(if on { "On" } else { "Off" }),
-        )
-        .child(track)
 }
 
 /// Square checkbox; the checked state shows a tick, not only a fill.
@@ -179,56 +86,6 @@ pub(super) fn field(
                     .child(h.to_string()),
             )
         })
-}
-
-/// Soft button with a leading icon (same tones and sizes as `soft_button`).
-pub(super) fn icon_label_button(
-    t: &AstryxTokens,
-    tone: ButtonTone,
-    size: ButtonSize,
-    icon: IconName,
-    label: impl Into<String>,
-    disabled: bool,
-) -> Div {
-    let (bg, fg, hover) = match tone {
-        ButtonTone::Primary => (t.accent, t.on_accent, t.accent_hover),
-        ButtonTone::Secondary => (t.surface_raised, t.text_primary, t.surface_hover),
-        ButtonTone::Ghost => (
-            gpui_kit::transparent_black(),
-            t.text_primary,
-            t.surface_hover,
-        ),
-        ButtonTone::Destructive => (t.danger_bg, t.danger, t.danger_bg),
-    };
-    let h = match size {
-        ButtonSize::Small => sizes::ELEMENT_SM,
-        ButtonSize::Medium => sizes::ELEMENT_MD,
-        ButtonSize::Large => sizes::ELEMENT_LG,
-    };
-    let fg = if disabled { t.text_disabled } else { fg };
-    let base = div()
-        .flex_shrink_0()
-        .flex()
-        .items_center()
-        .justify_center()
-        .gap(px(6.0))
-        .h(px(h))
-        .px(px(if size == ButtonSize::Small {
-            10.0
-        } else {
-            12.0
-        }))
-        .rounded(px(radii::ELEMENT))
-        .text_size(px(type_scale::LABEL))
-        .font_weight(FontWeight::MEDIUM)
-        .text_color(fg)
-        .child(lucide(icon, 14.0, fg))
-        .child(label.into());
-    if disabled {
-        base.bg(t.surface_raised)
-    } else {
-        base.bg(bg).cursor_pointer().hover(move |s| s.bg(hover))
-    }
 }
 
 // -----------------------------------------------------------------------------
@@ -592,7 +449,7 @@ fn settings_row(
 }
 
 /// Segmented control track; add `seg`s as children.
-fn seg_track(t: &AstryxTokens) -> Div {
+pub(super) fn seg_track(t: &AstryxTokens) -> Div {
     div()
         .flex()
         .flex_shrink_0()
@@ -602,7 +459,7 @@ fn seg_track(t: &AstryxTokens) -> Div {
 }
 
 /// One option of a segmented control; the chosen one is raised and bold.
-fn seg(t: &AstryxTokens, label: &'static str, active: bool, pad: f32) -> Div {
+pub(super) fn seg(t: &AstryxTokens, label: &'static str, active: bool, pad: f32) -> Div {
     let hover = t.surface_hover;
     div()
         .flex()
@@ -627,7 +484,7 @@ fn seg(t: &AstryxTokens, label: &'static str, active: bool, pad: f32) -> Div {
 }
 
 /// Switch: the knob position says on or off; the track turns dark when on.
-fn switch(t: &AstryxTokens, on: bool) -> Div {
+pub(super) fn switch(t: &AstryxTokens, on: bool) -> Div {
     div()
         .flex()
         .flex_shrink_0()
@@ -685,6 +542,19 @@ fn value_box(t: &AstryxTokens, value: String, unit: &'static str, disabled: bool
                 })
                 .child(unit),
         )
+}
+
+/// Preview only: show the helper toolchain first, or the usual order.
+#[cfg(feature = "preview")]
+pub(super) fn preview_settings_helpers_first(cx: &mut App, helpers_first: bool) {
+    cx.set_global(SettingsUi {
+        section: if helpers_first {
+            SettingsSection::Helpers
+        } else {
+            SettingsSection::Agents
+        },
+        ..SettingsUi::default()
+    });
 }
 
 impl StudioShell {

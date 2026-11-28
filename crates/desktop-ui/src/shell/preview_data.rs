@@ -7,14 +7,19 @@
 use super::StudioShell;
 use super::activity::ActivityUi;
 use super::cloud::{ConnectionsUi, PickedResource};
-use crate::state::{AppRoute, ModalKind, OpenWorkspaceTab};
+use super::diagnostics::{DiagnosticsOrigin, DiagnosticsTarget};
+use super::settings::preview_settings_helpers_first;
+use crate::state::{
+    AppRoute, ConnectionWizardDraft, ModalKind, OpenWorkspaceTab, TransportKindChoice, WizardTab,
+};
 use chrono::{Duration, Utc};
 use ds_domain::{
     AgentKind, CloudAccount, CloudIdentityInfo, CloudProvider, ColumnMeta, ColumnSchema,
-    ConnectProgress, ConnectionProfile, DiscoveredResource, DiscoveredResourceKind, EditOp,
-    EngineKind, Environment, ForeignKeyMeta, IndexMeta, NamespaceMeta, PendingEdit, QueryAccess,
+    ConnectProgress, ConnectionProfile, DiagnosticReport, DiagnosticStageKind,
+    DiagnosticStageResult, DiscoveredResource, DiscoveredResourceKind, EditOp, EngineKind,
+    Environment, ForeignKeyMeta, IndexMeta, NamespaceMeta, PendingEdit, QueryAccess,
     QueryHistoryEntry, QuerySource, QueryStatus, Row, RowKey, SchemaObject, SchemaObjectKind,
-    SortDirection, TabKind, TableMeta, TransportHop, TypedValue,
+    SortDirection, StageOutcome, TabKind, TableMeta, TransportHop, TypedValue,
 };
 use ds_engine::BrowsePage;
 use gpui_kit::Window;
@@ -90,7 +95,6 @@ pub(super) fn scenarios() -> Vec<(&'static str, bool, f32, f32, DataSetup)> {
         ("57-connections-sso-expired", false, |s, w, cx| {
             s.pd_connections(w, cx);
             let id = s.vm.cloud.accounts[0].id;
-            s.vm.cloud.verified_identities.remove(&id);
             cx.default_global::<ConnectionsUi>().expired.insert(
                 id,
                 (
@@ -106,6 +110,57 @@ pub(super) fn scenarios() -> Vec<(&'static str, bool, f32, f32, DataSetup)> {
         }),
         ("26-dark-connections", true, |s, w, cx| {
             s.pd_connections(w, cx)
+        }),
+        // Settings
+        ("12-settings", false, |s, w, cx| s.pd_settings(w, cx, false)),
+        ("59-settings-no-agents", false, |s, w, cx| {
+            s.pd_settings(w, cx, false);
+            s.vm.ask.agents.clear();
+        }),
+        ("65-settings-helpers", false, |s, w, cx| {
+            s.pd_settings(w, cx, true)
+        }),
+        ("25-dark-settings", true, |s, w, cx| {
+            s.pd_settings(w, cx, false)
+        }),
+        // Connection dialog
+        ("13-new-connection", false, |s, w, cx| {
+            s.pd_wizard(w, cx, |_| {})
+        }),
+        ("66-connect-connectivity", false, |s, w, cx| {
+            s.pd_wizard(w, cx, |d| d.tab = WizardTab::Connectivity)
+        }),
+        ("67-connect-validation-error", false, |s, w, cx| {
+            s.pd_wizard(w, cx, |d| d.port = "70000".to_string())
+        }),
+        ("68-connect-production-notice", false, |s, w, cx| {
+            s.pd_wizard(w, cx, |d| {
+                d.environment = Environment::Production;
+                d.readonly = true;
+                d.history_save_sql = false;
+            })
+        }),
+        ("75-dark-new-connection", true, |s, w, cx| {
+            s.pd_wizard(w, cx, |_| {})
+        }),
+        // Connection check
+        ("15-connection-check", false, |s, w, cx| {
+            s.pd_check(w, cx, CheckState::Passed)
+        }),
+        ("69-check-running", false, |s, w, cx| {
+            s.pd_check(w, cx, CheckState::Running)
+        }),
+        ("70-check-failed-tls", false, |s, w, cx| {
+            s.pd_check(w, cx, CheckState::FailedTls)
+        }),
+        ("71-check-exported", false, |s, w, cx| {
+            s.pd_check(w, cx, CheckState::Passed);
+            s.vm.diagnostics.exported_path = Some("/tmp/check-orders-db.json".to_string());
+            s.vm.banner_info =
+                Some("Saved check-orders-db-28-11-2026.json \u{2013} secrets removed".to_string());
+        }),
+        ("76-dark-connection-check", true, |s, w, cx| {
+            s.pd_check(w, cx, CheckState::Passed)
         }),
         // Cloud dialog
         ("45-cloud-picker", false, |s, w, cx| {
@@ -145,6 +200,101 @@ pub(super) fn scenarios() -> Vec<(&'static str, bool, f32, f32, DataSetup)> {
     list.into_iter()
         .map(|(name, dark, setup)| (name, dark, 1320.0, 840.0, setup))
         .collect()
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CheckState {
+    Passed,
+    Running,
+    FailedTls,
+}
+
+/// The seven check stages for `orders-db`, passing, or failing at TLS with the rest skipped.
+fn check_report(failed_tls: bool) -> DiagnosticReport {
+    let rows: [(DiagnosticStageKind, &str, &str, u64); 7] = [
+        (
+            DiagnosticStageKind::HelperAvailability,
+            "Helper availability",
+            "ssh found at /usr/bin/ssh (OpenSSH 9.9)",
+            12,
+        ),
+        (
+            DiagnosticStageKind::CloudIdentity,
+            "Cloud identity",
+            "Not needed for this route",
+            1,
+        ),
+        (
+            DiagnosticStageKind::DiscoveryOrTarget,
+            "Target resolution",
+            "Host db.internal, port 5432, database orders",
+            3,
+        ),
+        (
+            DiagnosticStageKind::NetworkOrTunnel,
+            "Network or tunnel",
+            "Tunnel open: 127.0.0.1:54321 \u{2192} bastion.eu-west-2 \u{2192} db.internal:5432",
+            512,
+        ),
+        (
+            DiagnosticStageKind::TlsVerification,
+            "TLS verification",
+            "TLS 1.3, certificate chain and host name verified (strict)",
+            48,
+        ),
+        (
+            DiagnosticStageKind::DatabaseAuth,
+            "Database authentication",
+            "Signed in as app_user, password from Keychain",
+            61,
+        ),
+        (
+            DiagnosticStageKind::SafeQuery,
+            "Safe query (SELECT 1)",
+            "SELECT 1 returned 1 row in a read-only transaction",
+            9,
+        ),
+    ];
+    let stages = rows
+        .iter()
+        .enumerate()
+        .map(|(i, (kind, title, summary, ms))| {
+            let (outcome, summary, ms, remediation) = match (failed_tls, i) {
+                (true, 4) => (
+                    StageOutcome::Failed,
+                    "Server certificate is self-signed. Strict TLS is on.".to_string(),
+                    41,
+                    Some(
+                        "Add the CA certificate, or ask the server owner for a trusted certificate. Strict TLS cannot be turned off for staging or production."
+                            .to_string(),
+                    ),
+                ),
+                (true, i) if i > 4 => (
+                    StageOutcome::Skipped,
+                    "Skipped after an earlier failure".to_string(),
+                    0,
+                    None,
+                ),
+                _ => (StageOutcome::Passed, (*summary).to_string(), *ms, None),
+            };
+            DiagnosticStageResult {
+                stage: *kind,
+                title: (*title).to_string(),
+                outcome,
+                duration_ms: ms,
+                summary,
+                remediation,
+            }
+        })
+        .collect();
+    DiagnosticReport {
+        generated_at: Utc::now(),
+        profile_name: "orders-db".to_string(),
+        engine: "PostgreSQL".to_string(),
+        transport_summary: "SSH tunnel via bastion.eu-west-2".to_string(),
+        stages,
+        redacted_notes: Vec::new(),
+    }
 }
 
 fn sample_profiles() -> Vec<ConnectionProfile> {
@@ -657,6 +807,87 @@ impl StudioShell {
         self.vm.profiles = profiles;
     }
 
+    /// Settings with the sample agents, and helpers matching the canvas (two missing).
+    fn pd_settings(
+        &mut self,
+        _window: &mut Window,
+        cx: &mut gpui_kit::Context<Self>,
+        helpers_first: bool,
+    ) {
+        self.pd_base(cx);
+        self.vm.route = Some(AppRoute::Settings);
+        preview_settings_helpers_first(cx, helpers_first);
+        for h in &mut self.vm.helpers {
+            let missing = matches!(h.helper_id.as_str(), "session-manager-plugin" | "az");
+            h.installed = !missing;
+            h.verified = !missing;
+            h.path = (!missing).then(|| {
+                PathBuf::from(if h.helper_id == "ssh" {
+                    "/usr/bin/ssh".to_string()
+                } else {
+                    format!("/opt/homebrew/bin/{}", h.helper_id)
+                })
+            });
+        }
+    }
+
+    /// The connection check for `orders-db`, opened from Connections.
+    fn pd_check(
+        &mut self,
+        _window: &mut Window,
+        cx: &mut gpui_kit::Context<Self>,
+        state: CheckState,
+    ) {
+        self.pd_base(cx);
+        self.vm.route = Some(AppRoute::CloudAccounts);
+        let mut target = self.vm.profiles[0].clone();
+        if let Some(TransportHop::Ssh { host, .. }) = target.transport.hops.first_mut() {
+            *host = "bastion.eu-west-2".to_string();
+        }
+        cx.set_global(DiagnosticsOrigin { from_wizard: false });
+        cx.set_global(DiagnosticsTarget(Some(target)));
+        self.vm.diagnostics.running = state == CheckState::Running;
+        self.vm.diagnostics.exported_path = None;
+        self.vm.diagnostics.report =
+            (state != CheckState::Running).then(|| check_report(state == CheckState::FailedTls));
+        self.vm.modal = Some(ModalKind::Diagnostics);
+    }
+
+    /// The connection dialog after pasting a PostgreSQL string, adjusted by `edit`.
+    fn pd_wizard(
+        &mut self,
+        window: &mut Window,
+        cx: &mut gpui_kit::Context<Self>,
+        edit: fn(&mut ConnectionWizardDraft),
+    ) {
+        self.pd_reset_globals(cx);
+        self.vm.route = Some(AppRoute::Ask);
+        let mut d = ConnectionWizardDraft {
+            name: "orders-db".to_string(),
+            engine: EngineKind::Postgres,
+            environment: Environment::Staging,
+            host: "db.internal".to_string(),
+            port: "5432".to_string(),
+            database: "orders".to_string(),
+            username: "app_user".to_string(),
+            transport_kind: TransportKindChoice::Ssh,
+            ssh_host: "bastion.eu-west-2".to_string(),
+            ssh_port: "22".to_string(),
+            ssh_user: "ec2-user".to_string(),
+            ..ConnectionWizardDraft::default()
+        };
+        edit(&mut d);
+        self.preview_wizard(
+            d,
+            Some((
+                true,
+                "Filled 6 fields from the string. The password fills the password field only; it is remembered only if you turn that on.".to_string(),
+            )),
+            window,
+            cx,
+        );
+    }
+
     /// Connects `pid` in the explorer with the sample `public` schema.
     fn pd_explorer(&mut self, pid: Uuid, ns: &str) {
         self.vm.selected_profile_id = Some(pid);
@@ -803,7 +1034,10 @@ impl StudioShell {
             columns: vec![cols.to_string()],
             is_unique: unique,
             is_primary: primary,
-            definition: None,
+            definition: Some(format!(
+                "CREATE {}INDEX {name} ON public.customers USING btree ({cols})",
+                if unique { "UNIQUE " } else { "" }
+            )),
         };
         let mut data = OpenWorkspaceTab::new_table(orders, "public".into(), "orders".into(), 50);
         let (c, r) = order_rows();

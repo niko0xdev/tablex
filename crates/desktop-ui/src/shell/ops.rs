@@ -670,6 +670,7 @@ impl StudioShell {
         secret: Option<SecretString>,
         cx: &mut Context<Self>,
     ) {
+        cx.set_global(super::diagnostics::DiagnosticsTarget(Some(profile.clone())));
         self.vm.modal = Some(ModalKind::Diagnostics);
         self.vm.diagnostics.running = true;
         self.vm.diagnostics.report = None;
