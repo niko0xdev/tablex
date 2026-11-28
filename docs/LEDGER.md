@@ -65,6 +65,25 @@ Known limitations and follow-ups:
 - Grid edits are refused in `ops.rs` (not only disabled in the UI) for read-only profiles and for production when `strict_prod_readonly` is on; the connection dialog also locks read-only on for production.
 - Deleting a saved connection now removes the Keychain items it owns (database password and any SSH or SOCKS5 secrets) through `ds_credential_store::delete_profile_secrets`; if Keychain removal fails, the connection is kept and the error is shown (`cargo test -p ds-credential-store`, `cargo test -p ds-engine --test e2e_acceptance`).
 
+### Canvas v2 parity (28/11/2026)
+
+The design canvas was redrawn for every page and dialog in light and dark; the gaps it showed were then implemented on this branch.
+
+| Area | What changed | Evidence |
+|---|---|---|
+| Stoppable planning, agent fallback | Planning shows the real table count and a Stop button that kills the agent's whole process group; a stopped turn reads "Stopped – nothing ran". An agent error offers "Use <other ready agent> instead". | `ds-agent` process tests (child processes killed, a cancelled handle never starts the agent) |
+| Review change | Facts row (kind, estimated rows, undo or policy). Row estimates come only from PostgreSQL `EXPLAIN (FORMAT JSON)` on a single data-changing statement and never run the write; other engines show "Not estimated". Destructive writes need the table name typed. Writes run in one transaction where the engine allows it, every statement of a step runs, and "rolled back" is shown only after a successful rollback. | `ds-agent` review tests; renders 16–20 |
+| Inline "Fix with agent" | The suggestion appears under the editor error as an explanation and a line diff; "Apply to editor" replaces the text only and refuses if the text changed meanwhile. | Render 27 |
+| `⌘K` palette | Tables and Saved SQL groups, keyboard selection, `⌘↵` asks in Act mode (production stays in Plan). | Render 28 |
+| Agent sign-in detection | Ready, Not installed, Not signed in, or Unknown sign-in, from local, non-secret checks only (Gemini CLI settings and environment, Codex CLI `auth.json` existence); Claude Code and OpenCode stay Ready as before. | `ds-agent` detection tests with temporary folders |
+| Activity | History records who ran each query (you or a named agent) and whether it read or wrote (schema version 2, older rows load with both unknown). Filters: All, Reads, Writes, Agent, Failed, Production. | `ds-local-storage` migration test; render 41 |
+| Connections | Connecting shows the real stage ("Opening SSH tunnel… 1 of 3"); an expired cloud sign-in shows the exact CLI command; deleting a connection removes its Keychain items. | Renders 43, 44, 48 |
+| Cloud picker dialog, Structure, pending changes | "Find a database in the cloud" is a dialog; Structure offers question chips and warns that MySQL commits DDL immediately (the editor asks for confirmation too); the pending-changes drawer says ⌘S never commits. | Renders 45–50 |
+
+Gates after merging both branches: `cargo fmt --all -- --check`, both `cargo clippy … -D warnings` runs, and `cargo test --workspace` → **PASS** (134 passed, 0 failed, 2 ignored live tests). The preview example renders 49 scenarios.
+
+Not done, by design or for want of engine support: "Sign in again" shows and copies the CLI command rather than running it; there is no Cancel while connecting (the orchestrator has no safe cancel); multi-hop routes report as one stage; the write transaction and its Cancel use the connection's shared session, so a query started in another tab at the same moment joins it (the same limit as grid edits).
+
 ## Remaining External / Environment-Dependent Gates
 
 - **AC04 / AC05 / AC06 live cloud tests**: Require dedicated least-privilege AWS, GCP, and Azure test environments (no production credentials were used or fabricated).
