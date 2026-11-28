@@ -150,6 +150,7 @@ async fn opencode_prompt_is_an_argument_and_ansi_is_stripped() {
     };
     let summary = summarise_in(
         &agent,
+        None,
         "the question",
         sandbox.path(),
         Duration::from_secs(20),
@@ -372,6 +373,7 @@ async fn a_cancelled_handle_never_starts_the_agent() {
     cancel.cancel();
     let err = ask_agent_cancellable_in(
         &agent,
+        None,
         "q",
         sandbox.path(),
         Duration::from_secs(5),

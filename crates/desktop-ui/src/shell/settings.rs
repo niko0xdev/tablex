@@ -210,6 +210,92 @@ impl RenderOnce for PageInput {
     }
 }
 
+/// Model fields in Settings › AI & agents, one per agent, created on first layout with the
+/// saved model, plus the last validation error for each.
+#[derive(Default)]
+struct ModelInputs {
+    inputs: HashMap<AgentKind, Entity<InputState>>,
+    errors: HashMap<AgentKind, &'static str>,
+    _subscriptions: Vec<Subscription>,
+}
+
+impl Global for ModelInputs {}
+
+/// The model field for one agent. Saves on Enter or when focus leaves the field.
+struct ModelInput {
+    kind: AgentKind,
+    saved: Option<String>,
+    shell: WeakEntity<StudioShell>,
+}
+
+impl IntoElement for ModelInput {
+    type Element = ViewElement<Self>;
+
+    fn into_element(self) -> Self::Element {
+        ViewElement::new(self)
+    }
+}
+
+impl RenderOnce for ModelInput {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let kind = self.kind;
+        let existing = cx
+            .try_global::<ModelInputs>()
+            .and_then(|g| g.inputs.get(&kind).cloned());
+        let input = match existing {
+            Some(input) => input,
+            None => {
+                let saved = self.saved.clone().unwrap_or_default();
+                let created = cx.new(|cx| {
+                    InputState::new(window, cx)
+                        .placeholder("Agent default")
+                        .default_value(saved)
+                });
+                let shell = self.shell.clone();
+                let sub =
+                    window.subscribe(&created, cx, move |state, event: &InputEvent, _, cx| {
+                        if matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur) {
+                            let typed = state.read(cx).value().to_string();
+                            let _ = shell
+                                .update(cx, |this, cx| this.save_agent_model(kind, &typed, cx));
+                        }
+                    });
+                let store = cx.default_global::<ModelInputs>();
+                store.inputs.insert(kind, created.clone());
+                store._subscriptions.push(sub);
+                created
+            }
+        };
+        div().w(px(260.0)).child(Input::new(&input).cleanable(true))
+    }
+}
+
+impl StudioShell {
+    /// Validates and saves the model typed for `kind`; an empty field restores the default.
+    fn save_agent_model(&mut self, kind: AgentKind, typed: &str, cx: &mut Context<Self>) {
+        match ds_domain::normalise_model_name(typed) {
+            Ok(model) => {
+                cx.default_global::<ModelInputs>().errors.remove(&kind);
+                if self.vm.settings.ai.model_for(kind) == model.as_deref() {
+                    cx.notify();
+                    return;
+                }
+                match model {
+                    Some(m) => self.vm.settings.ai.agent_models.insert(kind, m),
+                    None => self.vm.settings.ai.agent_models.remove(&kind),
+                };
+                self.persist_settings(cx);
+            }
+            Err(message) => {
+                cx.default_global::<ModelInputs>()
+                    .errors
+                    .insert(kind, message);
+                cx.notify();
+            }
+        }
+    }
+}
+
 // -----------------------------------------------------------------------------
 // Settings page
 // -----------------------------------------------------------------------------
@@ -1011,6 +1097,10 @@ impl StudioShell {
                 ))
                 .into_any_element()
         } else {
+            let model_errors = cx
+                .try_global::<ModelInputs>()
+                .map(|g| g.errors.clone())
+                .unwrap_or_default();
             let mut rows = div()
                 .flex()
                 .flex_col()
@@ -1034,8 +1124,9 @@ impl StudioShell {
                         .child(lucide(IconName::TriangleAlert, 12.0, t.warning))
                         .child("Not signed in")
                 } else {
-                    tint_pill(
-                        format!("\u{2713} {}", a.readiness().label()),
+                    super::data::tint_pill_icon(
+                        IconName::CircleCheck,
+                        a.readiness().label(),
                         t.success_bg,
                         t.success,
                         type_scale::SMALL,
@@ -1124,6 +1215,51 @@ impl StudioShell {
                                 .child(a.version.clone().unwrap_or_default()),
                         )
                         .child(status)
+                        .child(
+                            div()
+                                .w_full()
+                                .pl(px(40.0))
+                                .flex()
+                                .flex_wrap()
+                                .items_center()
+                                .gap(px(10.0))
+                                .child(
+                                    div()
+                                        .w(px(44.0))
+                                        .text_size(px(type_scale::SMALL))
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(t.text_secondary)
+                                        .child("Model"),
+                                )
+                                .child(ModelInput {
+                                    kind: a.kind,
+                                    saved: ai.model_for(a.kind).map(str::to_owned),
+                                    shell: cx.entity().downgrade(),
+                                })
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w(px(180.0))
+                                        .text_size(px(type_scale::CODE))
+                                        .line_height(px(18.0))
+                                        .text_color(t.text_muted)
+                                        .child(text_with_code(t, a.kind.model_hint())),
+                                ),
+                        )
+                        .when_some(model_errors.get(&a.kind).copied(), |el, message| {
+                            el.child(
+                                div()
+                                    .w_full()
+                                    .pl(px(94.0))
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(6.0))
+                                    .text_size(px(type_scale::CODE))
+                                    .text_color(t.danger)
+                                    .child(lucide(IconName::CircleAlert, 12.0, t.danger))
+                                    .child(format!("Not saved: {message}")),
+                            )
+                        })
                         .when_some(a.remediation().filter(|_| signed_out), |el, r| {
                             el.child(
                                 div()

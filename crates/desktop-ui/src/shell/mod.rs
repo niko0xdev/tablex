@@ -1,7 +1,7 @@
 //! Native macOS GPUI shell for Database Studio, AI-first on the Astryx design system.
 //!
 //! Structure:
-//! - A unified title bar (sidebar toggle, new thread, `⌘K` search-or-ask, theme switch).
+//! - A unified title bar (new chat, `⌘K` search-or-ask, theme switch).
 //! - A connection rail (Slack / Lens style): one engine tile per saved connection, Add
 //!   connection, then the app menus (Chats, Data & SQL, Connections, Activity, Settings).
 //! - A chat sidebar for the connection selected in the rail: its header, New chat, and that
@@ -76,7 +76,6 @@ actions!(
         RunCurrentStatement,
         RunAllStatements,
         SaveSqlDraft,
-        ToggleSidebar,
         ToggleInspector,
         SwitchToWorkspace,
         SwitchToCloud,
@@ -250,7 +249,6 @@ impl StudioShell {
             settings,
             profiles,
             history,
-            show_sidebar: true,
             show_inspector: true,
             ..Default::default()
         };
@@ -365,18 +363,6 @@ impl StudioShell {
 }
 
 impl StudioShell {
-    /// The sidebar follows the window width unless the user toggled it explicitly.
-    pub(super) fn sidebar_visible(&self, window: &Window) -> bool {
-        let narrow = window.viewport_size().width < px(layout::NARROW_BREAKPOINT_PT);
-        self.vm.sidebar_override.unwrap_or(!narrow)
-    }
-
-    pub(super) fn toggle_sidebar(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let visible = self.sidebar_visible(window);
-        self.vm.sidebar_override = Some(!visible);
-        cx.notify();
-    }
-
     /// Opens the connection dialog with a fresh draft (optionally preset to `engine`).
     pub(super) fn open_connection_wizard(
         &mut self,
@@ -447,7 +433,8 @@ impl Render for StudioShell {
             Some(ModalKind::CloudPicker) => Some(self.render_cloud_picker(t, cx)),
             None => None,
         };
-        let show_sidebar = self.sidebar_visible(window);
+        // The chat list belongs to Chats only; every other page uses the full width.
+        let show_sidebar = route == AppRoute::Ask;
 
         div()
             .relative()
@@ -508,9 +495,6 @@ impl Render for StudioShell {
                         Some("Draft saved locally (database not modified).".to_string());
                     cx.notify();
                 }
-            }))
-            .on_action(cx.listener(|this, _: &ToggleSidebar, window, cx| {
-                this.toggle_sidebar(window, cx);
             }))
             .on_action(cx.listener(|this, _: &ToggleInspector, _, cx| {
                 this.vm.show_inspector = !this.vm.show_inspector;
@@ -582,7 +566,6 @@ pub fn launch_desktop_app(services: Arc<AppServices>, tokio: TokioHandle) {
                 KeyBinding::new("cmd-enter", RunCurrentStatement, None),
                 KeyBinding::new("cmd-shift-enter", RunAllStatements, None),
                 KeyBinding::new("cmd-s", SaveSqlDraft, None),
-                KeyBinding::new("cmd-b", ToggleSidebar, None),
                 KeyBinding::new("cmd-i", ToggleInspector, None),
                 KeyBinding::new("cmd-1", SwitchToWorkspace, None),
                 KeyBinding::new("cmd-2", SwitchToCloud, None),
@@ -645,7 +628,6 @@ pub fn launch_desktop_app(services: Arc<AppServices>, tokio: TokioHandle) {
                     items: vec![
                         MenuItem::action("Search or Ask…", OpenCommandPalette),
                         MenuItem::action("Ask", SwitchToAsk),
-                        MenuItem::action("Toggle Sidebar", ToggleSidebar),
                         MenuItem::action("Toggle Cell Inspector", ToggleInspector),
                     ],
                 },

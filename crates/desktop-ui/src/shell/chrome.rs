@@ -36,14 +36,6 @@ impl StudioShell {
                     .pr(px(12.0))
                     .child(
                         icon_button_sized(t, 32.0, false)
-                            .id("tb-sidebar")
-                            .child(lucide(IconName::PanelLeft, 16.0, t.text_secondary))
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.toggle_sidebar(window, cx);
-                            })),
-                    )
-                    .child(
-                        icon_button_sized(t, 32.0, false)
                             .id("tb-new-thread")
                             .child(lucide(IconName::SquarePen, 16.0, t.text_secondary))
                             .on_click(cx.listener(|this, _, window, cx| {

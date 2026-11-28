@@ -268,6 +268,29 @@ pub fn invocation_for(
     }
 }
 
+/// [`invocation_for`] with the model chosen in Settings, passed with the agent's own model
+/// flag (`--model`, or `-m` for Codex CLI) right after its subcommand. Names that fail
+/// [`ds_domain::normalise_model_name`] are ignored, so the agent falls back to its default.
+pub fn invocation_with_model(
+    kind: AgentKind,
+    binary: &Path,
+    prompt: &str,
+    sandbox: &Path,
+    model: Option<&str>,
+) -> AgentInvocation {
+    let mut invocation = invocation_for(kind, binary, prompt, sandbox);
+    let Some(model) = model.and_then(|m| ds_domain::normalise_model_name(m).ok().flatten()) else {
+        return invocation;
+    };
+    let (at, flag) = match kind {
+        AgentKind::ClaudeCode | AgentKind::GeminiCli | AgentKind::Pi => (0, "--model"),
+        AgentKind::CodexCli => (1, "-m"),
+        AgentKind::OpenCode | AgentKind::Goose => (1, "--model"),
+    };
+    invocation.args.splice(at..at, [flag.to_string(), model]);
+    invocation
+}
+
 /// `~/Library/Application Support/dev.databasestudio.app/agent-sandbox` on macOS, following the
 /// app support convention of `ds_local_storage::default_state_path`.
 pub fn default_sandbox_dir() -> PathBuf {
@@ -595,29 +618,40 @@ pub async fn ask_agent_in(
     sandbox: &Path,
     timeout: Duration,
 ) -> Result<AgentPlan, AgentError> {
-    ask_agent_cancellable_in(agent, prompt, sandbox, timeout, None).await
+    ask_agent_cancellable_in(agent, None, prompt, sandbox, timeout, None).await
 }
 
-/// Like [`ask_agent`], but stops (killing the agent) when `cancel` fires.
+/// Like [`ask_agent`], but stops (killing the agent) when `cancel` fires. `model` is the
+/// model chosen in Settings for this agent, if any.
 pub async fn ask_agent_cancellable(
     agent: &DetectedAgent,
+    model: Option<&str>,
     prompt: &str,
     timeout: Duration,
     cancel: &AgentCancel,
 ) -> Result<AgentPlan, AgentError> {
-    ask_agent_cancellable_in(agent, prompt, &default_sandbox_dir(), timeout, Some(cancel)).await
+    ask_agent_cancellable_in(
+        agent,
+        model,
+        prompt,
+        &default_sandbox_dir(),
+        timeout,
+        Some(cancel),
+    )
+    .await
 }
 
-/// Like [`ask_agent_in`], with an optional cancellation handle.
+/// Like [`ask_agent_in`], with a model and an optional cancellation handle.
 pub async fn ask_agent_cancellable_in(
     agent: &DetectedAgent,
+    model: Option<&str>,
     prompt: &str,
     sandbox: &Path,
     timeout: Duration,
     cancel: Option<&AgentCancel>,
 ) -> Result<AgentPlan, AgentError> {
     let binary = require_binary(agent)?;
-    let invocation = invocation_for(agent.kind, binary, prompt, sandbox);
+    let invocation = invocation_with_model(agent.kind, binary, prompt, sandbox, model);
     let raw = run_agent_cancellable(&invocation, sandbox, timeout, cancel).await?;
     parse_agent_reply(&raw)
 }
@@ -625,21 +659,23 @@ pub async fn ask_agent_cancellable_in(
 /// Sends a summary prompt (see `build_summary_prompt`) to `agent` and parses the answer.
 pub async fn summarise(
     agent: &DetectedAgent,
+    model: Option<&str>,
     prompt: &str,
     timeout: Duration,
 ) -> Result<AgentSummary, AgentError> {
-    summarise_in(agent, prompt, &default_sandbox_dir(), timeout).await
+    summarise_in(agent, model, prompt, &default_sandbox_dir(), timeout).await
 }
 
 /// Like [`summarise`], with a caller-supplied sandbox directory.
 pub async fn summarise_in(
     agent: &DetectedAgent,
+    model: Option<&str>,
     prompt: &str,
     sandbox: &Path,
     timeout: Duration,
 ) -> Result<AgentSummary, AgentError> {
     let binary = require_binary(agent)?;
-    let invocation = invocation_for(agent.kind, binary, prompt, sandbox);
+    let invocation = invocation_with_model(agent.kind, binary, prompt, sandbox, model);
     let raw = run_agent(&invocation, sandbox, timeout).await?;
     parse_summary_reply(&raw)
 }
@@ -751,6 +787,44 @@ mod tests {
         );
         assert_eq!(goose.stdin.as_deref(), Some("P"));
         assert!(goose.env.contains(&("GOOSE_MODE", "approve")));
+    }
+
+    #[test]
+    fn models_go_after_the_subcommand_with_each_cli_flag() {
+        let sandbox = Path::new("/tmp/sbx");
+        let bin = Path::new("/bin/agent");
+        let with = |kind, model| invocation_with_model(kind, bin, "P", sandbox, model).args;
+        assert_eq!(
+            &with(AgentKind::ClaudeCode, Some("opus"))[..3],
+            ["--model", "opus", "-p"]
+        );
+        assert_eq!(
+            &with(AgentKind::CodexCli, Some("o3"))[..3],
+            ["exec", "-m", "o3"]
+        );
+        assert_eq!(
+            &with(AgentKind::OpenCode, Some("anthropic/x"))[..3],
+            ["run", "--model", "anthropic/x"]
+        );
+        assert_eq!(
+            &with(AgentKind::GeminiCli, Some("g"))[..2],
+            ["--model", "g"]
+        );
+        assert_eq!(
+            &with(AgentKind::Pi, Some("p/m"))[..3],
+            ["--model", "p/m", "-p"]
+        );
+        assert_eq!(
+            &with(AgentKind::Goose, Some("m"))[..3],
+            ["run", "--model", "m"]
+        );
+        // No model, a blank one, or one that fails validation: the default invocation.
+        for model in [None, Some(" "), Some("--yolo"), Some("a b")] {
+            assert_eq!(
+                with(AgentKind::ClaudeCode, model),
+                invocation_for(AgentKind::ClaudeCode, bin, "P", sandbox).args
+            );
+        }
     }
 
     #[test]

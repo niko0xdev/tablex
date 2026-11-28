@@ -4,10 +4,15 @@
 //! never credentials) to an agent CLI the user already installed and signed in to, and the
 //! app itself executes the SQL steps the user approves.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
+/// Longest model name accepted in settings.
+pub const MODEL_NAME_MAX_LEN: usize = 128;
+
 /// A local agent command-line tool that Database Studio can delegate planning to.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AgentKind {
     ClaudeCode,
@@ -50,6 +55,18 @@ impl AgentKind {
             Self::GeminiCli => "gemini",
             Self::Pi => "pi",
             Self::Goose => "goose",
+        }
+    }
+
+    /// How this agent's CLI names a model, shown under the model field in Settings.
+    pub fn model_hint(&self) -> &'static str {
+        match self {
+            Self::ClaudeCode => "An alias such as `sonnet` or `opus`, or a full model ID.",
+            Self::CodexCli => "A model ID your Codex sign-in can use.",
+            Self::OpenCode => "`provider/model`, as listed by `opencode models`.",
+            Self::GeminiCli => "A Gemini model ID.",
+            Self::Pi => "`provider/id` or a pattern, as listed by `pi --list-models`.",
+            Self::Goose => "A model of the provider set in `goose configure`.",
         }
     }
 
@@ -99,6 +116,37 @@ pub struct AiSettings {
     pub result_row_limit: usize,
     /// Per-request timeout for the agent process, in seconds.
     pub timeout_secs: u64,
+    /// Model chosen for each agent; an agent without an entry uses its own default.
+    pub agent_models: BTreeMap<AgentKind, String>,
+}
+
+impl AiSettings {
+    /// The model chosen for `kind`, if any.
+    pub fn model_for(&self, kind: AgentKind) -> Option<&str> {
+        self.agent_models.get(&kind).map(String::as_str)
+    }
+}
+
+/// Checks a model name typed in Settings. Empty means "the agent's default" (`Ok(None)`).
+///
+/// Names travel as a separate argument (never through a shell), but are still limited to the
+/// characters model IDs use and may not start with `-`, so a name can never become a flag.
+pub fn normalise_model_name(input: &str) -> Result<Option<String>, &'static str> {
+    let name = input.trim();
+    if name.is_empty() {
+        return Ok(None);
+    }
+    if name.len() > MODEL_NAME_MAX_LEN {
+        return Err("Model names are at most 128 characters.");
+    }
+    if name.starts_with('-') {
+        return Err("A model name cannot start with a dash.");
+    }
+    let allowed = |c: char| c.is_ascii_alphanumeric() || "._:/@+-[]".contains(c);
+    if !name.chars().all(allowed) {
+        return Err("Use letters, digits, and . _ : / @ + - [ ] only.");
+    }
+    Ok(Some(name.to_string()))
 }
 
 impl Default for AiSettings {
@@ -109,6 +157,7 @@ impl Default for AiSettings {
             share_result_rows: false,
             result_row_limit: 50,
             timeout_secs: 180,
+            agent_models: BTreeMap::new(),
         }
     }
 }
@@ -117,6 +166,37 @@ impl Default for AiSettings {
 mod tests {
     use super::*;
     use crate::AppSettings;
+
+    #[test]
+    fn model_names_are_checked_before_they_reach_a_cli() {
+        assert_eq!(normalise_model_name("  "), Ok(None));
+        assert_eq!(
+            normalise_model_name(" anthropic/claude-sonnet-4-5 "),
+            Ok(Some("anthropic/claude-sonnet-4-5".to_string()))
+        );
+        assert_eq!(
+            normalise_model_name("sonnet[1m]"),
+            Ok(Some("sonnet[1m]".to_string()))
+        );
+        assert!(normalise_model_name("--dangerously-skip-permissions").is_err());
+        assert!(normalise_model_name("gpt-5; rm -rf ~").is_err());
+        assert!(normalise_model_name("model name").is_err());
+        assert!(normalise_model_name(&"m".repeat(129)).is_err());
+    }
+
+    #[test]
+    fn agent_models_round_trip_and_default_to_empty() {
+        let mut ai = AiSettings::default();
+        assert_eq!(ai.model_for(AgentKind::Pi), None);
+        ai.agent_models
+            .insert(AgentKind::Goose, "gpt-4o".to_string());
+        let json = serde_json::to_string(&ai).unwrap();
+        assert!(json.contains("\"goose\":\"gpt-4o\""));
+        let back: AiSettings = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.model_for(AgentKind::Goose), Some("gpt-4o"));
+        let legacy: AiSettings = serde_json::from_str("{\"timeout_secs\":60}").unwrap();
+        assert!(legacy.agent_models.is_empty());
+    }
 
     #[test]
     fn agent_kind_metadata_is_consistent() {

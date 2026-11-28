@@ -141,6 +141,7 @@ impl StudioShell {
                     title: thread_title(&question),
                     profile_id,
                     agent: agent.kind,
+                    model: None,
                     mode,
                     created_at: Utc::now(),
                     turns: vec![turn],
@@ -245,6 +246,10 @@ impl StudioShell {
             })
             .unwrap_or_default();
         let timeout = Duration::from_secs(self.vm.settings.ai.timeout_secs.max(30));
+        let model = self.vm.settings.ai.model_for(agent.kind).map(str::to_owned);
+        if let Some(t) = self.vm.ask.thread_mut(thread_id) {
+            t.model = model.clone();
+        }
         let services = self.services.clone();
         let handle = self.tokio.clone();
         let cancel = AgentCancel::new();
@@ -352,7 +357,14 @@ impl StudioShell {
             let res = handle
                 .spawn(async move {
                     let prompt = build_plan_prompt(&turn.question, &schema, &history);
-                    ds_agent::ask_agent_cancellable(&agent, &prompt, timeout, &run_cancel).await
+                    ds_agent::ask_agent_cancellable(
+                        &agent,
+                        model.as_deref(),
+                        &prompt,
+                        timeout,
+                        &run_cancel,
+                    )
+                    .await
                 })
                 .await;
 
@@ -794,10 +806,13 @@ impl StudioShell {
         cx.notify();
         let prompt = build_summary_prompt(&turn.question, &results);
         let timeout = Duration::from_secs(self.vm.settings.ai.timeout_secs.max(30));
+        let model = self.vm.settings.ai.model_for(agent.kind).map(str::to_owned);
         let handle = self.tokio.clone();
         cx.spawn(async move |this, cx| {
             let res = handle
-                .spawn(async move { ds_agent::summarise(&agent, &prompt, timeout).await })
+                .spawn(async move {
+                    ds_agent::summarise(&agent, model.as_deref(), &prompt, timeout).await
+                })
                 .await;
             let _ = this.update(cx, |this, cx| {
                 if let Some(t) = this.vm.ask.thread_mut(thread_id)
@@ -869,6 +884,7 @@ impl StudioShell {
             title: "Fix a failing query".to_string(),
             profile_id: pid,
             agent: agent.kind,
+            model: self.vm.settings.ai.model_for(agent.kind).map(str::to_owned),
             mode,
             created_at: Utc::now(),
             turns: vec![turn],
@@ -883,13 +899,21 @@ impl StudioShell {
         cx.notify();
 
         let timeout = Duration::from_secs(self.vm.settings.ai.timeout_secs.max(30));
+        let model = self.vm.settings.ai.model_for(agent.kind).map(str::to_owned);
         let handle = self.tokio.clone();
         let run_cancel = cancel.clone();
         let kind = agent.kind;
         cx.spawn(async move |this, cx| {
             let res = handle
                 .spawn(async move {
-                    ds_agent::ask_agent_cancellable(&agent, &prompt, timeout, &run_cancel).await
+                    ds_agent::ask_agent_cancellable(
+                        &agent,
+                        model.as_deref(),
+                        &prompt,
+                        timeout,
+                        &run_cancel,
+                    )
+                    .await
                 })
                 .await
                 .map_err(|e| format!("The agent task stopped unexpectedly: {e}"));
@@ -982,13 +1006,15 @@ impl StudioShell {
         cx.notify();
 
         let timeout = Duration::from_secs(self.vm.settings.ai.timeout_secs.max(30));
+        let model = self.vm.settings.ai.model_for(agent.kind).map(str::to_owned);
         let handle = self.tokio.clone();
         let kind = agent.kind;
         let run_cancel = cancel.clone();
         cx.spawn(async move |this, cx| {
             let res = handle
                 .spawn(async move {
-                    ds_agent::ask_agent_cancellable(&agent, &prompt, timeout, &run_cancel).await
+                    ds_agent::ask_agent_cancellable(&agent, model.as_deref(), &prompt, timeout, &run_cancel)
+                        .await
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {

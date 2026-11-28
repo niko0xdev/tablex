@@ -26,11 +26,12 @@ The look follows Astryx Neutral: soft, monochrome-first, calm. Primary actions a
 ## 2. Information architecture
 
 ```
-Title bar  [sidebar] [new chat]        ( Search, jump, or ask the agent  ⌘K )      [Production] [theme]
+Title bar  [new chat]                  ( Search, jump, or ask the agent  ⌘K )      [Production] [theme]
 Rail       One engine tile per saved connection (selection bar + ring, status dot, tooltip)
            + Add connection
            Chats · Data & SQL · Connections · Activity · Settings
-Sidebar    Selected connection: name, environment, status (Connect)
+Sidebar    Chats page only (no collapse control); other pages use the full width
+           Selected connection: name, environment, status (Connect)
            New chat ⌘N
            Chats of that connection, newest first ("Review" pill when a write waits)
 Main panel one floating panel per page; a chat shows a Context panel on the right

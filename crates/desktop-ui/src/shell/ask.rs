@@ -1169,6 +1169,7 @@ impl StudioShell {
                     .border_color(t.border_subtle)
                     .child(
                         div()
+                            .flex_1()
                             .min_w_0()
                             .text_size(px(type_scale::HEADING_3))
                             .line_height(px(20.0))
@@ -1183,23 +1184,31 @@ impl StudioShell {
                         el.child(engine_glyph(t, p.engine, 16.0)).child(env_pill(
                             t,
                             p.environment,
-                            Some(p.name.clone()),
+                            self.context_fits.then(|| p.name.clone()),
                             22.0,
                         ))
                     })
-                    .child(div().flex_1())
-                    .child(
-                        div()
-                            .flex_shrink_0()
-                            .text_size(px(type_scale::SMALL))
-                            .text_color(t.text_muted)
-                            .whitespace_nowrap()
-                            .child(format!(
-                                "{} · {} mode",
-                                thread.agent.label(),
-                                thread.mode.label()
-                            )),
-                    )
+                    .when(self.context_fits, |el| {
+                        el.child(
+                            div()
+                                .flex_shrink_0()
+                                .text_size(px(type_scale::SMALL))
+                                .text_color(t.text_muted)
+                                .whitespace_nowrap()
+                                .child(match &thread.model {
+                                    Some(m) => format!(
+                                        "{} · {m} · {} mode",
+                                        thread.agent.label(),
+                                        thread.mode.label()
+                                    ),
+                                    None => format!(
+                                        "{} · {} mode",
+                                        thread.agent.label(),
+                                        thread.mode.label()
+                                    ),
+                                }),
+                        )
+                    })
                     .when(!show_context, |el| {
                         el.child(
                             div()
@@ -1452,9 +1461,30 @@ impl StudioShell {
             .child(
                 div()
                     .flex_1()
-                    .text_size(px(type_scale::BODY))
-                    .text_color(t.text_primary)
-                    .child(thread.agent.label()),
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .child(
+                        div()
+                            .text_size(px(type_scale::BODY))
+                            .text_color(t.text_primary)
+                            .child(thread.agent.label()),
+                    )
+                    .child(
+                        div()
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .text_ellipsis()
+                            .font_family(type_scale::MONO_FAMILY)
+                            .text_size(px(type_scale::CAPTION))
+                            .text_color(t.text_secondary)
+                            .child(
+                                thread
+                                    .model
+                                    .clone()
+                                    .unwrap_or_else(|| "Default model".to_string()),
+                            ),
+                    ),
             )
             .child(
                 div()
