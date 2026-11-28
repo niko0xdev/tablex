@@ -33,7 +33,7 @@ impl Global for ConnectionsUi {}
 
 enum AccountState {
     Verifying,
-    Expired(String, Option<String>),
+    Expired(String),
     Verified(CloudIdentityInfo),
     Unverified,
 }
@@ -101,19 +101,127 @@ fn auth_source_label(info: &CloudIdentityInfo) -> String {
     info.auth_source.clone()
 }
 
-fn expired_remediation(acc: &CloudAccount) -> String {
+/// The exact command that signs the account's CLI in again, e.g.
+/// `aws sso login --profile prod-sso`. Shown in monospace and copied, never run by the app.
+fn sign_in_command(acc: &CloudAccount) -> String {
     match acc.provider {
         CloudProvider::Aws => format!(
-            "Run `aws sso login --profile {}` in Terminal, then verify again.",
-            if acc.profile_selector.is_empty() {
+            "aws sso login --profile {}",
+            if acc.profile_selector.trim().is_empty() {
                 "default"
             } else {
-                acc.profile_selector.as_str()
+                acc.profile_selector.trim()
             }
         ),
-        CloudProvider::Gcp => "Run `gcloud auth login` in Terminal, then verify again.".into(),
-        CloudProvider::Azure => "Run `az login` in Terminal, then verify again.".into(),
+        CloudProvider::Gcp => "gcloud auth login".to_string(),
+        CloudProvider::Azure => "az login".to_string(),
     }
+}
+
+/// What the expired sign-in was for, e.g. `The AWS SSO session for prod-sso`.
+fn expired_subject(acc: &CloudAccount) -> String {
+    match acc.provider {
+        CloudProvider::Aws => format!(
+            "The AWS SSO session for {}",
+            if acc.profile_selector.trim().is_empty() {
+                "default"
+            } else {
+                acc.profile_selector.trim()
+            }
+        ),
+        CloudProvider::Gcp => "The gcloud CLI sign-in".to_string(),
+        CloudProvider::Azure => "The Azure CLI sign-in".to_string(),
+    }
+}
+
+/// Warning shown when a cloud CLI sign-in has expired: what ended, what is paused, and the
+/// exact command to sign in again, with a copy button. The app never runs the command.
+pub(super) fn expired_sign_in_banner(
+    t: &AstryxTokens,
+    acc: &CloudAccount,
+    detail: Option<&str>,
+    id_prefix: &str,
+    cx: &mut Context<StudioShell>,
+) -> Div {
+    let command = sign_in_command(acc);
+    let copy_command = command.clone();
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(8.0))
+        .px(px(14.0))
+        .py(px(12.0))
+        .rounded(px(radii::CONTAINER))
+        .bg(t.warning_bg)
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(8.0))
+                .text_size(px(type_scale::LABEL))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(t.warning)
+                .child(lucide(IconName::TriangleAlert, 14.0, t.warning))
+                .child("Session expired"),
+        )
+        .child(
+            div()
+                .text_size(px(type_scale::SMALL))
+                .line_height(px(18.0))
+                .text_color(t.warning)
+                .child(format!(
+                    "{} has ended. Verify and Discover are paused until you sign in again. Sign in again in Terminal with this command, then choose Verify:",
+                    expired_subject(acc)
+                )),
+        )
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(8.0))
+                .child(
+                    div()
+                        .px(px(10.0))
+                        .py(px(5.0))
+                        .rounded(px(radii::ELEMENT))
+                        .bg(t.surface)
+                        .border_1()
+                        .border_color(t.border)
+                        .font_family(type_scale::MONO_FAMILY)
+                        .text_size(px(type_scale::CODE))
+                        .text_color(t.text_primary)
+                        .child(command),
+                )
+                .child(
+                    icon_label_button(
+                        t,
+                        ButtonTone::Secondary,
+                        ButtonSize::Small,
+                        IconName::Copy,
+                        "Copy command",
+                        false,
+                    )
+                    .id(SharedString::from(format!("{id_prefix}-copy-{}", acc.id)))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(
+                            copy_command.clone(),
+                        ));
+                        this.vm.banner_info = Some(
+                            "Sign-in command copied. Run it in Terminal, then choose Verify."
+                                .to_string(),
+                        );
+                        cx.notify();
+                    })),
+                ),
+        )
+        .when_some(detail.filter(|d| !d.trim().is_empty()), |el, d| {
+            el.child(
+                div()
+                    .text_size(px(type_scale::CAPTION))
+                    .text_color(t.warning)
+                    .child(d.to_string()),
+            )
+        })
 }
 
 /// `Opening SSH tunnel… 2 of 4`, or the uncounted phase the orchestrator is in. Before the
@@ -848,12 +956,12 @@ impl StudioShell {
         if ui.verifying.contains(&acc.id) {
             return AccountState::Verifying;
         }
-        if let Some((msg, rem)) = ui.expired.get(&acc.id) {
-            return AccountState::Expired(msg.clone(), rem.clone());
+        if let Some((msg, _)) = ui.expired.get(&acc.id) {
+            return AccountState::Expired(msg.clone());
         }
         match self.vm.cloud.verified_identities.get(&acc.id) {
             Some(info) if info.expires_at.is_some_and(|at| at <= Utc::now()) => {
-                AccountState::Expired("The sign-in for this account has expired.".into(), None)
+                AccountState::Expired("The sign-in for this account has expired.".into())
             }
             Some(info) => AccountState::Verified(info.clone()),
             None => AccountState::Unverified,
@@ -881,22 +989,13 @@ impl StudioShell {
                 ),
                 None,
             ),
-            AccountState::Expired(msg, rem) => (
-                status_pill(t, "! Sign-in expired", SemanticTone::Warning).into_any_element(),
+            AccountState::Expired(msg) => (
+                status_pill(t, "△ Session expired", SemanticTone::Warning).into_any_element(),
                 msg.clone(),
                 Some(
                     div()
                         .mt(px(6.0))
-                        .px(px(10.0))
-                        .py(px(8.0))
-                        .rounded(px(radii::ELEMENT))
-                        .bg(t.warning_bg)
-                        .text_size(px(type_scale::SMALL))
-                        .text_color(t.warning)
-                        .child(format!(
-                            "What to do: {}",
-                            rem.clone().unwrap_or_else(|| expired_remediation(acc))
-                        ))
+                        .child(expired_sign_in_banner(t, acc, None, "cexp", cx))
                         .into_any_element(),
                 ),
             ),
@@ -1031,6 +1130,12 @@ impl StudioShell {
                             this.vm.cloud.discovered_jumps = jumps.items;
                             this.vm.cloud.permission_warning =
                                 dbs.permission_warning.or(jumps.permission_warning);
+                        }
+                        Ok(Err(e)) if e.category == ErrorCategory::AuthExpired => {
+                            this.vm.cloud.verified_identities.remove(&acc_id);
+                            cx.default_global::<ConnectionsUi>()
+                                .expired
+                                .insert(acc_id, (e.message, e.remediation));
                         }
                         Ok(Err(e)) => {
                             if e.category == ErrorCategory::PermissionDenied {
@@ -1443,7 +1548,7 @@ fn resource_row(
 mod tests {
     use super::{
         azure_bastion_parts, connecting_text, delete_confirm_copy, draft_from_database,
-        engine_from_hint, route_summary,
+        engine_from_hint, route_summary, sign_in_command,
     };
     use crate::state::TransportKindChoice;
     use ds_domain::{
@@ -1535,5 +1640,30 @@ mod tests {
             label: "Reading the schema list".into(),
         };
         assert_eq!(connecting_text(Some(&schema)), "Reading the schema list…");
+    }
+
+    #[test]
+    fn sign_in_commands_name_the_exact_cli_call() {
+        use chrono::Utc;
+        use ds_domain::CloudAccount;
+        let mut acc = CloudAccount {
+            id: uuid::Uuid::new_v4(),
+            provider: CloudProvider::Aws,
+            display_name: "AWS".into(),
+            profile_selector: "prod-sso".into(),
+            scope_id: None,
+            secondary_scope: None,
+            credential_ref: None,
+            principal_summary: None,
+            last_verified_at: None,
+            created_at: Utc::now(),
+        };
+        assert_eq!(sign_in_command(&acc), "aws sso login --profile prod-sso");
+        acc.profile_selector = String::new();
+        assert_eq!(sign_in_command(&acc), "aws sso login --profile default");
+        acc.provider = CloudProvider::Gcp;
+        assert_eq!(sign_in_command(&acc), "gcloud auth login");
+        acc.provider = CloudProvider::Azure;
+        assert_eq!(sign_in_command(&acc), "az login");
     }
 }
