@@ -27,3 +27,7 @@ TableX runs OpenSSH with `-o StrictHostKeyChecking=yes`. If a remote host key ch
 - Local state lives at `~/Library/Application Support/dev.tablex.app/state.sqlite3` (`0600`). Pre-migration backups are written as `state.sqlite3.bak.v<N>`.
 - Logs live at `~/Library/Logs/dev.tablex.app/` (daily rotation, max 7 files, all secrets redacted).
 - **Uninstall cleanup**: Delete `/Applications/TableX.app`, `~/Library/Application Support/dev.tablex.app`, `~/Library/Logs/dev.tablex.app`, and remove any saved entries for service `dev.tablex.app` in macOS Keychain Access.
+
+## Public releases
+
+Follow the [open-source release runbook](open-source-release.md) to check the source, prepare the signed preview, and verify the released download.

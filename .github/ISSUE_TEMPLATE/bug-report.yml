@@ -1,0 +1,25 @@
+name: Bug report
+description: Report a reproducible problem with TableX.
+body:
+  - type: markdown
+    attributes:
+      value: Use sample data and remove credentials, hostnames, and private SQL from attachments. Follow SECURITY.md for vulnerabilities.
+  - type: input
+    id: versions
+    attributes:
+      label: Environment
+      description: Include the TableX and macOS versions, and the database engine or agent CLI version if relevant.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Steps to reproduce
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: Expected and actual behaviour
+    validations:
+      required: true
