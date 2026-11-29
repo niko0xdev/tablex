@@ -7,11 +7,15 @@ use super::settings::{PageInput, page_input_value, select_pill};
 use super::*;
 use crate::state::{TraceLookupMatch, TraceLookupPhase, TraceSideTab, TraceState};
 use ds_design_system::{ButtonTone, sizes, type_scale};
-use ds_domain::{Environment, ExecuteOptions, QuerySource, TableMeta};
+use ds_domain::{
+    AppError, ConnectionProfile, Environment, ErrorCategory, ExecuteOptions, QuerySource,
+    QueryStatus, TableMeta,
+};
+use ds_engine::ReadCancel;
 use ds_investigate::{
-    Direction, EdgeOutcome, EdgeStatus, EvidenceContext, Limits, PlanContext, QueryLogEntry, Trace,
-    TraceRow, evidence_markdown, is_secret_column, lookup_candidates, lookup_query, parse_probe,
-    relations, timeline,
+    Direction, EdgeOutcome, EdgeStatus, EvidenceContext, Limits, LookupCoverage, PlanContext,
+    QueryLogEntry, TableKey, Trace, TraceRow, evidence_markdown, is_secret_column,
+    lookup_candidates, lookup_query, parse_probe, relations, timeline,
 };
 use gpui_kit::ClickEvent;
 use std::time::Instant;
@@ -25,6 +29,16 @@ fn masked_value(column: &str, value: &TypedValue) -> String {
     } else {
         value.display_truncated(160)
     }
+}
+
+/// Read limits for a profile: its own query timeout, within Record trace's caps (10 s on
+/// Production, 30 s elsewhere).
+fn trace_limits(profile: &ConnectionProfile) -> Limits {
+    Limits::for_environment(profile.environment, profile.query_timeout_secs)
+}
+
+fn search_stopped() -> AppError {
+    AppError::cancelled("The search was stopped before it finished.")
 }
 
 fn format_env_label(env: Environment) -> &'static str {
@@ -73,9 +87,14 @@ impl StudioShell {
             return;
         };
 
-        let limits = Limits::for_environment(profile.environment, 30);
+        let limits = trace_limits(&profile);
         let production = profile.environment.is_production();
         let state = self.vm.trace_by_profile.entry(pid).or_default();
+        // A superseded lookup and the old trace's relation reads stop now rather than
+        // keep reading on the shared session.
+        state.stop_reads();
+        let cancel = ReadCancel::new();
+        state.lookup_cancel = Some(cancel.clone());
         state.lookup_seq = state.lookup_seq.wrapping_add(1);
         let expected_lookup_seq = state.lookup_seq;
         state.trace_seq = state.trace_seq.wrapping_add(1);
@@ -85,7 +104,7 @@ impl StudioShell {
         state.lookup_log.clear();
         state.trace = None;
         state.selected_node = None;
-        state.searched_columns = 0;
+        state.coverage = None;
         cx.notify();
 
         let services = self.services.clone();
@@ -119,21 +138,43 @@ impl StudioShell {
                         }
                     };
 
+                    // Every table listed is counted, so a search cut by the table limit or
+                    // by metadata errors is reported as partial, never as empty.
+                    let mut coverage = LookupCoverage {
+                        table_limit: MAX_TABLES_TO_DESCRIBE,
+                        ..LookupCoverage::default()
+                    };
                     let mut tables: Vec<TableMeta> = Vec::new();
-                    'outer: for ns in target_ns {
-                        let objs = services
+                    for ns in target_ns {
+                        if cancel.is_cancelled() {
+                            return Err(search_stopped());
+                        }
+                        let objs = match services
                             .metadata
                             .list_objects(pid, conn.generation, &ns, &conn.session, false)
                             .await
-                            .unwrap_or_default();
+                        {
+                            Ok(objs) => objs,
+                            Err(e) => {
+                                coverage.namespaces_failed.push((ns.clone(), e.message));
+                                continue;
+                            }
+                        };
                         for obj in objs {
                             if obj.kind != ds_domain::SchemaObjectKind::Table {
                                 continue;
                             }
-                            if tables.len() >= MAX_TABLES_TO_DESCRIBE {
-                                break 'outer;
+                            coverage.tables_listed += 1;
+                            if coverage.tables_described + coverage.tables_failed.len()
+                                >= MAX_TABLES_TO_DESCRIBE
+                            {
+                                coverage.tables_over_limit += 1;
+                                continue;
                             }
-                            if let Ok(meta) = services
+                            if cancel.is_cancelled() {
+                                return Err(search_stopped());
+                            }
+                            match services
                                 .metadata
                                 .describe_table(
                                     pid,
@@ -145,20 +186,30 @@ impl StudioShell {
                                 )
                                 .await
                             {
-                                tables.push(meta);
+                                Ok(meta) => {
+                                    coverage.tables_described += 1;
+                                    tables.push(meta);
+                                }
+                                Err(e) => coverage
+                                    .tables_failed
+                                    .push((TableKey::new(&obj.namespace, &obj.name), e.message)),
                             }
                         }
                     }
 
                     let rels = relations(&tables);
-                    let candidates =
+                    let search =
                         lookup_candidates(&tables, &probe, production, limits.lookup_columns);
-                    let searched_columns = candidates.len();
+                    coverage.candidate_columns = search.total;
+                    coverage.columns_searched = search.candidates.len();
 
                     let mut matches = Vec::new();
                     let mut log = Vec::new();
 
-                    for cand in candidates {
+                    for cand in search.candidates {
+                        if cancel.is_cancelled() {
+                            return Err(search_stopped());
+                        }
                         let query = match lookup_query(
                             profile.engine,
                             &tables,
@@ -168,6 +219,7 @@ impl StudioShell {
                         ) {
                             Ok(q) => q,
                             Err(e) => {
+                                coverage.reads_failed += 1;
                                 matches.push(TraceLookupMatch {
                                     candidate: cand,
                                     rows: Vec::new(),
@@ -199,15 +251,23 @@ impl StudioShell {
                                 &query.sql,
                                 &query.params,
                                 opts,
+                                Some(&cancel),
                             )
                             .await
                         {
+                            Ok(res)
+                                if res.status == QueryStatus::Cancelled
+                                    && cancel.is_cancelled() =>
+                            {
+                                return Err(search_stopped());
+                            }
                             Ok(res) => {
                                 let elapsed_ms = res
                                     .metrics
                                     .elapsed_ms
                                     .max(started.elapsed().as_millis() as u64);
                                 if let Some(err) = res.error {
+                                    coverage.reads_failed += 1;
                                     log.push(QueryLogEntry {
                                         label,
                                         sql: display_sql.clone(),
@@ -260,6 +320,7 @@ impl StudioShell {
                                 }
                             }
                             Err(e) => {
+                                coverage.reads_failed += 1;
                                 let elapsed_ms = started.elapsed().as_millis() as u64;
                                 log.push(QueryLogEntry {
                                     label,
@@ -284,7 +345,7 @@ impl StudioShell {
                         conn.generation,
                         tables,
                         rels,
-                        searched_columns,
+                        coverage,
                         matches,
                         log,
                     ))
@@ -296,12 +357,13 @@ impl StudioShell {
                 if state.lookup_seq != expected_lookup_seq {
                     return;
                 }
+                state.lookup_cancel = None;
                 match outcome {
-                    Ok(Ok((generation, tables, rels, searched_columns, matches, log))) => {
+                    Ok(Ok((generation, tables, rels, coverage, matches, log))) => {
                         state.generation = generation;
                         state.tables = tables;
                         state.relations = rels;
-                        state.searched_columns = searched_columns;
+                        state.coverage = Some(coverage);
                         state.lookup_log = log;
                         state.phase = TraceLookupPhase::Done;
                         state.matches = matches;
@@ -329,6 +391,9 @@ impl StudioShell {
                             state.selected_node = Some(0);
                         }
                     }
+                    Ok(Err(e)) if e.category == ErrorCategory::Cancelled => {
+                        state.phase = TraceLookupPhase::Cancelled;
+                    }
                     Ok(Err(e)) => {
                         state.phase = TraceLookupPhase::Failed(e.message);
                     }
@@ -342,13 +407,22 @@ impl StudioShell {
         .detach();
     }
 
+    /// Stops every Record trace read while the page is not shown. Called on each render
+    /// of another page; cheap once nothing is running.
+    pub(super) fn stop_trace_reads(&mut self) {
+        for state in self.vm.trace_by_profile.values_mut() {
+            state.stop_reads();
+        }
+    }
+
     fn begin_trace_from_row(&mut self, pid: Uuid, row: TraceRow, cx: &mut Context<Self>) {
         let Some(profile) = self.vm.profiles.iter().find(|p| p.id == pid).cloned() else {
             return;
         };
-        let limits = Limits::for_environment(profile.environment, 30);
+        let limits = trace_limits(&profile);
         let production = profile.environment.is_production();
         let state = self.vm.trace_by_profile.entry(pid).or_default();
+        state.stop_trace_reads();
         let ctx = PlanContext {
             tables: &state.tables,
             relations: &state.relations,
@@ -376,12 +450,17 @@ impl StudioShell {
         let Some(profile) = self.vm.profiles.iter().find(|p| p.id == pid).cloned() else {
             return;
         };
-        let limits = Limits::for_environment(profile.environment, 30);
+        let limits = trace_limits(&profile);
         let production = profile.environment.is_production();
         let Some(state) = self.vm.trace_by_profile.get_mut(&pid) else {
             return;
         };
         let expected_trace_seq = state.trace_seq;
+        let planned_generation = state.generation;
+        let cancel = state
+            .trace_cancel
+            .get_or_insert_with(ReadCancel::new)
+            .clone();
         let Some(trace) = state.trace.as_mut() else {
             return;
         };
@@ -409,6 +488,14 @@ impl StudioShell {
                             "Connection is not active.",
                         )
                     })?;
+                    // Tables and relations were described under `planned_generation`; after
+                    // a reconnect the schema may differ, so the plan is not trusted.
+                    if conn.generation != planned_generation {
+                        return Err(ds_domain::AppError::new(
+                            ds_domain::ErrorCategory::Conflict,
+                            "The connection was reopened after this trace was planned. Search again to refresh the schema.",
+                        ));
+                    }
                     let opts = ExecuteOptions {
                         generation: conn.generation,
                         preview_row_cap: query.row_limit + 1,
@@ -425,6 +512,7 @@ impl StudioShell {
                             &query.sql,
                             &query.params,
                             opts,
+                            Some(&cancel),
                         )
                         .await?;
                     Ok::<_, ds_domain::AppError>(exec)
@@ -537,6 +625,7 @@ impl StudioShell {
             readonly: profile.readonly,
             captured_at: Utc::now(),
             probe: (!state.probe.is_empty()).then(|| state.probe.clone()),
+            lookup: state.coverage.clone(),
         };
         let md = evidence_markdown(&ctx, trace, &events);
         cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(md));
@@ -568,7 +657,7 @@ impl StudioShell {
         let pid = profile.id;
         let connected = self.vm.active_profile_ids.contains(&pid);
         let production = profile.environment.is_production();
-        let limits = Limits::for_environment(profile.environment, 30);
+        let limits = trace_limits(&profile);
         let state = self.trace_state(pid);
         let has_trace = state.and_then(|s| s.trace.as_ref()).is_some();
         let searching = matches!(state.map(|s| &s.phase), Some(TraceLookupPhase::Searching));
@@ -651,6 +740,7 @@ impl StudioShell {
                     .id("trace-back-matches")
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                         if let Some(s) = this.vm.trace_by_profile.get_mut(&pid) {
+                            s.stop_trace_reads();
                             s.trace_seq = s.trace_seq.wrapping_add(1);
                             s.trace = None;
                             s.selected_node = None;
@@ -840,6 +930,19 @@ impl StudioShell {
                     None,
                 ))
                 .into_any_element(),
+            TraceLookupPhase::Cancelled => div()
+                .size_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(state_banner(
+                    t,
+                    SemanticTone::Warning,
+                    "Search stopped",
+                    "The search was stopped before it finished, so it has no results. Search again to see matches.",
+                    None,
+                ))
+                .into_any_element(),
             TraceLookupPhase::Failed(err) => div()
                 .size_full()
                 .flex()
@@ -862,10 +965,20 @@ impl StudioShell {
                     .flex_col()
                     .gap(px(12.0));
 
+                let production = self
+                    .vm
+                    .profiles
+                    .iter()
+                    .find(|p| p.id == pid)
+                    .is_some_and(|p| p.environment.is_production());
                 let hit_rows: usize = state.matches.iter().map(|m| m.rows.len()).sum();
+                let coverage = state.coverage.clone().unwrap_or_default();
+                let gaps = coverage.gaps();
                 let summary = format!(
-                    "Searched {} column(s) for '{}' · {} matching row(s)",
-                    state.searched_columns, state.probe, hit_rows
+                    "{} for '{}' · {} matching row(s)",
+                    coverage.summary(),
+                    state.probe,
+                    hit_rows
                 );
                 list = list.child(
                     div()
@@ -874,12 +987,45 @@ impl StudioShell {
                         .child(summary),
                 );
 
-                if hit_rows == 0 && state.matches.iter().all(|m| m.error.is_none()) {
+                // Only a complete search may say nothing matched; a partial one says where
+                // the value may still be.
+                if !gaps.is_empty() {
+                    let (title, lead) = if hit_rows == 0 {
+                        (
+                            "No match in the columns searched",
+                            "The search was partial, so the value may still exist elsewhere: ",
+                        )
+                    } else {
+                        (
+                            "Partial search",
+                            "Other rows may hold the value: ",
+                        )
+                    };
+                    list = list.child(state_banner(
+                        t,
+                        SemanticTone::Warning,
+                        title,
+                        format!("{lead}{}.", gaps.join("; ")),
+                        None,
+                    ));
+                } else if hit_rows == 0 && coverage.candidate_columns == 0 {
+                    list = list.child(state_banner(
+                        t,
+                        SemanticTone::Neutral,
+                        "No column can hold this value",
+                        if production {
+                            "No indexed key or identifier column of a compatible type was found. Production searches only indexed columns."
+                        } else {
+                            "No key or identifier column of a compatible type was found."
+                        },
+                        None,
+                    ));
+                } else if hit_rows == 0 {
                     list = list.child(state_banner(
                         t,
                         SemanticTone::Neutral,
                         "No matching rows found",
-                        "Try another ID, email, or UUID, or check that the value exists in an indexed column.",
+                        "Every candidate column was searched. Try another ID, email, or UUID.",
                         None,
                     ));
                 }

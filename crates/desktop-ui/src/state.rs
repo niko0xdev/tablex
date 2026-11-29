@@ -760,6 +760,8 @@ pub enum TraceLookupPhase {
     Idle,
     Searching,
     Done,
+    /// Stopped before it finished (a new search, leaving Record trace, or a disconnect).
+    Cancelled,
     Failed(String),
 }
 
@@ -787,15 +789,39 @@ pub struct TraceState {
     pub tables: Vec<TableMeta>,
     pub relations: Vec<ds_investigate::Relation>,
     pub phase: TraceLookupPhase,
-    pub searched_columns: usize,
+    /// How much of the schema the last lookup covered; `None` until one finishes.
+    pub coverage: Option<ds_investigate::LookupCoverage>,
     pub matches: Vec<TraceLookupMatch>,
     pub lookup_log: Vec<ds_investigate::QueryLogEntry>,
     pub trace: Option<ds_investigate::Trace>,
     pub selected_node: Option<usize>,
     pub side_tab: TraceSideTab,
+    /// Connection generation `tables` and `relations` were described under. A trace planned
+    /// under an older generation is not followed after a reconnect.
     pub generation: u64,
     pub lookup_seq: u64,
     pub trace_seq: u64,
+    /// Stops the running lookup's reads.
+    pub lookup_cancel: Option<ds_engine::ReadCancel>,
+    /// Stops the current trace's relation reads.
+    pub trace_cancel: Option<ds_engine::ReadCancel>,
+}
+
+impl TraceState {
+    /// Stops every read this state started. Idempotent.
+    pub fn stop_reads(&mut self) {
+        if let Some(c) = self.lookup_cancel.take() {
+            c.cancel();
+        }
+        self.stop_trace_reads();
+    }
+
+    /// Stops the current trace's relation reads, as when the trace is replaced or closed.
+    pub fn stop_trace_reads(&mut self) {
+        if let Some(c) = self.trace_cancel.take() {
+            c.cancel();
+        }
+    }
 }
 
 #[cfg(test)]

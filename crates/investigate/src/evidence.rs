@@ -2,6 +2,7 @@
 //! tokens, keys) are always redacted, long values are cut, and binary values are shown only
 //! by size.
 
+use crate::lookup::LookupCoverage;
 use crate::timeline::TimelineEvent;
 use crate::trace::Trace;
 use chrono::{DateTime, Utc};
@@ -11,7 +12,7 @@ use ds_domain::TypedValue;
 pub const MAX_EVIDENCE_COLUMNS: usize = 40;
 /// Characters kept per value.
 pub const MAX_EVIDENCE_VALUE_CHARS: usize = 160;
-const REDACTED: &str = "[redacted]";
+pub(crate) const REDACTED: &str = "[redacted]";
 
 const SECRET_HINTS: &[&str] = &[
     "password",
@@ -45,6 +46,9 @@ pub struct EvidenceContext {
     pub captured_at: DateTime<Utc>,
     /// The value the developer searched for, when the trace started from a lookup.
     pub probe: Option<String>,
+    /// How much of the schema that lookup covered, so a partial search is never read as
+    /// a complete one.
+    pub lookup: Option<LookupCoverage>,
 }
 
 /// One table cell: pipes escaped and line breaks flattened so the table stays intact.
@@ -86,6 +90,18 @@ pub fn evidence_markdown(ctx: &EvidenceContext, trace: &Trace, events: &[Timelin
     ));
     if let Some(p) = &ctx.probe {
         md.push_str(&format!("- Searched for: `{}`\n", p.replace('`', "'")));
+    }
+    if let Some(cov) = &ctx.lookup {
+        md.push_str(&format!("- Lookup: {}\n", cov.summary()));
+        let gaps = cov.gaps();
+        if gaps.is_empty() {
+            md.push_str("- Lookup coverage: complete\n");
+        } else {
+            md.push_str("- Lookup coverage: partial, so other rows may hold the value\n");
+            for gap in gaps {
+                md.push_str(&format!("  - {gap}\n"));
+            }
+        }
     }
     md.push_str(&format!(
         "- Rows: {}; reads: {}\n",
@@ -236,6 +252,15 @@ mod tests {
             readonly: true,
             captured_at: Utc.with_ymd_and_hms(2026, 11, 29, 14, 5, 0).unwrap(),
             probe: Some("ana@example.com".into()),
+            lookup: Some(LookupCoverage {
+                tables_listed: 250,
+                tables_described: 200,
+                table_limit: 200,
+                tables_over_limit: 50,
+                candidate_columns: 132,
+                columns_searched: 40,
+                ..LookupCoverage::default()
+            }),
         };
         let md = evidence_markdown(&ev, &trace, &timeline(&trace));
         assert!(md.starts_with("# Record trace: public.customers · id 7\n"));
@@ -245,5 +270,8 @@ mod tests {
         assert!(!md.contains("argon2"));
         assert!(md.contains("| note | a\\|b c |"));
         assert!(md.contains("Lookup customers.email (1 row, 4 ms)"));
+        assert!(md.contains("- Lookup: Searched 40 of 132 candidate columns in 200 of 250 tables"));
+        assert!(md.contains("- Lookup coverage: partial, so other rows may hold the value"));
+        assert!(md.contains("  - 50 tables were not searched because of the 200-table limit"));
     }
 }

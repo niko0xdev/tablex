@@ -5,8 +5,9 @@
 //! expands them. Each read is bounded by [`Limits::edge_rows`]; a row already in the trace
 //! is reused rather than added again, so cycles end.
 
+use crate::evidence::{REDACTED, is_secret_column};
 use crate::relations::{Relation, columns_indexed};
-use crate::sql::{self, TypeFamily};
+use crate::sql::{self, Binds, TypeFamily};
 use crate::{Limits, TableKey, TraceQuery, find_table};
 use ds_db_core::qualify_table;
 use ds_domain::{EngineKind, TableMeta, TypedValue};
@@ -48,25 +49,24 @@ impl TraceRow {
             .and_then(|i| self.values.get(i))
     }
 
-    /// Identifies the row within its table: its key values, else every value.
+    /// Identifies the row within its table: its key values, else every value. The values
+    /// keep their type and are escaped (`Debug`), so composite keys such as `("a|b", "c")`
+    /// and `("a", "b|c")`, or NULL and the text `NULL`, never collide.
     pub fn identity(&self) -> String {
         let cols: Vec<&String> = if self.key_columns.is_empty() {
             self.columns.iter().collect()
         } else {
             self.key_columns.iter().collect()
         };
-        let parts: Vec<String> = cols
-            .iter()
-            .map(|c| {
-                self.value(c)
-                    .map(TypedValue::display_full)
-                    .unwrap_or_default()
-            })
-            .collect();
-        format!("{}|{}", self.table.display(), parts.join("|"))
+        let parts: Vec<Option<&TypedValue>> = cols.iter().map(|c| self.value(c)).collect();
+        format!(
+            "{:?}",
+            (&self.table.namespace, &self.table.name, cols, parts)
+        )
     }
 
-    /// `id 1042`, or the first column's value when the table has no key.
+    /// `id 1042`, or the first column's value when the table has no key. Values of
+    /// secret-like columns (a `token` primary key, say) are redacted as in the row tables.
     pub fn key_label(&self) -> String {
         let cols: Vec<&String> = if self.key_columns.is_empty() {
             self.columns.iter().take(1).collect()
@@ -75,12 +75,12 @@ impl TraceRow {
         };
         cols.iter()
             .map(|c| {
-                format!(
-                    "{c} {}",
-                    self.value(c)
-                        .map(|v| v.display_truncated(40))
-                        .unwrap_or_default()
-                )
+                let shown = match self.value(c) {
+                    Some(v) if is_secret_column(c) && !v.is_null() => REDACTED.to_string(),
+                    Some(v) => v.display_truncated(40),
+                    None => String::new(),
+                };
+                format!("{c} {shown}")
             })
             .collect::<Vec<_>>()
             .join(", ")
@@ -178,7 +178,7 @@ fn edge_query(
         ));
     }
 
-    let mut params = Vec::new();
+    let mut binds = Binds::default();
     let mut conds = Vec::new();
     for (from, to) in from_cols.iter().zip(target_cols) {
         let Some(value) = row.value(from) else {
@@ -194,7 +194,7 @@ fn edge_query(
         let family = column_family(ctx.tables, target, to)
             .or_else(|| column_family(ctx.tables, &row.table, from))
             .unwrap_or(TypeFamily::Other);
-        match sql::equals(ctx.engine, to, family, &text, !indexed, &mut params) {
+        match sql::equals(ctx.engine, to, family, &text, !indexed, &mut binds) {
             Ok(c) => conds.push(c),
             Err(e) => return EdgeOutcome::Skipped(e.message),
         }
@@ -209,7 +209,8 @@ fn edge_query(
             conds.join(" AND "),
             ctx.limits.edge_rows + 1
         ),
-        params,
+        params: binds.params,
+        param_columns: binds.columns,
         row_limit: ctx.limits.edge_rows,
     })
 }
@@ -619,5 +620,119 @@ mod tests {
     fn labels_use_the_key() {
         let tables = shop();
         assert_eq!(order_row(&tables).key_label(), "id 1042");
+    }
+
+    #[test]
+    fn secret_keys_are_redacted_in_labels_and_planned_sql() {
+        let mut sessions = crate::fixtures::table(
+            "sessions",
+            vec![
+                crate::fixtures::col("token", "text"),
+                crate::fixtures::col("customer_id", "bigint"),
+            ],
+            &["token"],
+        );
+        crate::fixtures::fk(&mut sessions, &["customer_id"], "customers", &["id"]);
+        let mut tables = shop();
+        tables.push(sessions);
+        let rels = relations(&tables);
+        let ctx = PlanContext {
+            tables: &tables,
+            relations: &rels,
+            engine: EngineKind::Postgres,
+            production: false,
+            limits: Limits::for_environment(Environment::Dev, 30),
+        };
+        let session = row(
+            &tables,
+            "sessions",
+            &[
+                ("token", TypedValue::Text("s3cr3t-session".into())),
+                ("customer_id", TypedValue::Int(7)),
+            ],
+        );
+        assert_eq!(session.key_label(), "token [redacted]");
+
+        // From the customer, the child edge to sessions binds no secret; a lookup by
+        // token does, and its displayed SQL hides the value.
+        let probe = crate::parse_probe("s3cr3t-session").unwrap();
+        let cand = crate::lookup_candidates(&tables, &probe, false, 40)
+            .candidates
+            .into_iter()
+            .find(|c| c.column == "token")
+            .unwrap();
+        let q = crate::lookup_query(EngineKind::Postgres, &tables, &cand, &probe, 20).unwrap();
+        assert!(!q.display_sql().contains("s3cr3t"));
+
+        assert!(q.display_sql().ends_with("-- $1 = [redacted]"));
+
+        let mut trace = Trace::new(session, &ctx);
+        trace.record(QueryLogEntry {
+            label: "Lookup sessions.token".into(),
+            sql: q.display_sql(),
+            rows: 1,
+            elapsed_ms: 1,
+            error: None,
+        });
+        let md = crate::evidence_markdown(
+            &crate::EvidenceContext {
+                connection: "Shop".into(),
+                engine: "PostgreSQL".into(),
+                environment: "Dev".into(),
+                readonly: true,
+                captured_at: chrono::Utc::now(),
+                probe: None,
+                lookup: None,
+            },
+            &trace,
+            &crate::timeline(&trace),
+        );
+        assert!(md.contains("sessions · token [redacted]"), "{md}");
+        assert!(!md.contains("s3cr3t"), "{md}");
+    }
+
+    #[test]
+    fn composite_identities_do_not_collide() {
+        let mut link = crate::fixtures::table(
+            "links",
+            vec![
+                crate::fixtures::col("a", "text"),
+                crate::fixtures::col("b", "text"),
+            ],
+            &["a", "b"],
+        );
+        link.namespace = "public".into();
+        let tables = vec![link];
+        let one = row(
+            &tables,
+            "links",
+            &[
+                ("a", TypedValue::Text("x|y".into())),
+                ("b", TypedValue::Text("z".into())),
+            ],
+        );
+        let two = row(
+            &tables,
+            "links",
+            &[
+                ("a", TypedValue::Text("x".into())),
+                ("b", TypedValue::Text("y|z".into())),
+            ],
+        );
+        assert_ne!(one.identity(), two.identity());
+        let null = row(
+            &tables,
+            "links",
+            &[("a", TypedValue::Null), ("b", TypedValue::Text("z".into()))],
+        );
+        let text_null = row(
+            &tables,
+            "links",
+            &[
+                ("a", TypedValue::Text("NULL".into())),
+                ("b", TypedValue::Text("z".into())),
+            ],
+        );
+        assert_ne!(null.identity(), text_null.identity());
     }
 }

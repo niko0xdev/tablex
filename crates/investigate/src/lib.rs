@@ -21,7 +21,8 @@ use ds_domain::{Environment, TableMeta, TypedValue};
 
 pub use evidence::{EvidenceContext, evidence_markdown, is_secret_column};
 pub use lookup::{
-    CandidateReason, LookupCandidate, ProbeValue, lookup_candidates, lookup_query, parse_probe,
+    CandidateReason, CandidateSearch, LookupCandidate, LookupCoverage, ProbeValue,
+    lookup_candidates, lookup_query, parse_probe,
 };
 pub use relations::{Relation, RelationOrigin, relations};
 pub use timeline::{TimelineEvent, timeline};
@@ -101,16 +102,28 @@ impl Limits {
 pub struct TraceQuery {
     pub sql: String,
     pub params: Vec<TypedValue>,
+    /// The column each parameter is compared with, so displays can redact secrets.
+    pub param_columns: Vec<String>,
     /// Rows the caller shows. The SQL asks for one more, so a full page means more exist.
     pub row_limit: usize,
 }
 
 impl TraceQuery {
-    /// The SQL followed by one comment line per parameter, for evidence and Activity.
+    /// The SQL followed by one comment line per parameter, for evidence and Activity. A
+    /// value bound for a secret-like column is redacted, as it is in the row tables.
     pub fn display_sql(&self) -> String {
         let mut out = self.sql.clone();
         for (i, p) in self.params.iter().enumerate() {
-            out.push_str(&format!("\n-- ${} = {}", i + 1, sql::literal_preview(p)));
+            let secret = self
+                .param_columns
+                .get(i)
+                .is_some_and(|c| is_secret_column(c));
+            let shown = if secret && !p.is_null() {
+                evidence::REDACTED.to_string()
+            } else {
+                sql::literal_preview(p)
+            };
+            out.push_str(&format!("\n-- ${} = {shown}", i + 1));
         }
         out
     }
@@ -259,8 +272,22 @@ mod tests {
         let q = TraceQuery {
             sql: "SELECT * FROM \"orders\" WHERE \"id\" = $1::text::bigint LIMIT 11".to_string(),
             params: vec![TypedValue::Text("42".to_string())],
+            param_columns: vec!["id".to_string()],
             row_limit: 10,
         };
         assert!(q.display_sql().ends_with("-- $1 = '42'"));
+    }
+
+    #[test]
+    fn display_sql_redacts_values_bound_for_secret_columns() {
+        let q = TraceQuery {
+            sql: "SELECT * FROM \"sessions\" WHERE \"token\" = $1::text LIMIT 11".to_string(),
+            params: vec![TypedValue::Text("s3cr3t-session".to_string())],
+            param_columns: vec!["token".to_string()],
+            row_limit: 10,
+        };
+        let shown = q.display_sql();
+        assert!(shown.ends_with("-- $1 = [redacted]"), "{shown}");
+        assert!(!shown.contains("s3cr3t"));
     }
 }

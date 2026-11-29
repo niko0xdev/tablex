@@ -118,6 +118,9 @@ impl StudioShell {
     }
 
     pub(super) fn disconnect_profile(&mut self, pid: Uuid, cx: &mut Context<Self>) {
+        if let Some(trace) = self.vm.trace_by_profile.get_mut(&pid) {
+            trace.stop_reads();
+        }
         let services = self.services.clone();
         let handle = self.tokio.clone();
         cx.spawn(async move |this, cx| {

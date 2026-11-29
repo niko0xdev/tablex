@@ -395,6 +395,10 @@ impl Render for StudioShell {
         if route == AppRoute::Ask {
             self.follow_thread();
         }
+        if route != AppRoute::Trace {
+            // Leaving Record trace stops its reads on the shared session.
+            self.stop_trace_reads();
+        }
         self.context_fits = window.viewport_size().width >= px(layout::CONTEXT_PANEL_MIN_WINDOW_PT);
         // The composer input is shared by the home composer and the follow-up pill.
         let placeholder = self.composer_placeholder();

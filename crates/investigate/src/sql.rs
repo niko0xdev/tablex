@@ -1,9 +1,11 @@
 //! Type families and dialect-aware equality conditions for planned reads.
 //!
 //! Values are always bound as parameters. On PostgreSQL the parameter is sent as text and
-//! cast on the parameter side (`"id" = $1::text::bigint`), so the column stays bare and its
-//! index stays usable whatever the exact integer width. MySQL and SQLite compare a bound
-//! integer or text against the column with their own conversion rules.
+//! cast on the parameter side to the column's own type (`"id" = $1::text::bigint`,
+//! `"code" = $1::text::bpchar`), so the column stays bare and its index stays usable. MySQL
+//! and SQLite compare a bound integer or text against the column with their own conversion
+//! rules; a SQLite column without a declared type has no conversion, so an integer-looking
+//! value is compared in both its integer and its text form.
 
 use ds_db_core::{placeholder, quote_ident};
 use ds_domain::{AppError, AppResult, EngineKind, ErrorCategory, TypedValue};
@@ -13,8 +15,19 @@ use ds_domain::{AppError, AppResult, EngineKind, ErrorCategory, TypedValue};
 pub(crate) enum TypeFamily {
     Integer,
     Uuid,
+    /// Variable-length text (`text`, `varchar`, `character varying`, …).
     Text,
+    /// Blank-padded `character(n)` / `char(n)`: PostgreSQL's `bpchar`, which an index on the
+    /// column only serves when the other side is `bpchar` too.
+    FixedChar,
     Other,
+}
+
+impl TypeFamily {
+    /// Text of either kind.
+    pub(crate) fn is_text(self) -> bool {
+        matches!(self, Self::Text | Self::FixedChar)
+    }
 }
 
 const INTEGER_TYPES: &[&str] = &[
@@ -53,6 +66,9 @@ const TEXT_TYPES: &[&str] = &[
     "string",
 ];
 
+/// Blank-padded types; `character varying` is checked for separately.
+const FIXED_CHAR_TYPES: &[&str] = &["character", "char", "bpchar", "nchar"];
+
 /// `bigint unsigned`, `int(11)`, `INTEGER`, `character varying(255)`, and `uuid` all map to
 /// their family; anything else (numeric, dates, JSON, binary) is `Other`.
 pub(crate) fn family(data_type: &str) -> TypeFamily {
@@ -61,7 +77,9 @@ pub(crate) fn family(data_type: &str) -> TypeFamily {
         .split(|c: char| c == '(' || c.is_whitespace())
         .find(|w| !w.is_empty())
         .unwrap_or("");
-    if INTEGER_TYPES.contains(&first) {
+    if FIXED_CHAR_TYPES.contains(&first) && !lower.contains("varying") {
+        TypeFamily::FixedChar
+    } else if INTEGER_TYPES.contains(&first) {
         TypeFamily::Integer
     } else if first == "uuid" {
         TypeFamily::Uuid
@@ -88,7 +106,24 @@ pub(crate) fn key_text(value: &TypedValue) -> Option<String> {
     }
 }
 
-/// Appends `column = <parameter>` for `value`, binding it into `params`.
+/// Bound parameters and, for each, the column it is compared with (so a display of the
+/// SQL can redact values bound for secret-like columns).
+#[derive(Debug, Default)]
+pub(crate) struct Binds {
+    pub params: Vec<TypedValue>,
+    pub columns: Vec<String>,
+}
+
+impl Binds {
+    /// Binds `value` for `column` and returns its placeholder.
+    fn push(&mut self, engine: EngineKind, column: &str, value: TypedValue) -> String {
+        self.params.push(value);
+        self.columns.push(column.to_string());
+        placeholder(engine, self.params.len())
+    }
+}
+
+/// Appends `column = <parameter>` for `value`, binding it into `binds`.
 ///
 /// `Err` when `value` cannot be compared with a column of this family (for example text
 /// against an integer column), or when the column type has no index-friendly comparison on
@@ -99,37 +134,67 @@ pub(crate) fn equals(
     family: TypeFamily,
     value: &str,
     allow_cast_column: bool,
-    params: &mut Vec<TypedValue>,
+    binds: &mut Binds,
 ) -> AppResult<String> {
     let qcol = quote_ident(engine, column)?;
-    if family == TypeFamily::Integer && value.parse::<i64>().is_err() {
+    let int = value.parse::<i64>().ok();
+    if family == TypeFamily::Integer && int.is_none() {
+        let Ok(unsigned) = value.parse::<u64>() else {
+            return Err(AppError::new(
+                ErrorCategory::Unsupported,
+                format!("'{value}' is not a whole number"),
+            ));
+        };
+        // Only MySQL and MariaDB have unsigned 64-bit columns (`bigint unsigned`).
+        if matches!(engine, EngineKind::Mysql | EngineKind::MariaDb) {
+            let ph = binds.push(engine, column, TypedValue::UInt(unsigned));
+            return Ok(format!("{qcol} = {ph}"));
+        }
         return Err(AppError::new(
             ErrorCategory::Unsupported,
-            format!("'{value}' is not a whole number"),
+            format!("'{value}' is larger than a 64-bit signed integer column can hold"),
         ));
     }
-    let ph = placeholder(engine, params.len() + 1);
+    let text = || TypedValue::Text(value.to_string());
     let cond = match engine {
-        EngineKind::Postgres => match family {
-            TypeFamily::Integer => format!("{qcol} = {ph}::text::bigint"),
-            TypeFamily::Uuid => format!("{qcol} = {ph}::text::uuid"),
-            TypeFamily::Text => format!("{qcol} = {ph}::text"),
-            TypeFamily::Other if allow_cast_column => format!("{qcol}::text = {ph}::text"),
-            TypeFamily::Other => {
-                return Err(AppError::new(
-                    ErrorCategory::Unsupported,
-                    "This column type cannot be matched through an index",
-                ));
+        EngineKind::Postgres => {
+            let cast = match family {
+                TypeFamily::Integer => "::text::bigint",
+                TypeFamily::Uuid => "::text::uuid",
+                TypeFamily::Text => "::text",
+                TypeFamily::FixedChar => "::text::bpchar",
+                TypeFamily::Other if allow_cast_column => {
+                    let ph = binds.push(engine, column, text());
+                    return Ok(format!("{qcol}::text = {ph}::text"));
+                }
+                TypeFamily::Other => {
+                    return Err(AppError::new(
+                        ErrorCategory::Unsupported,
+                        "This column type cannot be matched through an index",
+                    ));
+                }
+            };
+            let ph = binds.push(engine, column, text());
+            format!("{qcol} = {ph}{cast}")
+        }
+        EngineKind::Mysql | EngineKind::MariaDb | EngineKind::Sqlite => match (family, int) {
+            (TypeFamily::Integer, Some(i)) => {
+                let ph = binds.push(engine, column, TypedValue::Int(i));
+                format!("{qcol} = {ph}")
+            }
+            // No declared type means no conversion on SQLite: 7 and '7' are different
+            // values, and either may be stored. `IN` keeps the predicate index-friendly.
+            (TypeFamily::Other, Some(i)) if engine == EngineKind::Sqlite => {
+                let as_int = binds.push(engine, column, TypedValue::Int(i));
+                let as_text = binds.push(engine, column, text());
+                format!("{qcol} IN ({as_int}, {as_text})")
+            }
+            _ => {
+                let ph = binds.push(engine, column, text());
+                format!("{qcol} = {ph}")
             }
         },
-        EngineKind::Mysql | EngineKind::MariaDb | EngineKind::Sqlite => format!("{qcol} = {ph}"),
     };
-    let bound = match (engine, family) {
-        (EngineKind::Postgres, _) => TypedValue::Text(value.to_string()),
-        (_, TypeFamily::Integer) => TypedValue::Int(value.parse().unwrap_or_default()),
-        _ => TypedValue::Text(value.to_string()),
-    };
-    params.push(bound);
     Ok(cond)
 }
 
@@ -156,6 +221,12 @@ mod tests {
         assert_eq!(family("character varying(255)"), TypeFamily::Text);
         assert_eq!(family("varchar(36)"), TypeFamily::Text);
         assert_eq!(family("uuid"), TypeFamily::Uuid);
+        assert_eq!(family("character"), TypeFamily::FixedChar);
+        assert_eq!(family("character(12)"), TypeFamily::FixedChar);
+        assert_eq!(family("bpchar"), TypeFamily::FixedChar);
+        assert_eq!(family("char(36)"), TypeFamily::FixedChar);
+        assert_eq!(family("character varying"), TypeFamily::Text);
+        assert_eq!(family(""), TypeFamily::Other);
         assert_eq!(family("interval"), TypeFamily::Other);
         assert_eq!(family("point"), TypeFamily::Other);
         assert_eq!(family("numeric(10,2)"), TypeFamily::Other);
@@ -163,7 +234,7 @@ mod tests {
 
     #[test]
     fn postgres_casts_the_parameter_not_the_column() {
-        let mut params = Vec::new();
+        let mut params = Binds::default();
         let c = equals(
             EngineKind::Postgres,
             "id",
@@ -174,7 +245,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(c, "\"id\" = $1::text::bigint");
-        assert_eq!(params, vec![TypedValue::Text("42".to_string())]);
+        assert_eq!(params.params, vec![TypedValue::Text("42".to_string())]);
         let c = equals(
             EngineKind::Postgres,
             "ref",
@@ -189,7 +260,7 @@ mod tests {
 
     #[test]
     fn mysql_and_sqlite_bind_integers_as_integers() {
-        let mut params = Vec::new();
+        let mut params = Binds::default();
         let c = equals(
             EngineKind::Mysql,
             "id",
@@ -200,12 +271,12 @@ mod tests {
         )
         .unwrap();
         assert_eq!(c, "`id` = ?");
-        assert_eq!(params, vec![TypedValue::Int(7)]);
+        assert_eq!(params.params, vec![TypedValue::Int(7)]);
     }
 
     #[test]
     fn text_never_matches_an_integer_column() {
-        let mut params = Vec::new();
+        let mut params = Binds::default();
         assert!(
             equals(
                 EngineKind::Sqlite,
@@ -217,12 +288,12 @@ mod tests {
             )
             .is_err()
         );
-        assert!(params.is_empty());
+        assert!(params.params.is_empty());
     }
 
     #[test]
     fn other_types_need_a_cast_column_on_postgres() {
-        let mut params = Vec::new();
+        let mut params = Binds::default();
         assert!(
             equals(
                 EngineKind::Postgres,
@@ -246,6 +317,92 @@ mod tests {
             .unwrap(),
             "\"amount\"::text = $1::text"
         );
+    }
+
+    #[test]
+    fn fixed_char_keys_stay_sargable_on_postgres() {
+        let mut binds = Binds::default();
+        let c = equals(
+            EngineKind::Postgres,
+            "code",
+            family("character"),
+            "AB12",
+            false,
+            &mut binds,
+        )
+        .unwrap();
+        // The parameter, never the column, is cast: the bpchar index serves `bpchar = bpchar`.
+        assert_eq!(c, "\"code\" = $1::text::bpchar");
+        assert_eq!(binds.params, vec![TypedValue::Text("AB12".to_string())]);
+        assert_eq!(binds.columns, vec!["code".to_string()]);
+    }
+
+    #[test]
+    fn untyped_sqlite_columns_compare_both_forms_of_an_integer() {
+        let mut binds = Binds::default();
+        let c = equals(
+            EngineKind::Sqlite,
+            "customer_id",
+            family(""),
+            "7",
+            false,
+            &mut binds,
+        )
+        .unwrap();
+        assert_eq!(c, "\"customer_id\" IN (?, ?)");
+        assert_eq!(
+            binds.params,
+            vec![TypedValue::Int(7), TypedValue::Text("7".to_string())]
+        );
+        let mut binds = Binds::default();
+        let c = equals(
+            EngineKind::Sqlite,
+            "ref",
+            family(""),
+            "A-7",
+            false,
+            &mut binds,
+        )
+        .unwrap();
+        assert_eq!(c, "\"ref\" = ?");
+        assert_eq!(binds.params, vec![TypedValue::Text("A-7".to_string())]);
+    }
+
+    #[test]
+    fn unsigned_bigints_above_i64_bind_on_mysql_with_honest_reasons_elsewhere() {
+        let big = "18446744073709551615";
+        let mut binds = Binds::default();
+        let c = equals(
+            EngineKind::Mysql,
+            "id",
+            family("bigint unsigned"),
+            big,
+            false,
+            &mut binds,
+        )
+        .unwrap();
+        assert_eq!(c, "`id` = ?");
+        assert_eq!(binds.params, vec![TypedValue::UInt(u64::MAX)]);
+        let err = equals(
+            EngineKind::Postgres,
+            "id",
+            TypeFamily::Integer,
+            big,
+            false,
+            &mut Binds::default(),
+        )
+        .unwrap_err();
+        assert!(err.message.contains("larger than"), "{}", err.message);
+        let err = equals(
+            EngineKind::Mysql,
+            "id",
+            TypeFamily::Integer,
+            "12x",
+            false,
+            &mut Binds::default(),
+        )
+        .unwrap_err();
+        assert!(err.message.contains("not a whole number"));
     }
 
     #[test]
