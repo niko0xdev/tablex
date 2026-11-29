@@ -1,4 +1,4 @@
-# Database Studio — Milestone & Acceptance Ledger
+# TableX — Milestone & Acceptance Ledger
 
 Verified on **2026-11-27** on Apple Silicon (`arm64`, Apple M1 Pro, 16 GiB RAM, macOS 26.5.1, `rustc 1.100.0`).
 
@@ -30,11 +30,11 @@ Verified on **2026-11-27** on Apple Silicon (`arm64`, Apple M1 Pro, 16 GiB RAM, 
    - `ds-local-storage`: 1 passed (profiles, history, drafts, settings, SSH known_hosts roundtrip)
    - `ds-transport`: 2 passed (strict `rustls` VerifyFull config, missing custom CA fail-closed)
 4. **Release Packaging & Bundle Audit**: `./packaging/macos/build_dmg.sh` → **PASS**
-   - Uncompressed `dist/Database Studio.app`: **34 MB** (ADR-012 note: +4 MB above initial 30 MB goal due to GPUI + bundled SQLite + Tree-sitter SQL + rustls; avoiding monolithic cloud SDKs prevented >40 MB bloat)
+   - Uncompressed `dist/TableX.app`: **34 MB** (ADR-012 note: +4 MB above initial 30 MB goal due to GPUI + bundled SQLite + Tree-sitter SQL + rustls; avoiding monolithic cloud SDKs prevented >40 MB bloat)
    - Compressed `dist/Database-Studio-arm64.dmg`: **11 MB** (`SHA-256: 7bdfe1cbc6b61e0bc3df9b06b7844cd7ee16b8a9ef8bbacfea5fba4c641f117c`)
-   - Verified `dist/Database Studio.app/Contents/MacOS/design-gallery` does **not** exist.
-5. **Release Binary Self-Check**: `"dist/Database Studio.app/Contents/MacOS/database-studio" --self-check` → **PASS**
-   - State DB created at `~/Library/Application Support/dev.databasestudio.app/state.sqlite3` (`0600`)
+   - Verified `dist/TableX.app/Contents/MacOS/design-gallery` does **not** exist.
+5. **Release Binary Self-Check**: `"dist/TableX.app/Contents/MacOS/tablex" --self-check` → **PASS**
+   - State DB created at `~/Library/Application Support/dev.tablex.app/state.sqlite3` (`0600`)
    - Detected helpers: `ssh` (OpenSSH 10.2p1), `aws` (2.34.29), `session-manager-plugin` (1.2.814.0), `gcloud` (575.0.0), `az` (2.81.0); honestly reported `cloud-sql-proxy` and `kubectl` missing.
 
 ## AI-first Redesign on Astryx Neutral (28/11/2026)
@@ -44,7 +44,7 @@ Branch `feat/ai-first-astryx-ui`. Scope: ADR-014 (local agent CLI integration) a
 | Area | Status | Evidence |
 |---|---|---|
 | `ds-agent` crate (detection, schema-only prompts, sandboxed non-interactive runs, plan parsing, read/write classification, Plan/Act/production policy) | Done | 38 unit and process tests (67-case SQL classification table, stub agents for stdin/argument/output-file runs, timeout, cleared environment, `0700` sandbox) |
-| Live agent → engine flow on real SQLite | Done for Claude Code, Codex CLI, OpenCode; Gemini CLI not signed in on this host | `cargo test -p ds-engine --test live_agent_e2e -- --ignored --nocapture` (and `DS_LIVE_AGENT=codex|opencode|gemini`): each agent planned from the schema only (the prompt is asserted to contain no row values), Database Studio executed the approved read, and the results matched the seeded data (London 300, Manchester 150, Bristol 40; the refunded order excluded). Gemini CLI 0.41.2 exited 41 with "Please set an Auth method", which the app surfaces as a sign-in remediation rather than a fabricated answer. |
+| Live agent → engine flow on real SQLite | Done for Claude Code, Codex CLI, OpenCode; Gemini CLI not signed in on this host | `cargo test -p ds-engine --test live_agent_e2e -- --ignored --nocapture` (and `DS_LIVE_AGENT=codex|opencode|gemini`): each agent planned from the schema only (the prompt is asserted to contain no row values), TableX executed the approved read, and the results matched the seeded data (London 300, Manchester 150, Bristol 40; the refunded order excluded). Gemini CLI 0.41.2 exited 41 with "Please set an Auth method", which the app surfaces as a sign-in remediation rather than a fabricated answer. |
 | Astryx Neutral tokens, Light and Dark | Done | `ds-design-system` contrast tests cover every text pair and the SQL syntax palette in both modes; they caught dark muted text at 4.46:1 on popovers, fixed to `#9A9A9A` |
 | AI-first shell: Ask home, threads, plan step cards, Review change dialog, `⌘K` search-or-ask, sidebar, toasts | Done | Offscreen renders below; `ds-desktop-ui` unit tests for agent resolution, thread review/busy state, thread titles, connection-string parsing, and diagnostics question privacy |
 | Data & SQL canvases, Connections, connection dialog, connection check, Activity, Settings › AI & agents | Done | Offscreen renders below |
@@ -56,7 +56,7 @@ Commands and results on this host (Apple Silicon, macOS, `rustc 1.100.0`):
 2. `cargo clippy --workspace --all-targets -- -D warnings` → **PASS**; `cargo clippy -p ds-desktop-ui --features preview --all-targets -- -D warnings` → **PASS**
 3. `cargo test --workspace` → **PASS** (88 passed, 0 failed, 2 ignored live tests)
 4. Live agent flow → **PASS** for Claude Code 2.1.296, Codex CLI 0.167.0, OpenCode 2.4.1 (see table)
-5. `cargo build --release -p database-studio` → **PASS**; stripped binary **36 MB** (the bundle budget in ADR-012 should be re-measured with `packaging/macos/build_dmg.sh`); `database-studio --self-check` → **PASS**
+5. `cargo build --release -p tablex` → **PASS**; stripped binary **36 MB** (the bundle budget in ADR-012 should be re-measured with `packaging/macos/build_dmg.sh`); `tablex --self-check` → **PASS**
 
 Known limitations and follow-ups:
 
@@ -119,7 +119,7 @@ Gates on 29/11/2026: `cargo fmt --all -- --check` → PASS; `cargo clippy --work
 |---|---|---|
 | Claude Code | Adds `--strict-mcp-config` and `CLAUDE_CODE_SAFE_MODE=1`: no MCP servers, and no `CLAUDE.md` memory, skills, plugins, or hooks from the user's setup. | `ds-agent` unit and `hardening` tests; live: the user-memory question answered "NO" (it named the user's reply language before) |
 | Codex CLI | Adds `--ignore-user-config`, `--ignore-rules`, `-c features.<name>=false` for shell, exec, code mode, apps, plugins, hooks, browser, computer use, image tools, goals, tool suggestions, and sub-agents, web search off, no project docs, and no skills list. | `ds-agent` unit and `hardening` tests; live: the tool list fell from hundreds (GitHub, deployment, Node REPL) to Codex's built-in wrapper and collaboration functions |
-| OpenCode | Runs `--standalone` with a `database-studio` agent from `OPENCODE_CONFIG_CONTENT` that denies every action, and skips project config and Claude Code files. | `ds-agent` unit, `process`, and `hardening` tests; live: tools fell from `read, write, edit, shell, execute` and more to `skill`, whose calls are refused |
+| OpenCode | Runs `--standalone` with a `tablex` agent from `OPENCODE_CONFIG_CONTENT` that denies every action, and skips project config and Claude Code files. | `ds-agent` unit, `process`, and `hardening` tests; live: tools fell from `read, write, edit, shell, execute` and more to `skill`, whose calls are refused |
 | Gemini CLI | Adds `--skip-trust` (plan mode was silently dropped in the untrusted sandbox), `-e none`, and a deny-all policy at the admin tier, written fresh into the sandbox (`0600`) before each run. | `ds-agent` unit and `hardening` tests (policy on disk, planted link replaced, paths outside the sandbox refused); live: no override message and the policy is parsed (Gemini CLI not signed in, so no model run) |
 | Docs | `docs/agent-launch-hardening.md` (launches, measurements, residual risks); ADR-014 amended. | Docs review |
 
@@ -183,3 +183,21 @@ Not verified here: the PostgreSQL ordering guarantee against a live server (no `
 - **AC04 / AC05 / AC06 live cloud tests**: Require dedicated least-privilege AWS, GCP, and Azure test environments (no production credentials were used or fabricated).
 - **AC12 interactive macOS GUI QA**: Manual VoiceOver traversal, Vietnamese/CJK IME composition, and visual screenshot baseline approval on macOS desktop.
 - **AC13 Developer ID signing & Apple notarization**: Scripted in `packaging/macos/build_dmg.sh`; requires setting `DEVELOPER_ID_APP` and `NOTARY_KEYCHAIN_PROFILE` in release CI.
+
+## TableX rename (29/11/2026)
+
+The app is renamed from Database Studio to TableX for 0.1.1: app and menu names, `TableX.app` with the `tablex` binary and crate, bundle identifier `dev.tablex.app`, Keychain service `dev.tablex.app`, the OpenCode agent `tablex`, the Gemini CLI policy file `tablex-deny-all.toml`, the Postgres `application_name`, and the DMG `TableX-<version>-arm64.dmg`. Internal `ds-*` crate names are unchanged.
+
+| Area | What changed | Evidence |
+|---|---|---|
+| App data | Import a consistent snapshot of the legacy SQLite database, then publish the completed snapshot in the new directory. The old database stays in place. | `cargo test --locked -p ds-local-storage -p ds-credential-store` passed, including a snapshot with an open legacy WAL connection and a second launch. |
+| Keychain | Create the new item only if absent. If a concurrent save wins, use the current item. A failed copy leaves the legacy item available. | Same command passed, including a regression test for a save during migration. |
+| Logs | New logs go to `~/Library/Logs/dev.tablex.app`; the old `dev.databasestudio.app` log folder is left in place. | Docs |
+
+Release candidate verification on 29/11/2026, macOS ARM64:
+
+- `cargo fmt --all -- --check` and `cargo clippy --workspace --all-targets -- -D warnings` passed.
+- `cargo test --workspace --locked` passed with 245 tests, no failures, and four ignored. `cargo test --locked -p ds-credential-store live_keychain -- --ignored` passed against the macOS Keychain with disposable items.
+- `./packaging/macos/build_dmg.sh` produced the ARM64 DMG. The mounted bundle passed `codesign --verify --deep --strict` and contained the Applications shortcut and no design gallery. Its SHA-256 checksum and `hdiutil verify` passed.
+- A fixture written into the state database created by the published 0.1.0 binary was visible to the mounted 0.1.1 binary via `--self-check`. The import preserved the legacy database with an open WAL connection. A second launch preserved the imported profile, and SQLite reported the new database passed `PRAGMA integrity_check`.
+- GitHub Actions could not start the macOS job because of the account's payment or spending limit. The results above were obtained locally.

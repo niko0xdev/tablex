@@ -1,4 +1,4 @@
-//! Typed UI view-model state for Database Studio workspace, tabs, wizard, cloud accounts, and dialogs.
+//! Typed UI view-model state for TableX workspace, tabs, wizard, cloud accounts, and dialogs.
 
 use ds_agent::{AgentCancel, AgentPlan, DetectedAgent, EditorFix, StepPolicy};
 use ds_domain::{AgentKind, AgentMode};
@@ -663,7 +663,7 @@ impl WriteOutcome {
                 "Nothing was written: the transaction was rolled back. Writes are never retried automatically.".to_string()
             }
             Self::RollbackFailed { rollback_error, .. } => format!(
-                "Rolling back also failed ({rollback_error}), so Database Studio cannot tell what was kept. Reconnect and check {target} before trying again."
+                "Rolling back also failed ({rollback_error}), so TableX cannot tell what was kept. Reconnect and check {target} before trying again."
             ),
             Self::FailedWithoutTransaction { reason, .. } => format!(
                 "It did not run inside a transaction ({reason}), so check {target} for partial changes before trying again."
@@ -672,7 +672,7 @@ impl WriteOutcome {
                 "The database rejected the commit. Check {target} before trying again; writes are never retried automatically."
             ),
             Self::CommitUnknown { .. } => format!(
-                "The connection dropped while committing, so Database Studio cannot tell whether the change was saved. Reconnect and check {target} before trying again."
+                "The connection dropped while committing, so TableX cannot tell whether the change was saved. Reconnect and check {target} before trying again."
             ),
             Self::NotStarted { .. } => "Nothing ran on the database.".to_string(),
         }

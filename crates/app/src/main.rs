@@ -1,4 +1,4 @@
-//! Database Studio — Production macOS ARM64 composition root.
+//! TableX — Production macOS ARM64 composition root.
 
 use ds_desktop_ui::launch_desktop_app;
 use ds_diagnostics::{DEFAULT_BUNDLE_ID, init_logging};
@@ -10,7 +10,7 @@ fn main() {
     let args: Vec<String> = std::env::args().collect();
 
     if args.iter().any(|a| a == "--version" || a == "-V") {
-        println!("Database Studio {}", env!("CARGO_PKG_VERSION"));
+        println!("TableX {}", env!("CARGO_PKG_VERSION"));
         return;
     }
 
@@ -29,8 +29,8 @@ fn main() {
         .build()
         .expect("Failed to create Tokio runtime");
 
-    let services = AppServices::bootstrap_production()
-        .expect("Failed to initialize Database Studio local services");
+    let services =
+        AppServices::bootstrap_production().expect("Failed to initialize TableX local services");
 
     if args.iter().any(|a| a == "--self-check") {
         run_self_check(&rt, &services);
@@ -48,7 +48,7 @@ fn main() {
 }
 
 fn run_self_check(rt: &tokio::runtime::Runtime, services: &Arc<AppServices>) {
-    println!("Database Studio {} — Self-Check", env!("CARGO_PKG_VERSION"));
+    println!("TableX {} — Self-Check", env!("CARGO_PKG_VERSION"));
     println!("State DB: {}", services.repo.path().display());
 
     let profiles = services.repo.list_profiles().unwrap_or_default();

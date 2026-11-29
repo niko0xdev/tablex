@@ -1,6 +1,6 @@
 # Aurora typefaces
 
-Database Studio embeds the two Aurora typefaces so the interface looks the same on every Mac,
+TableX embeds the two Aurora typefaces so the interface looks the same on every Mac,
 whatever is installed locally.
 
 | Family | Files | Source | Licence |

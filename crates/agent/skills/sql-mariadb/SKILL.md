@@ -1,6 +1,6 @@
 ---
 name: sql-mariadb
-description: MariaDB dialect rules for Database Studio plans and fixes, including where MariaDB differs from MySQL 8. Use when the connection engine is MariaDB.
+description: MariaDB dialect rules for TableX plans and fixes, including where MariaDB differs from MySQL 8. Use when the connection engine is MariaDB.
 license: MIT
 metadata:
   tablex-tasks: plan fix editor-fix

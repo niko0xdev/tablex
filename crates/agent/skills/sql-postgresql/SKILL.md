@@ -1,6 +1,6 @@
 ---
 name: sql-postgresql
-description: PostgreSQL dialect rules for Database Studio plans and fixes. Use when the connection engine is PostgreSQL.
+description: PostgreSQL dialect rules for TableX plans and fixes. Use when the connection engine is PostgreSQL.
 license: MIT
 metadata:
   tablex-tasks: plan fix editor-fix

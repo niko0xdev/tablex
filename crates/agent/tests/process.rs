@@ -139,7 +139,7 @@ async fn opencode_prompt_is_an_argument_and_ansi_is_stripped() {
     let bin = TempDir::new().unwrap();
     let sandbox = TempDir::new().unwrap();
     let body = "[ \"$1\" = run ] && [ \"$2\" = --standalone ] && [ \"$3\" = --archived ] || exit 7\n\
-                [ \"$4\" = --agent ] && [ \"$5\" = database-studio ] || exit 9\n\
+                [ \"$4\" = --agent ] && [ \"$5\" = tablex ] || exit 9\n\
                 case \"$OPENCODE_CONFIG_CONTENT\" in *'\"effect\":\"deny\"'*) ;; *) exit 10;; esac\n\
                 case \"$6\" in '<skills>'*'<skill name=\"result-summary-privacy\">'*'the question'*) ;; *) exit 8;; esac\n\
                 printf '\\033[32m{\"answer\":\"Done\",\"follow_ups\":[]}\\033[0m\\n'";

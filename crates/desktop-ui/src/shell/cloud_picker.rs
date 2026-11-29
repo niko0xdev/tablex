@@ -743,7 +743,7 @@ impl StudioShell {
                                     .text_size(px(type_scale::CODE))
                                     .text_color(t.text_secondary)
                                     .child(format!(
-                                        "{} ended, so resources cannot be listed. Database Studio never sees the token.",
+                                        "{} ended, so resources cannot be listed. TableX never sees the token.",
                                         expired_subject(acc)
                                     )),
                             )

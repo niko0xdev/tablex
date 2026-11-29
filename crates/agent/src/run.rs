@@ -32,7 +32,7 @@ pub const STDERR_TAIL_BYTES: usize = 4 * 1024;
 pub const SANDBOX_DIR_NAME: &str = "agent-sandbox";
 /// Bundle identifier used for the app support directory; must match
 /// `ds_local_storage::DEFAULT_BUNDLE_ID` (asserted in tests).
-pub const APP_BUNDLE_ID: &str = "dev.databasestudio.app";
+pub const APP_BUNDLE_ID: &str = "dev.tablex.app";
 
 const CODEX_OUTPUT_FILE: &str = "codex-last-message.txt";
 const GEMINI_INSTRUCTION: &str =
@@ -64,17 +64,17 @@ const CODEX_DISABLED_FEATURES: &[&str] = &[
 ];
 
 /// Name of the OpenCode agent defined by [`OPENCODE_CONFIG`].
-pub const OPENCODE_AGENT: &str = "database-studio";
+pub const OPENCODE_AGENT: &str = "tablex";
 /// Inline OpenCode configuration (`OPENCODE_CONFIG_CONTENT`): a primary agent whose rules deny
 /// every action. OpenCode appends these after its defaults and the last matching rule wins, so
 /// tools are hidden from the model and every call is refused.
-const OPENCODE_CONFIG: &str = r#"{"agents":{"database-studio":{"mode":"primary","description":"Database Studio SQL planner with no tools","permissions":[{"action":"*","resource":"*","effect":"deny"},{"action":"skill","resource":"*","effect":"deny"}]}}}"#;
+const OPENCODE_CONFIG: &str = r#"{"agents":{"tablex":{"mode":"primary","description":"TableX SQL planner with no tools","permissions":[{"action":"*","resource":"*","effect":"deny"},{"action":"skill","resource":"*","effect":"deny"}]}}}"#;
 
 /// File name of the Gemini CLI deny-all policy written into the sandbox before each launch.
-pub const GEMINI_POLICY_FILE: &str = "database-studio-deny-all.toml";
+pub const GEMINI_POLICY_FILE: &str = "tablex-deny-all.toml";
 /// Gemini CLI policy loaded at the admin tier, so no user, workspace, or extension rule can
 /// re-allow a tool. Plan mode alone still allows read-only tools such as web fetch.
-pub const GEMINI_DENY_ALL_POLICY: &str = "# Written by Database Studio before each agent run.\n\
+pub const GEMINI_DENY_ALL_POLICY: &str = "# Written by TableX before each agent run.\n\
 # Agents plan SQL from the schema and the question only, so every tool is denied.\n\
 [[rule]]\n\
 toolName = \"*\"\n\
@@ -487,7 +487,7 @@ pub fn invocation_with_skills(
     }
 }
 
-/// `~/Library/Application Support/dev.databasestudio.app/agent-sandbox` on macOS, following the
+/// `~/Library/Application Support/dev.tablex.app/agent-sandbox` on macOS, following the
 /// app support convention of `ds_local_storage::default_state_path`.
 pub fn default_sandbox_dir() -> PathBuf {
     default_sandbox_dir_for(APP_BUNDLE_ID)
@@ -1045,7 +1045,7 @@ mod tests {
                 "--approval-mode",
                 "plan",
                 "--admin-policy",
-                "/tmp/sbx/database-studio-deny-all.toml",
+                "/tmp/sbx/tablex-deny-all.toml",
                 "-e",
                 "none",
                 "-o",
@@ -1058,7 +1058,7 @@ mod tests {
         assert_eq!(
             gm.support_files,
             [(
-                PathBuf::from("/tmp/sbx/database-studio-deny-all.toml"),
+                PathBuf::from("/tmp/sbx/tablex-deny-all.toml"),
                 GEMINI_DENY_ALL_POLICY
             )]
         );

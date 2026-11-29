@@ -69,7 +69,7 @@ fn provider_monogram(p: CloudProvider) -> &'static str {
 fn account_field_labels(p: CloudProvider) -> [(&'static str, &'static str); 4] {
     match p {
         CloudProvider::Aws => [
-            ("Label", "How this account appears in Database Studio."),
+            ("Label", "How this account appears in TableX."),
             (
                 "AWS profile",
                 "A profile from ~/.aws/config, such as default or an SSO profile.",
@@ -78,7 +78,7 @@ fn account_field_labels(p: CloudProvider) -> [(&'static str, &'static str); 4] {
             ("Region", "For example eu-west-2."),
         ],
         CloudProvider::Gcp => [
-            ("Label", "How this account appears in Database Studio."),
+            ("Label", "How this account appears in TableX."),
             ("gcloud account", "The account listed by gcloud auth list."),
             (
                 "Project ID",
@@ -87,7 +87,7 @@ fn account_field_labels(p: CloudProvider) -> [(&'static str, &'static str); 4] {
             ("Region", "Optional."),
         ],
         CloudProvider::Azure => [
-            ("Label", "How this account appears in Database Studio."),
+            ("Label", "How this account appears in TableX."),
             ("Azure account", "The account you signed in with az login."),
             ("Tenant ID", "The Microsoft Entra tenant."),
             (

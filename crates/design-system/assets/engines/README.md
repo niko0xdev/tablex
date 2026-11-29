@@ -7,5 +7,5 @@ unreadable at 14–36 pt. They are drawn as single-colour
 masks and tinted with each engine's brand colour by `ds_design_system::engine`.
 
 The names and marks are trademarks of their owners (PostgreSQL Global Development Group,
-Oracle, MariaDB Foundation, and the SQLite developers). Database Studio uses them only to
+Oracle, MariaDB Foundation, and the SQLite developers). TableX uses them only to
 identify which engine a connection uses.

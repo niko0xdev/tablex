@@ -1,6 +1,6 @@
 ---
 name: sql-sqlite
-description: SQLite dialect rules for Database Studio plans and fixes. Use when the connection engine is SQLite.
+description: SQLite dialect rules for TableX plans and fixes. Use when the connection engine is SQLite.
 license: MIT
 metadata:
   tablex-tasks: plan fix editor-fix

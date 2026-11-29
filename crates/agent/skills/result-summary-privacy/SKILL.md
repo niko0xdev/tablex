@@ -1,6 +1,6 @@
 ---
 name: result-summary-privacy
-description: Summarise approved query results for the user without repeating personal or sensitive values. Use for Database Studio summary requests, which only happen when the user opted in to sharing a limited sample of rows.
+description: Summarise approved query results for the user without repeating personal or sensitive values. Use for TableX summary requests, which only happen when the user opted in to sharing a limited sample of rows.
 license: MIT
 metadata:
   tablex-tasks: summary

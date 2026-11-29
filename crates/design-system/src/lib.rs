@@ -1,4 +1,4 @@
-//! Aurora design system for Database Studio: warm paper neutrals, a violet accent, pill
+//! Aurora design system for TableX: warm paper neutrals, a violet accent, pill
 //! controls, floating surfaces, and the Plus Jakarta Sans and IBM Plex Mono typefaces.
 //!
 //! Type names keep their historical `Astryx` prefix so feature code reads stable semantic

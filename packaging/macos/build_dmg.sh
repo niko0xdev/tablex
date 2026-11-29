@@ -1,33 +1,33 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Builds Database Studio.app (ARM64 release) and optionally signs, notarises, and creates a DMG.
+# Builds TableX.app (ARM64 release) and optionally signs, notarises, and creates a DMG.
 # Governance rule: `design-gallery` and test fixtures are NEVER included in the `.app` bundle.
 
 ROOT_DIR="$(cd "$(dirname "$0")/../.." && pwd)"
 DIST_DIR="$ROOT_DIR/dist"
 TARGET_DIR="${CARGO_TARGET_DIR:-$ROOT_DIR/target}"
-APP_NAME="Database Studio.app"
+APP_NAME="TableX.app"
 APP_BUNDLE="$DIST_DIR/$APP_NAME"
 INFO_PLIST="$ROOT_DIR/packaging/macos/Info.plist"
 
 # The DMG name carries the version from Info.plist, which must match the crate version.
 VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$INFO_PLIST")"
-CRATE_VERSION="$(cargo pkgid --package database-studio)"
+CRATE_VERSION="$(cargo pkgid --package tablex)"
 CRATE_VERSION="${CRATE_VERSION##*[@#]}"
 if [[ "$VERSION" != "$CRATE_VERSION" ]]; then
   echo "ERROR: Info.plist version $VERSION does not match crate version $CRATE_VERSION" >&2
   exit 1
 fi
 
-DMG_NAME="Database-Studio-$VERSION-arm64.dmg"
+DMG_NAME="TableX-$VERSION-arm64.dmg"
 DMG_PATH="$DIST_DIR/$DMG_NAME"
 STAGING_DIR="$DIST_DIR/dmg-staging"
 
-echo "==> Building locked release binary $VERSION (database-studio only; excluding design-gallery)..."
-cargo build --release --locked --package database-studio --bin database-studio --target aarch64-apple-darwin
+echo "==> Building locked release binary $VERSION (tablex only; excluding design-gallery)..."
+cargo build --release --locked --package tablex --bin tablex --target aarch64-apple-darwin
 
-BIN_PATH="$TARGET_DIR/aarch64-apple-darwin/release/database-studio"
+BIN_PATH="$TARGET_DIR/aarch64-apple-darwin/release/tablex"
 if [[ ! -f "$BIN_PATH" ]]; then
   echo "ERROR: release binary not found at $BIN_PATH" >&2
   exit 1
@@ -36,8 +36,8 @@ fi
 rm -rf "$APP_BUNDLE" "$STAGING_DIR" "$DMG_PATH" "$DMG_PATH.sha256"
 mkdir -p "$APP_BUNDLE/Contents/MacOS" "$APP_BUNDLE/Contents/Resources"
 
-cp "$BIN_PATH" "$APP_BUNDLE/Contents/MacOS/database-studio"
-chmod 0755 "$APP_BUNDLE/Contents/MacOS/database-studio"
+cp "$BIN_PATH" "$APP_BUNDLE/Contents/MacOS/tablex"
+chmod 0755 "$APP_BUNDLE/Contents/MacOS/tablex"
 cp "$INFO_PLIST" "$APP_BUNDLE/Contents/Info.plist"
 
 if [[ -n "${DEVELOPER_ID_APP:-}" ]]; then
@@ -59,7 +59,7 @@ ditto "$APP_BUNDLE" "$STAGING_DIR/$APP_NAME"
 ln -s /Applications "$STAGING_DIR/Applications"
 
 echo "==> Creating compressed DMG..."
-hdiutil create -volname "Database Studio" -srcfolder "$STAGING_DIR" -ov -format UDZO "$DMG_PATH" >/dev/null
+hdiutil create -volname "TableX" -srcfolder "$STAGING_DIR" -ov -format UDZO "$DMG_PATH" >/dev/null
 rm -rf "$STAGING_DIR"
 
 if [[ -n "${DEVELOPER_ID_APP:-}" && -n "${NOTARY_KEYCHAIN_PROFILE:-}" ]]; then

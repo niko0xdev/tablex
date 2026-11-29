@@ -9,7 +9,7 @@ use ds_design_system::{engine_badge, type_scale};
 use ds_domain::{AgentMode, SchemaObject, WorkspaceTab};
 
 actions!(
-    database_studio,
+    tablex,
     [
         PaletteSelectPrevious,
         PaletteSelectNext,

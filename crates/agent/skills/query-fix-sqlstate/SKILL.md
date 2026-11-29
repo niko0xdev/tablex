@@ -1,6 +1,6 @@
 ---
 name: query-fix-sqlstate
-description: Diagnose and fix a failed SQL statement from its database error, SQLSTATE, or error number. Use for Database Studio Fix and editor Fix requests.
+description: Diagnose and fix a failed SQL statement from its database error, SQLSTATE, or error number. Use for TableX Fix and editor Fix requests.
 license: MIT
 metadata:
   tablex-tasks: fix editor-fix

@@ -1,6 +1,6 @@
 //! Conversation behaviour: asking the local agent for a plan and running approved steps.
 //!
-//! The agent only proposes SQL. Every step is executed by Database Studio through the query
+//! The agent only proposes SQL. Every step is executed by TableX through the query
 //! service, under the policy computed by `ds_agent::step_policy` (Plan mode waits for approval,
 //! Act mode auto-runs reads, writes always need review, production blocks writes).
 

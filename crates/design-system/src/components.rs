@@ -1,4 +1,4 @@
-//! Aurora GPUI primitives for Database Studio.
+//! Aurora GPUI primitives for TableX.
 //!
 //! Pill buttons and chips, segmented tabs on a `soft` track, tinted status pills, cards with
 //! a 1 pt `line` ring, pastel identity tiles, and calm notes. Accessibility rule: never rely

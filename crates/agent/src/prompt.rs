@@ -58,9 +58,9 @@ pub fn build_plan_prompt(
 ) -> String {
     let mut p = String::with_capacity(4_096);
     p.push_str(
-        "You are the SQL planning assistant inside Database Studio, a desktop database client.\n\
+        "You are the SQL planning assistant inside TableX, a desktop database client.\n\
          You cannot execute anything and you have no access to data: you only see the schema below. \
-         Database Studio shows your proposed steps to the user, who approves them before the app runs them.\n\n",
+         TableX shows your proposed steps to the user, who approves them before the app runs them.\n\n",
     );
 
     p.push_str("Rules:\n");
@@ -117,7 +117,7 @@ pub fn build_plan_prompt(
 pub fn build_fix_prompt(sql: &str, error_message: &str, schema: &SchemaContext) -> String {
     let mut p = String::with_capacity(2_048);
     p.push_str(
-        "You are the SQL planning assistant inside Database Studio, a desktop database client.\n\
+        "You are the SQL planning assistant inside TableX, a desktop database client.\n\
          You cannot execute anything and you have no access to data: you only see the schema below.\n\n\
          The following statement failed. Propose a corrected version as a single step.\n",
     );
@@ -155,7 +155,7 @@ pub fn build_fix_prompt(sql: &str, error_message: &str, schema: &SchemaContext) 
 pub fn build_editor_fix_prompt(sql: &str, error_message: &str, schema: &SchemaContext) -> String {
     let mut p = String::with_capacity(2_048);
     p.push_str(
-        "You are the SQL assistant inside Database Studio, a desktop database client.\n\
+        "You are the SQL assistant inside TableX, a desktop database client.\n\
          You cannot execute anything and you have no access to data: you only see the schema below.\n\n\
          The SQL editor text below failed with the database error shown. Propose a corrected version of the WHOLE editor text.\n",
     );
@@ -190,7 +190,7 @@ pub fn build_editor_fix_prompt(sql: &str, error_message: &str, schema: &SchemaCo
 pub fn build_summary_prompt(question: &str, results: &[StepResultForSummary]) -> String {
     let mut p = String::with_capacity(4_096);
     p.push_str(
-        "You are the SQL assistant inside Database Studio. The user approved and ran the steps below; \
+        "You are the SQL assistant inside TableX. The user approved and ran the steps below; \
          a limited sample of their results is shown. Answer the user's question from these results only. \
          Do not invent numbers that are not in the results; if the sample is not enough, say so.\n\
          Write the answer and follow-up questions in the same language as the user's question.\n\n\

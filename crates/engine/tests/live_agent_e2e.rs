@@ -1,5 +1,5 @@
 //! Live end-to-end check of the AI-first flow against a real SQLite database:
-//! a locally installed agent CLI plans from the schema only, and Database Studio executes
+//! a locally installed agent CLI plans from the schema only, and TableX executes
 //! the approved read steps through the query service.
 //!
 //! Ignored by default because it needs an installed, signed-in agent CLI and network access:

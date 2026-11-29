@@ -811,7 +811,7 @@ impl StudioShell {
                     .text_size(px(type_scale::CODE))
                     .line_height(px(18.0))
                     .text_color(t.text_secondary)
-                    .child("Appearance, local agents, privacy, and the helper tools Database Studio uses."),
+                    .child("Appearance, local agents, privacy, and the helper tools TableX uses."),
             );
         for s in order {
             content = content.child(match s {
@@ -1370,7 +1370,7 @@ impl StudioShell {
         settings_card(
             t,
             "AI & agents",
-            Some("Database Studio uses an agent CLI that is already installed on this Mac. Agents sign in through their own CLI; no API keys are stored here."),
+            Some("TableX uses an agent CLI that is already installed on this Mac. Agents sign in through their own CLI; no API keys are stored here."),
             None,
         )
         .child(settings_row(
@@ -1601,7 +1601,7 @@ impl StudioShell {
             t,
             "Helper toolchain",
             Some(
-                "Official command-line tools used for tunnels and cloud sign-in. Database Studio never installs them for you.",
+                "Official command-line tools used for tunnels and cloud sign-in. TableX never installs them for you.",
             ),
             Some(rescan),
         );
@@ -1709,7 +1709,7 @@ impl StudioShell {
     fn render_settings_about(&self, t: &AstryxTokens) -> Div {
         settings_card(t, "About", None, None).child(settings_row(
             t,
-            "Database Studio",
+            "TableX",
             "A local-first database client. Your data and passwords stay on this Mac.",
             false,
             div()

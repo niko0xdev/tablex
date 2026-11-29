@@ -77,7 +77,7 @@ impl DatabaseDriver for PostgresDriver {
         cfg.connect_timeout(Duration::from_secs(
             profile.connect_timeout_secs.clamp(3, 120),
         ));
-        cfg.application_name("Database Studio");
+        cfg.application_name("TableX");
 
         let client = match profile.tls_policy.mode {
             TlsMode::Disable | TlsMode::LoopbackProxy => {

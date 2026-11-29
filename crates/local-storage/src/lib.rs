@@ -17,8 +17,114 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use uuid::Uuid;
 
-pub const DEFAULT_BUNDLE_ID: &str = "dev.databasestudio.app";
+pub const DEFAULT_BUNDLE_ID: &str = "dev.tablex.app";
+/// Bundle identifiers the app shipped under before, newest first. Their app support folders
+/// are used as the source for the first-launch state snapshot.
+pub const LEGACY_BUNDLE_IDS: &[&str] = &["dev.databasestudio.app"];
 const CURRENT_SCHEMA_VERSION: i64 = 2;
+
+/// Outcome of looking for app support data left by an earlier bundle identifier.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LegacyMigration {
+    /// The folder for the current identifier already exists, so nothing was touched.
+    AlreadyPresent,
+    /// No state database from an earlier identifier was found.
+    NothingToMigrate,
+    /// A consistent snapshot of the earlier state database was installed.
+    Copied { from: PathBuf, to: PathBuf },
+}
+
+/// Takes a consistent snapshot of the previous state database on first launch.
+/// Saved profiles, settings, and history carry over while the old app retains its own files.
+pub fn migrate_legacy_app_support(
+    bundle_id: &str,
+    legacy_ids: &[&str],
+) -> AppResult<LegacyMigration> {
+    let current = default_state_path(bundle_id);
+    let Some(parent) = current.parent() else {
+        return Ok(LegacyMigration::NothingToMigrate);
+    };
+    let Some(base) = parent.parent() else {
+        return Ok(LegacyMigration::NothingToMigrate);
+    };
+    migrate_legacy_dir(base, bundle_id, legacy_ids)
+}
+
+/// `migrate_legacy_app_support` for an explicit base folder (the folder that holds one
+/// subfolder per bundle identifier).
+pub fn migrate_legacy_dir(
+    base: &Path,
+    bundle_id: &str,
+    legacy_ids: &[&str],
+) -> AppResult<LegacyMigration> {
+    let to = base.join(bundle_id);
+    match std::fs::symlink_metadata(&to) {
+        Ok(_) => return Ok(LegacyMigration::AlreadyPresent),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => {
+            return Err(AppError::local_storage(format!(
+                "Unable to inspect app data: {error}"
+            )));
+        }
+    }
+
+    for legacy in legacy_ids {
+        let from = base.join(legacy);
+        match std::fs::symlink_metadata(&from) {
+            Ok(meta) if meta.is_dir() => {}
+            Ok(_) => continue,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => {
+                return Err(AppError::local_storage(format!(
+                    "Unable to inspect legacy app data: {error}"
+                )));
+            }
+        }
+        let source = from.join("state.sqlite3");
+        match std::fs::symlink_metadata(&source) {
+            Ok(meta) if meta.is_file() => {}
+            Ok(_) => continue,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => {
+                return Err(AppError::local_storage(format!(
+                    "Unable to inspect legacy state: {error}"
+                )));
+            }
+        }
+        let snapshot_error = |error: &dyn std::fmt::Display| {
+            AppError::local_storage(format!("Unable to migrate legacy state: {error}"))
+        };
+        let mut staging = tempfile::Builder::new();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            staging.permissions(std::fs::Permissions::from_mode(0o700));
+        }
+        let staging = staging
+            .tempdir_in(base)
+            .map_err(|error| snapshot_error(&error))?;
+        let staged_db = staging.path().join("state.sqlite3");
+        let conn = Connection::open_with_flags(&source, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .map_err(|error| snapshot_error(&error))?;
+        conn.backup(rusqlite::MAIN_DB, &staged_db, rusqlite::backup::NO_PROGRESS)
+            .map_err(|error| snapshot_error(&error))?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&staged_db, std::fs::Permissions::from_mode(0o600))
+                .map_err(|error| snapshot_error(&error))?;
+        }
+        // Publish the complete snapshot in one step. A parallel first launch can win the rename.
+        if let Err(error) = std::fs::rename(staging.path(), &to) {
+            if std::fs::symlink_metadata(&to).is_ok() {
+                return Ok(LegacyMigration::AlreadyPresent);
+            }
+            return Err(snapshot_error(&error));
+        }
+        return Ok(LegacyMigration::Copied { from, to });
+    }
+    Ok(LegacyMigration::NothingToMigrate)
+}
 
 pub fn default_state_path(bundle_id: &str) -> PathBuf {
     if let Some(home) = directories::UserDirs::new().map(|u| u.home_dir().to_path_buf()) {
@@ -570,6 +676,98 @@ mod tests {
     use super::*;
     use ds_domain::{EngineKind, Environment, QueryAccess, QuerySource, TabKind};
     use tempfile::TempDir;
+
+    #[test]
+    fn legacy_state_is_copied_with_a_wal_connection_open() {
+        let base = TempDir::new().unwrap();
+        let legacy = base.path().join(LEGACY_BUNDLE_IDS[0]);
+        let repo = LocalRepository::open_at(legacy.join("state.sqlite3")).unwrap();
+        let profile = ConnectionProfile::new_sqlite("local", "/tmp/a.sqlite3".into());
+        repo.upsert_profile(&profile).unwrap();
+        assert!(legacy.join("state.sqlite3-wal").exists());
+
+        let outcome =
+            migrate_legacy_dir(base.path(), DEFAULT_BUNDLE_ID, LEGACY_BUNDLE_IDS).unwrap();
+        let current = base.path().join(DEFAULT_BUNDLE_ID);
+        assert_eq!(
+            outcome,
+            LegacyMigration::Copied {
+                from: legacy.clone(),
+                to: current.clone()
+            }
+        );
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(
+                std::fs::metadata(&current).unwrap().permissions().mode() & 0o777,
+                0o700
+            );
+            assert_eq!(
+                std::fs::metadata(current.join("state.sqlite3"))
+                    .unwrap()
+                    .permissions()
+                    .mode()
+                    & 0o777,
+                0o600
+            );
+        }
+        let current_repo = LocalRepository::open_at(current.join("state.sqlite3")).unwrap();
+        let profiles = current_repo.list_profiles().unwrap();
+        let legacy_only = ConnectionProfile::new_sqlite("legacy only", "/tmp/b.sqlite3".into());
+        repo.upsert_profile(&legacy_only).unwrap();
+        assert_eq!(repo.list_profiles().unwrap().len(), 2);
+        assert_eq!(current_repo.list_profiles().unwrap().len(), 1);
+        assert_eq!(profiles.len(), 1);
+        assert_eq!(profiles[0].id, profile.id);
+
+        // A second launch finds the current folder and leaves everything alone.
+        assert_eq!(
+            migrate_legacy_dir(base.path(), DEFAULT_BUNDLE_ID, LEGACY_BUNDLE_IDS).unwrap(),
+            LegacyMigration::AlreadyPresent
+        );
+    }
+
+    #[test]
+    fn existing_current_folder_is_never_replaced_by_legacy_data() {
+        let base = TempDir::new().unwrap();
+        std::fs::create_dir_all(base.path().join(DEFAULT_BUNDLE_ID)).unwrap();
+        std::fs::create_dir_all(base.path().join(LEGACY_BUNDLE_IDS[0])).unwrap();
+        std::fs::write(base.path().join(LEGACY_BUNDLE_IDS[0]).join("marker"), "old").unwrap();
+
+        assert_eq!(
+            migrate_legacy_dir(base.path(), DEFAULT_BUNDLE_ID, LEGACY_BUNDLE_IDS).unwrap(),
+            LegacyMigration::AlreadyPresent
+        );
+        assert!(
+            base.path()
+                .join(LEGACY_BUNDLE_IDS[0])
+                .join("marker")
+                .exists()
+        );
+        assert!(!base.path().join(DEFAULT_BUNDLE_ID).join("marker").exists());
+    }
+
+    #[test]
+    fn missing_or_linked_legacy_folders_are_not_migrated() {
+        let base = TempDir::new().unwrap();
+        assert_eq!(
+            migrate_legacy_dir(base.path(), DEFAULT_BUNDLE_ID, LEGACY_BUNDLE_IDS).unwrap(),
+            LegacyMigration::NothingToMigrate
+        );
+
+        #[cfg(unix)]
+        {
+            let elsewhere = TempDir::new().unwrap();
+            std::os::unix::fs::symlink(elsewhere.path(), base.path().join(LEGACY_BUNDLE_IDS[0]))
+                .unwrap();
+            assert_eq!(
+                migrate_legacy_dir(base.path(), DEFAULT_BUNDLE_ID, LEGACY_BUNDLE_IDS).unwrap(),
+                LegacyMigration::NothingToMigrate
+            );
+            assert!(!base.path().join(DEFAULT_BUNDLE_ID).exists());
+        }
+    }
 
     #[test]
     fn roundtrips_profiles_history_drafts_settings_and_known_hosts() {

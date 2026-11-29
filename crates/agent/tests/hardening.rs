@@ -88,8 +88,8 @@ async fn opencode_uses_a_private_server_and_a_deny_all_agent() {
     let sandbox = TempDir::new().unwrap();
     let checks = "has --standalone\n\
                   has --agent\n\
-                  has database-studio\n\
-                  case \"$OPENCODE_CONFIG_CONTENT\" in *'\"database-studio\"'*'\"action\":\"*\",\"resource\":\"*\",\"effect\":\"deny\"'*) ;; *) exit 21;; esac\n\
+                  has tablex\n\
+                  case \"$OPENCODE_CONFIG_CONTENT\" in *'\"tablex\"'*'\"action\":\"*\",\"resource\":\"*\",\"effect\":\"deny\"'*) ;; *) exit 21;; esac\n\
                   [ \"$OPENCODE_DISABLE_PROJECT_CONFIG\" = 1 ] || exit 22\n\
                   [ \"$OPENCODE_DISABLE_CLAUDE_CODE\" = 1 ] || exit 23";
     run_hardening_stub(AgentKind::OpenCode, "opencode", checks, sandbox.path()).await;

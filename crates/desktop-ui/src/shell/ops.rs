@@ -1,4 +1,4 @@
-//! ops view and behaviour for the Database Studio shell.
+//! ops view and behaviour for the TableX shell.
 
 use super::*;
 

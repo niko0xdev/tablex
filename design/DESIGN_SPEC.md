@@ -1,4 +1,4 @@
-# Database Studio – UI/UX Design Specification
+# TableX – UI/UX Design Specification
 
 **Version:** 3.0 (AI-first on Aurora) · **Date:** 29/11/2026
 **Platform:** macOS 14+ (Apple Silicon, native Rust + GPUI, no WebView)
@@ -9,7 +9,7 @@
 
 ## 1. Direction
 
-Database Studio is an **AI-first** SQL client. The first thing you see is a question box, not a connection tree. A local agent CLI that you already use (Claude Code, Codex CLI, OpenCode, Gemini CLI, Pi, or Goose) turns a plain-language question into a **plan of SQL steps**; Database Studio shows the plan, and runs only the steps you approve. The classic tools (data grid, SQL editor, structure view) are still there as **canvases** you open from an answer or from the sidebar.
+TableX is an **AI-first** SQL client. The first thing you see is a question box, not a connection tree. A local agent CLI that you already use (Claude Code, Codex CLI, OpenCode, Gemini CLI, Pi, or Goose) turns a plain-language question into a **plan of SQL steps**; TableX shows the plan, and runs only the steps you approve. The classic tools (data grid, SQL editor, structure view) are still there as **canvases** you open from an answer or from the sidebar.
 
 The look follows Aurora: warm paper neutrals, one violet accent for primary actions and focus, and calm, tinted meaning colours (environment, status, risk). The main panel floats on the paper ground with a 1 pt hairline ring rather than a heavy shadow. Buttons, chips, segmented tracks, and status pills are full pills; identity marks (engines, agents, providers) sit on pastel tiles. Type is Plus Jakarta Sans for the interface and IBM Plex Mono for SQL, values, and paths.
 

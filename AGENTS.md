@@ -1,6 +1,6 @@
-# Database Studio — Agent Operating Contract
+# TableX — Agent Operating Contract
 
-This repository implements **Database Studio**, a local-first, cloud-native macOS database client built in Rust with GPUI (`gpui-kit`) and an internal **Astryx Native** design system.
+This repository implements **TableX**, a local-first, cloud-native macOS database client built in Rust with GPUI (`gpui-kit`) and an internal **Astryx Native** design system.
 
 ## Single Source of Truth
 
