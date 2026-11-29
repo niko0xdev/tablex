@@ -4,7 +4,7 @@
 
 Browse tables, edit data, and run SQL against PostgreSQL, MySQL, MariaDB, and SQLite. Ask a question in the app, review the SQL plan, and choose which steps to run.
 
-[Download the macOS preview](https://github.com/niko0xdev/tablex/releases) · [Try it with SQLite](#try-it-with-sqlite) · [Build from source](#build-from-source)
+[Download the macOS preview](https://github.com/niko0xdev/tablex/releases) · [Try it with SQLite](#try-it-with-sqlite) · [Documentation](docs/README.md) · [Build from source](#build-from-source)
 
 ![TableX showing two proposed SQL steps and the Run step button on a sample database](design/previews/04-thread-plan.jpg)
 
@@ -37,7 +37,7 @@ printf '%s\n' "$demo_dir/orders.sqlite"
 
 TableX uses a supported agent CLI installed on your Mac. It can detect Claude Code, Codex CLI, OpenCode, Gemini CLI, Pi, and Goose. You can use the database client without an agent or a TableX account. Your agent provider may process prompts remotely and charge for usage.
 
-The agent receives the question and schema context by default. TableX includes result rows only when you opt in and keeps saved database credentials in macOS Keychain. In Plan mode, you approve SQL steps before execution. Act mode can run reads automatically. Writes go through a review dialog, and the agent runs in Plan mode with writes blocked on profiles marked Production. See [ADR-014](docs/adr/README.md) for the supported context and controls.
+The agent receives the question and schema context by default. TableX includes result rows only when you opt in and keeps saved database credentials in macOS Keychain. In Plan mode, you approve SQL steps before execution. Act mode can run reads automatically. Writes go through a review dialog, and the agent runs in Plan mode with writes blocked on profiles marked Production. Follow the [local agent guide](docs/using-local-agents.md) for setup, practice queries, and write review. See the [architecture diagrams](docs/architecture/local-agent.md) for process boundaries and data flow.
 
 ## Build from source
 
