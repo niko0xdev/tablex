@@ -104,6 +104,15 @@ Gates after merging: `cargo fmt --all -- --check`, both `cargo clippy … -D war
 | Lucide icons | Environment badges, step and history statuses, diagnostic stages, the `⌘K` palette, and the production pill use Lucide icons with their text instead of text symbols. | Renders 04, 11, 77 |
 | Pi and Goose | Pi runs in print mode with no tools, extensions, skills, MCP, context files, or saved session; Goose runs `run --no-session --quiet --instructions -` with `GOOSE_MODE=approve`, so no tool runs unattended. Sign-in: Pi `auth.json` existence or a provider key variable; Goose `GOOSE_PROVIDER` in its environment or `config.yaml`. | `ds-agent` invocation and detection tests |
 
+### Built-in agent skills (29/11/2026)
+
+| Area | What changed | Evidence |
+|---|---|---|
+| Embedded `SKILL.md` catalogue | Added 13 portable Agent Skills (`crates/agent/skills/<name>/SKILL.md`), compiled in via `include_str!` (`crates/agent/src/skills.rs`) and documented in `docs/agent-skills.md`. Deterministic selection (`select_skills` / `SkillBundle`) by task (`plan`, `fix`, `editor-fix`, `summary`), engine dialect, write policy (`writes_blocked`), and English/Vietnamese trigger words. | `cargo test -p ds-agent --test skills` (14 passed) |
+| Harness skill channels | `invocation_with_skills` injects rendered `<skills>` via `--append-system-prompt` for Claude Code, `-c developer_instructions=...` (TOML basic string) for Codex CLI, and `PromptPreamble` for OpenCode, Gemini CLI, Pi, and Goose (verified via `pi --mode json` that Pi 1.5.0 leaves `system.content` empty for `--append-system-prompt`/`--system-prompt`). Wired into `crates/desktop-ui/src/shell/agent_ops.rs`. | `cargo test -p ds-agent --test process` (16 passed); `cargo test -p ds-agent --test live_agents live_skills -- --ignored --nocapture` passed for Claude Code, Codex CLI, OpenCode, and Pi, each returning the canary word only the injected skill contains (Gemini CLI not signed in on this machine; Goose not installed) |
+
+Gates on 29/11/2026: `cargo fmt --all -- --check` → PASS; `cargo clippy --workspace --all-targets --all-features -- -D warnings` → PASS; `cargo test --workspace` → PASS (176 passed, 0 failed, live tests ignored by default).
+
 ## Remaining External / Environment-Dependent Gates
 
 - **AC04 / AC05 / AC06 live cloud tests**: Require dedicated least-privilege AWS, GCP, and Azure test environments (no production credentials were used or fabricated).
