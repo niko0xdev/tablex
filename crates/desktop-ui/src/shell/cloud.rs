@@ -1092,14 +1092,12 @@ impl StudioShell {
                             .child(
                                 page_button(
                                     t,
-                                    ButtonTone::Primary,
+                                    ButtonTone::DangerSolid,
                                     Some(IconName::Trash),
                                     "Delete",
                                     sizes::ELEMENT_MD,
                                     false,
                                 )
-                                .bg(t.danger)
-                                .text_color(t.on_accent)
                                 .id(SharedString::from(format!("conn-del-confirm-{pid}")))
                                 .on_click(cx.listener(
                                     move |this, _, _, cx| {

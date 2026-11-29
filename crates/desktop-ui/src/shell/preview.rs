@@ -302,6 +302,19 @@ fn scenarios() -> Vec<Scenario> {
         height: 600.0,
         setup: |s, w, cx| s.preview_thread(w, cx),
     });
+    // Minimum window width with a long production connection name: the name ellipsises, the
+    // production pill stays whole, and the send button stays inside the composer.
+    out.push(Scenario {
+        name: "32-narrow-production-long-name",
+        dark: false,
+        width: 900.0,
+        height: 600.0,
+        setup: |s, w, cx| {
+            s.preview_home(w, cx);
+            s.preview_select_production();
+            s.vm.profiles[1].name = "analytics-replica-eu-west-1-billing".to_string();
+        },
+    });
     for (name, dark, width, height, setup) in super::preview_data::scenarios() {
         out.push(Scenario {
             name,

@@ -40,8 +40,11 @@ pub struct AstryxTokens {
     /// Hairline used as a 1 pt ring around cards and panels (Aurora `line`).
     pub border: Hsla,
     pub border_subtle: Hsla,
-    /// Inputs, unchecked radios, and switch tracks (Aurora `line-strong`).
+    /// Inputs and unchecked radios (Aurora `line-strong`).
     pub border_strong: Hsla,
+    /// Track of a switch that is off: at least 3:1 against its white knob and the page, so the
+    /// off state is visible (WCAG 1.4.11).
+    pub switch_off: Hsla,
     /// Focus ring colour (kept under its historical name).
     pub border_glow: Hsla,
     pub text_primary: Hsla,
@@ -151,6 +154,7 @@ impl AstryxTokens {
             border: rgb(0xE4E0D7).into(),
             border_subtle: rgb(0xECE9E2).into(),
             border_strong: rgb(0xD2CDC2).into(),
+            switch_off: rgb(0x8C877D).into(),
             border_glow: rgb(0x6D28D9).into(),
             text_primary: rgb(0x1F1D1A).into(),
             text_secondary: rgb(0x5F5A52).into(),
@@ -202,6 +206,7 @@ impl AstryxTokens {
             border: rgb(0x34322E).into(),
             border_subtle: rgb(0x2C2A27).into(),
             border_strong: rgb(0x46433D).into(),
+            switch_off: rgb(0x46433D).into(),
             border_glow: rgb(0xA78BFA).into(),
             text_primary: rgb(0xECEBE6).into(),
             text_secondary: rgb(0xA39F96).into(),
@@ -519,6 +524,26 @@ mod tests {
             ratio >= 4.5,
             "#{fg:06X} on #{bg:06X} is {ratio:.2}:1, below WCAG AA"
         );
+    }
+
+    fn non_text(fg: u32, bg: u32) {
+        let ratio = wcag_contrast_ratio(fg, bg);
+        assert!(
+            ratio >= 3.0,
+            "#{fg:06X} against #{bg:06X} is {ratio:.2}:1, below WCAG 1.4.11"
+        );
+    }
+
+    #[test]
+    fn switch_knob_and_track_meet_non_text_contrast() {
+        // Light: white knob on the off track, which also sits on surf and page; white knob on
+        // the violet on track.
+        non_text(0xFFFFFF, 0x8C877D);
+        non_text(0x8C877D, 0xF5F3EE);
+        non_text(0xFFFFFF, 0x6D28D9);
+        // Dark: white knob on the off track; dark `on_accent` knob on the light violet track.
+        non_text(0xFFFFFF, 0x46433D);
+        non_text(0x14131F, 0xA78BFA);
     }
 
     #[test]

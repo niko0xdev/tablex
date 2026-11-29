@@ -127,8 +127,8 @@ Environment badges: **○ LOCAL** (neutral), **◇ DEV** (success tint), **△ S
 | Button (`soft_button`, `button_colours`) | Pill: Primary (violet), Secondary (`soft`), Ghost, Destructive (`soft` + danger text), Line (surface + ring), Tint (violet tint) × Small/Medium/Large | default, hover, disabled |
 | Chip (`chip`) | `soft` pill for suggestions, follow-ups, filters; ink when selected | default, hover, selected |
 | Segmented control (`segmented_track`, `segment`, `settings::seg_track`) | `soft` pill track; the selected segment lifts onto `surface` | default, hover, selected |
-| Navigation row (`nav_row`) | 34 pt, radius 10, `active` fill and semibold when current | default, hover, current |
-| Switch (`switch_toggle`) | 38 × 22 pill, violet when on | off, on, locked |
+| Navigation row (`nav_row`) | 34 pt, radius 10, `active` fill and semibold when current (primitive only; the chrome does not use it yet) | default, hover, current |
+| Switch (`switch_toggle`) | 38 × 22 pill, violet with an `on_accent` knob when on, `switch_off` track with a white knob when off (3:1 or more) | off, on, locked |
 | Tile (`tint_tile`) | pastel rounded square for identity marks | lilac, peach, sky, butter, rose, mint, ink |
 | Icon button (`icon_button_base`) | 28 pt round | default, hover, active |
 | Environment badge (`env_badge`) | symbol + text + tint | LOCAL, DEV, STAGING, PROD |

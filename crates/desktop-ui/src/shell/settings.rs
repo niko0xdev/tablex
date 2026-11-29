@@ -586,7 +586,7 @@ pub(super) fn switch(t: &AstryxTokens, on: bool) -> Div {
         .p(px(2.0))
         .rounded_full()
         .cursor_pointer()
-        .bg(if on { t.accent } else { t.border_strong })
+        .bg(if on { t.accent } else { t.switch_off })
         .when(on, |el| el.justify_end())
         .child(
             div()

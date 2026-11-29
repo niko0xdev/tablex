@@ -121,6 +121,7 @@ impl StudioShell {
                         .child(
                             div()
                                 .flex_1()
+                                .min_w_0()
                                 .text_size(px(type_scale::BODY))
                                 .line_height(px(20.0))
                                 .text_color(t.prod_fg)
@@ -605,7 +606,9 @@ impl StudioShell {
         } else {
             div()
                 .id("composer-conn")
-                .flex_shrink_0()
+                .flex_shrink(1.0)
+                .min_w_0()
+                .max_w(px(280.0))
                 .flex()
                 .items_center()
                 .gap(px(6.0))
@@ -628,15 +631,25 @@ impl StudioShell {
                     None => lucide(IconName::Database, 14.0, t.text_primary).into_any_element(),
                 })
                 .child(
-                    profile
-                        .as_ref()
-                        .map(|p| p.name.clone())
-                        .unwrap_or_else(|| "Choose a connection".to_string()),
+                    // A long connection name ellipsises so the send button stays inside the
+                    // composer; the environment pill keeps its full width.
+                    div()
+                        .min_w(px(56.0))
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .text_ellipsis()
+                        .child(
+                            profile
+                                .as_ref()
+                                .map(|p| p.name.clone())
+                                .unwrap_or_else(|| "Choose a connection".to_string()),
+                        ),
                 )
                 .when_some(profile.as_ref(), |el, p| {
                     el.when(!connected, |el| {
                         el.child(
                             div()
+                                .flex_shrink_0()
                                 .text_size(px(type_scale::SMALL))
                                 .font_weight(FontWeight::NORMAL)
                                 .text_color(t.text_muted)
@@ -654,7 +667,8 @@ impl StudioShell {
 
         let agent_chip = div()
             .id("composer-agent")
-            .flex_shrink_0()
+            .flex_shrink(1.0)
+            .min_w_0()
             .flex()
             .items_center()
             .gap(px(6.0))
@@ -680,6 +694,10 @@ impl StudioShell {
             ))
             .child(
                 div()
+                    .min_w(px(40.0))
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .text_ellipsis()
                     .text_color(if agent.is_some() {
                         t.text_primary
                     } else {

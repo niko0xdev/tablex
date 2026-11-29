@@ -481,14 +481,12 @@ impl StudioShell {
                     .child(
                         page_button(
                             t,
-                            ButtonTone::Primary,
+                            ButtonTone::DangerSolid,
                             Some(IconName::Trash),
                             "Purge history",
                             sizes::ELEMENT_MD,
                             false,
                         )
-                        .bg(t.danger)
-                        .text_color(t.on_accent)
                         .id("activity-purge-confirm")
                         .on_click(cx.listener(|this, _, _, cx| {
                             cx.default_global::<ActivityUi>().confirm_purge = false;

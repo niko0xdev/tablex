@@ -75,7 +75,6 @@ pub fn env_badge(tokens: &AstryxTokens, env: Environment) -> Div {
         .flex_shrink_0()
         .flex()
         .items_center()
-        .gap(px(5.0))
         .h(px(22.0))
         .px(px(10.0))
         .rounded_full()
@@ -198,6 +197,9 @@ pub enum ButtonTone {
     Line,
     /// Violet tint with deep violet text (`.pill.tint`).
     Tint,
+    /// Solid danger fill for an irreversible confirm (purge, delete). Hover deepens the red
+    /// instead of turning violet, so the action never reads as an ordinary primary button.
+    DangerSolid,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -228,7 +230,24 @@ pub fn button_colours(tokens: &AstryxTokens, tone: ButtonTone) -> (Hsla, Hsla, H
             tokens.accent_secondary,
             tokens.accent_secondary_bg,
         ),
+        ButtonTone::DangerSolid => (
+            tokens.danger_solid,
+            tokens.on_danger,
+            danger_hover(tokens.danger_solid),
+        ),
     }
+}
+
+/// The danger fill one step further from its text colour: darker when the fill is dark (light
+/// theme, white text), lighter when it is light (dark theme, dark text), so hover never lowers
+/// the text contrast.
+fn danger_hover(fill: Hsla) -> Hsla {
+    let l = if fill.l < 0.5 {
+        (fill.l - 0.06).max(0.0)
+    } else {
+        (fill.l + 0.06).min(0.95)
+    };
+    Hsla { l, ..fill }
 }
 
 /// Aurora pill button: full-round, 16 pt side padding (12 pt small), tone-driven fill.
@@ -366,12 +385,17 @@ pub fn nav_row(tokens: &AstryxTokens, current: bool) -> Div {
 /// Aurora switch: 38 × 22 pill, violet when on. The state is also announced by the
 /// caller's label (never colour alone); `locked` dims it.
 pub fn switch_toggle(tokens: &AstryxTokens, on: bool, locked: bool) -> Div {
+    // On: `on_accent` knob, so it stays visible on the light violet of the dark theme.
     let knob = div()
         .absolute()
         .top(px(3.0))
         .size(px(16.0))
         .rounded_full()
-        .bg(gpui_kit::white());
+        .bg(if on {
+            tokens.on_accent
+        } else {
+            gpui_kit::white()
+        });
     let knob = if on {
         knob.right(px(3.0))
     } else {
@@ -383,11 +407,7 @@ pub fn switch_toggle(tokens: &AstryxTokens, on: bool, locked: bool) -> Div {
         .w(px(38.0))
         .h(px(22.0))
         .rounded_full()
-        .bg(if on {
-            tokens.accent
-        } else {
-            tokens.border_strong
-        })
+        .bg(if on { tokens.accent } else { tokens.switch_off })
         .when_dimmed(locked)
         .child(knob)
 }
