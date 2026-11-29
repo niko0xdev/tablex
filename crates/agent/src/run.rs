@@ -41,6 +41,46 @@ const GEMINI_INSTRUCTION: &str =
 /// short instruction is the message.
 const PI_INSTRUCTION: &str = GEMINI_INSTRUCTION;
 
+/// Codex CLI features that expose tools or load outside context. Each is switched off with
+/// `-c features.<name>=false`, which Codex accepts (and ignores) for names a given version does
+/// not know, unlike `--disable`, which fails on an unknown name. Turning off the code-mode host
+/// makes the remaining `exec` wrapper fail closed.
+const CODEX_DISABLED_FEATURES: &[&str] = &[
+    "shell_tool",
+    "unified_exec",
+    "code_mode_host",
+    "apps",
+    "plugins",
+    "hooks",
+    "browser_use",
+    "computer_use",
+    "image_generation",
+    "view_image",
+    "goals",
+    "sleep_tool",
+    "tool_suggest",
+    "multi_agent",
+    "multi_agent_v2",
+];
+
+/// Name of the OpenCode agent defined by [`OPENCODE_CONFIG`].
+pub const OPENCODE_AGENT: &str = "database-studio";
+/// Inline OpenCode configuration (`OPENCODE_CONFIG_CONTENT`): a primary agent whose rules deny
+/// every action. OpenCode appends these after its defaults and the last matching rule wins, so
+/// tools are hidden from the model and every call is refused.
+const OPENCODE_CONFIG: &str = r#"{"agents":{"database-studio":{"mode":"primary","description":"Database Studio SQL planner with no tools","permissions":[{"action":"*","resource":"*","effect":"deny"},{"action":"skill","resource":"*","effect":"deny"}]}}}"#;
+
+/// File name of the Gemini CLI deny-all policy written into the sandbox before each launch.
+pub const GEMINI_POLICY_FILE: &str = "database-studio-deny-all.toml";
+/// Gemini CLI policy loaded at the admin tier, so no user, workspace, or extension rule can
+/// re-allow a tool. Plan mode alone still allows read-only tools such as web fetch.
+pub const GEMINI_DENY_ALL_POLICY: &str = "# Written by Database Studio before each agent run.\n\
+# Agents plan SQL from the schema and the question only, so every tool is denied.\n\
+[[rule]]\n\
+toolName = \"*\"\n\
+decision = \"deny\"\n\
+priority = 999\n";
+
 /// Environment variables passed through to agents when present. Everything else is cleared.
 const ENV_ALLOWLIST: &[&str] = &[
     "HOME",
@@ -76,6 +116,9 @@ pub struct AgentInvocation {
     pub output_file: Option<PathBuf>,
     /// Fixed, non-secret variables set for this agent on top of the allowlist.
     pub env: Vec<(&'static str, &'static str)>,
+    /// Fixed, non-secret files written inside the sandbox before launch (for example the
+    /// Gemini CLI deny-all policy). Paths outside the sandbox are refused.
+    pub support_files: Vec<(PathBuf, &'static str)>,
 }
 
 impl fmt::Debug for AgentInvocation {
@@ -85,7 +128,18 @@ impl fmt::Debug for AgentInvocation {
             .field("arg_count", &self.args.len())
             .field("stdin_bytes", &self.stdin.as_ref().map(String::len))
             .field("output_file", &self.output_file)
-            .field("env", &self.env)
+            .field(
+                "env_keys",
+                &self.env.iter().map(|(k, _)| *k).collect::<Vec<_>>(),
+            )
+            .field(
+                "support_files",
+                &self
+                    .support_files
+                    .iter()
+                    .map(|(p, _)| p)
+                    .collect::<Vec<_>>(),
+            )
             .finish()
     }
 }
@@ -152,6 +206,22 @@ async fn wait_cancelled(cancel: Option<&AgentCancel>) {
 /// The prompt travels on stdin for every agent except OpenCode, whose CLI only accepts the
 /// message as an argument (acceptable because prompts carry schema and the question only).
 ///
+/// Every launch gives the agent no tools and keeps the user's own instructions, skills,
+/// plugins, and MCP servers out of the run, so the agent sees only the app's prompt:
+///
+/// - Claude Code runs with `--tools ""`, `--strict-mcp-config` (no MCP servers), and
+///   `CLAUDE_CODE_SAFE_MODE=1`, which skips `CLAUDE.md` memory, skills, plugins, and hooks while
+///   keeping the user's sign-in (the variable is ignored by versions without safe mode).
+/// - Codex CLI runs `exec` with a read-only sandbox, ignores the user's `config.toml` (and the
+///   MCP servers it declares) and execution-policy rules, switches off the tool features in
+///   [`CODEX_DISABLED_FEATURES`] and web search, and leaves out `AGENTS.md` project docs and the
+///   skills list.
+/// - OpenCode runs with a private server (`--standalone`, not the shared background service)
+///   and the [`OPENCODE_AGENT`] agent from [`OPENCODE_CONFIG`], which denies every action. Project
+///   configuration and Claude Code compatibility files are not loaded.
+/// - Gemini CLI runs in plan mode, trusts only the empty sandbox for this run (`--skip-trust`,
+///   without which an untrusted folder silently drops plan mode), loads no extensions, and
+///   loads [`GEMINI_DENY_ALL_POLICY`] at the admin tier.
 /// - Pi runs in print mode with no tools, extensions, skills, MCP servers, context files, or
 ///   saved session.
 /// - Goose runs one recipe-free `run` that reads the prompt from stdin, keeps no session, and
@@ -176,10 +246,12 @@ pub fn invocation_for(
                 "--no-session-persistence",
                 "--tools",
                 "",
+                "--strict-mcp-config",
             ]),
             stdin: Some(prompt.to_string()),
             output_file: None,
-            env: Vec::new(),
+            env: vec![("CLAUDE_CODE_SAFE_MODE", "1")],
+            support_files: Vec::new(),
         },
         AgentKind::CodexCli => {
             let output_file = sandbox.join(CODEX_OUTPUT_FILE);
@@ -187,10 +259,24 @@ pub fn invocation_for(
                 "exec",
                 "--skip-git-repo-check",
                 "--ephemeral",
+                "--ignore-user-config",
+                "--ignore-rules",
                 "-s",
                 "read-only",
-                "-o",
             ]);
+            for feature in CODEX_DISABLED_FEATURES {
+                args.push("-c".to_string());
+                args.push(format!("features.{feature}=false"));
+            }
+            args.extend(owned(&[
+                "-c",
+                "web_search=\"disabled\"",
+                "-c",
+                "project_doc_max_bytes=0",
+                "-c",
+                "skills.include_instructions=false",
+                "-o",
+            ]));
             args.push(output_file.to_string_lossy().into_owned());
             args.push("-".to_string());
             AgentInvocation {
@@ -199,33 +285,50 @@ pub fn invocation_for(
                 stdin: Some(prompt.to_string()),
                 output_file: Some(output_file),
                 env: Vec::new(),
+                support_files: Vec::new(),
             }
         }
         AgentKind::OpenCode => AgentInvocation {
             program,
             args: vec![
                 "run".to_string(),
+                "--standalone".to_string(),
                 "--archived".to_string(),
+                "--agent".to_string(),
+                OPENCODE_AGENT.to_string(),
                 prompt.to_string(),
             ],
             stdin: None,
             output_file: None,
-            env: Vec::new(),
+            env: vec![
+                ("OPENCODE_CONFIG_CONTENT", OPENCODE_CONFIG),
+                ("OPENCODE_DISABLE_PROJECT_CONFIG", "1"),
+                ("OPENCODE_DISABLE_CLAUDE_CODE", "1"),
+                ("OPENCODE_DISABLE_AUTOUPDATE", "1"),
+            ],
+            support_files: Vec::new(),
         },
-        AgentKind::GeminiCli => AgentInvocation {
-            program,
-            args: owned(&[
-                "--approval-mode",
-                "plan",
+        AgentKind::GeminiCli => {
+            let policy = sandbox.join(GEMINI_POLICY_FILE);
+            let mut args = owned(&["--skip-trust", "--approval-mode", "plan", "--admin-policy"]);
+            args.push(policy.to_string_lossy().into_owned());
+            args.extend(owned(&[
+                "-e",
+                "none",
                 "-o",
                 "text",
                 "-p",
                 GEMINI_INSTRUCTION,
-            ]),
-            stdin: Some(prompt.to_string()),
-            output_file: None,
-            env: Vec::new(),
-        },
+            ]));
+            AgentInvocation {
+                program,
+                args,
+                stdin: Some(prompt.to_string()),
+                output_file: None,
+                env: Vec::new(),
+                support_files: vec![(policy, GEMINI_DENY_ALL_POLICY)],
+            }
+        }
         AgentKind::Pi => AgentInvocation {
             program,
             args: owned(&[
@@ -247,6 +350,7 @@ pub fn invocation_for(
             stdin: Some(prompt.to_string()),
             output_file: None,
             env: Vec::new(),
+            support_files: Vec::new(),
         },
         AgentKind::Goose => AgentInvocation {
             program,
@@ -265,6 +369,7 @@ pub fn invocation_for(
                 ("GOOSE_MODE", "approve"),
                 ("GOOSE_DISABLE_SESSION_NAMING", "true"),
             ],
+            support_files: Vec::new(),
         },
     }
 }
@@ -422,6 +527,39 @@ fn prepare_sandbox(sandbox: &Path) -> Result<(), AgentError> {
     Ok(())
 }
 
+/// Writes each fixed support file directly inside `sandbox` with owner-only permissions.
+///
+/// Any existing entry (including a symbolic link) is removed first and the file is created
+/// fresh, so the content is always exactly the app's own text. Paths that are not a direct
+/// child of the sandbox are refused.
+fn write_support_files(
+    files: &[(PathBuf, &'static str)],
+    sandbox: &Path,
+) -> Result<(), AgentError> {
+    use std::io::Write;
+    for (path, contents) in files {
+        if path.parent() != Some(sandbox) || path.file_name().is_none() {
+            return Err(AgentError::Io(
+                "an agent support file must be inside the sandbox folder".to_string(),
+            ));
+        }
+        let _ = std::fs::remove_file(path);
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let mut file = options
+            .open(path)
+            .map_err(|e| AgentError::Io(format!("could not write an agent support file: {e}")))?;
+        file.write_all(contents.as_bytes())
+            .map_err(|e| AgentError::Io(format!("could not write an agent support file: {e}")))?;
+    }
+    Ok(())
+}
+
 /// `PATH` for agent processes: the agent's own folder, the detection search folders, and the
 /// system folders, so Node- or Bun-based CLIs can find their interpreter from a GUI launch.
 fn agent_path_env(program: &Path) -> Option<OsString> {
@@ -536,6 +674,7 @@ pub async fn run_agent_cancellable(
         return Err(AgentError::Cancelled);
     }
     prepare_sandbox(sandbox)?;
+    write_support_files(&invocation.support_files, sandbox)?;
     if let Some(file) = &invocation.output_file {
         // Never mistake a previous run's reply for this one.
         let _ = std::fs::remove_file(file);
@@ -833,24 +972,40 @@ mod tests {
                 "text",
                 "--no-session-persistence",
                 "--tools",
-                ""
+                "",
+                "--strict-mcp-config"
             ]
         );
         assert_eq!(claude.stdin.as_deref(), Some("PROMPT"));
+        assert_eq!(claude.env, [("CLAUDE_CODE_SAFE_MODE", "1")]);
 
         let codex = invocation_for(AgentKind::CodexCli, Path::new("/bin/codex"), "P", sandbox);
         assert_eq!(
-            codex.args,
+            &codex.args[..7],
             [
                 "exec",
                 "--skip-git-repo-check",
                 "--ephemeral",
+                "--ignore-user-config",
+                "--ignore-rules",
                 "-s",
-                "read-only",
-                "-o",
-                "/tmp/sbx/codex-last-message.txt",
-                "-"
+                "read-only"
             ]
+        );
+        for feature in CODEX_DISABLED_FEATURES {
+            let setting = format!("features.{feature}=false");
+            assert!(codex.args.contains(&setting), "{setting}");
+        }
+        for setting in [
+            "web_search=\"disabled\"",
+            "project_doc_max_bytes=0",
+            "skills.include_instructions=false",
+        ] {
+            assert!(codex.args.iter().any(|a| a == setting), "{setting}");
+        }
+        assert_eq!(
+            &codex.args[codex.args.len() - 3..],
+            ["-o", "/tmp/sbx/codex-last-message.txt", "-"]
         );
         assert_eq!(
             codex.output_file.as_deref(),
@@ -863,15 +1018,50 @@ mod tests {
             "P",
             sandbox,
         );
-        assert_eq!(oc.args, ["run", "--archived", "P"]);
+        assert_eq!(
+            oc.args,
+            [
+                "run",
+                "--standalone",
+                "--archived",
+                "--agent",
+                OPENCODE_AGENT,
+                "P"
+            ]
+        );
         assert!(oc.stdin.is_none());
+        assert!(
+            oc.env
+                .contains(&("OPENCODE_CONFIG_CONTENT", OPENCODE_CONFIG))
+        );
+        assert!(oc.env.contains(&("OPENCODE_DISABLE_PROJECT_CONFIG", "1")));
+        assert!(oc.env.contains(&("OPENCODE_DISABLE_CLAUDE_CODE", "1")));
 
         let gm = invocation_for(AgentKind::GeminiCli, Path::new("/bin/gemini"), "P", sandbox);
         assert_eq!(
-            &gm.args[..5],
-            ["--approval-mode", "plan", "-o", "text", "-p"]
+            gm.args,
+            [
+                "--skip-trust",
+                "--approval-mode",
+                "plan",
+                "--admin-policy",
+                "/tmp/sbx/database-studio-deny-all.toml",
+                "-e",
+                "none",
+                "-o",
+                "text",
+                "-p",
+                GEMINI_INSTRUCTION
+            ]
         );
         assert_eq!(gm.stdin.as_deref(), Some("P"));
+        assert_eq!(
+            gm.support_files,
+            [(
+                PathBuf::from("/tmp/sbx/database-studio-deny-all.toml"),
+                GEMINI_DENY_ALL_POLICY
+            )]
+        );
 
         let pi = invocation_for(AgentKind::Pi, Path::new("/bin/pi"), "P", sandbox);
         assert_eq!(&pi.args[..4], ["-p", "--mode", "text", "--no-session"]);
@@ -902,6 +1092,36 @@ mod tests {
         );
         assert_eq!(goose.stdin.as_deref(), Some("P"));
         assert!(goose.env.contains(&("GOOSE_MODE", "approve")));
+    }
+
+    #[test]
+    fn opencode_agent_config_denies_every_action_last() {
+        let config: serde_json::Value = serde_json::from_str(OPENCODE_CONFIG).expect("valid JSON");
+        let agent = &config["agents"][OPENCODE_AGENT];
+        assert_eq!(agent["mode"], "primary");
+        let rules = agent["permissions"].as_array().expect("rules");
+        assert_eq!(
+            rules[0],
+            serde_json::json!({"action": "*", "resource": "*", "effect": "deny"})
+        );
+        assert!(rules.iter().all(|r| r["effect"] == "deny"));
+    }
+
+    #[test]
+    fn gemini_policy_denies_every_tool() {
+        let rule_lines: Vec<&str> = GEMINI_DENY_ALL_POLICY
+            .lines()
+            .filter(|l| !l.starts_with('#'))
+            .collect();
+        assert_eq!(
+            rule_lines,
+            [
+                "[[rule]]",
+                "toolName = \"*\"",
+                "decision = \"deny\"",
+                "priority = 999"
+            ]
+        );
     }
 
     #[test]

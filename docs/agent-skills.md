@@ -72,5 +72,4 @@ Skills are static, non-secret text, so they may travel as arguments. They never 
 ## Follow-ups
 
 - Show the skills applied to a turn in the Context panel (deferred until the Aurora restyle lands).
-- Harness hardening found during research, outside this change: OpenCode `run` should use `--standalone` so it does not reuse the shared background server, and has no tool restriction today; Claude Code could add `--strict-mcp-config`; Codex could set `features.shell_tool=false`.
-- Gemini CLI reported "Approval mode overridden to \"default\" because the current folder is not trusted" in the live run, so `--approval-mode plan` may not hold in the agent sandbox. This predates the skills change and belongs with the hardening follow-up.
+- Harness hardening found during research (OpenCode shared server and tools, Codex CLI tools and user configuration, Gemini CLI folder trust, Claude Code `CLAUDE.md` and MCP servers) is done; see `docs/agent-launch-hardening.md`.

@@ -241,6 +241,14 @@ fn all_text(inv: &AgentInvocation) -> String {
     let mut all = args.join("\u{1}");
     all.push('\u{1}');
     all.push_str(inv.stdin.as_deref().unwrap_or(""));
+    for (key, value) in &inv.env {
+        all.push('\u{1}');
+        all.push_str(&format!("{key}={value}"));
+    }
+    for (path, contents) in &inv.support_files {
+        all.push('\u{1}');
+        all.push_str(&format!("{}={contents}", path.display()));
+    }
     all
 }
 
@@ -308,8 +316,13 @@ fn each_harness_receives_the_skills_exactly_once_on_its_channel() {
                 }
             }
             SkillChannel::DeveloperInstructions => {
-                let at = inv.args.iter().position(|a| a == "-c").unwrap();
-                let value = inv.args[at + 1]
+                let at = inv
+                    .args
+                    .iter()
+                    .position(|a| a.starts_with("developer_instructions="))
+                    .unwrap();
+                assert_eq!(inv.args[at - 1], "-c", "{kind:?}");
+                let value = inv.args[at]
                     .strip_prefix("developer_instructions=")
                     .unwrap();
                 let decoded: String = serde_json::from_str(value).unwrap();
@@ -441,7 +454,16 @@ fn skills_prompts_and_launches_carry_no_secrets() {
                     assert_no_secrets(&label, &all_text(&inv));
                     for (key, value) in &inv.env {
                         assert!(
-                            ["GOOSE_MODE", "GOOSE_DISABLE_SESSION_NAMING"].contains(key),
+                            [
+                                "CLAUDE_CODE_SAFE_MODE",
+                                "OPENCODE_CONFIG_CONTENT",
+                                "OPENCODE_DISABLE_PROJECT_CONFIG",
+                                "OPENCODE_DISABLE_CLAUDE_CODE",
+                                "OPENCODE_DISABLE_AUTOUPDATE",
+                                "GOOSE_MODE",
+                                "GOOSE_DISABLE_SESSION_NAMING",
+                            ]
+                            .contains(key),
                             "{label}: unexpected env {key}={value}"
                         );
                     }

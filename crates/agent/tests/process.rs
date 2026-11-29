@@ -138,8 +138,10 @@ async fn codex_reply_is_read_from_output_file() {
 async fn opencode_prompt_is_an_argument_and_ansi_is_stripped() {
     let bin = TempDir::new().unwrap();
     let sandbox = TempDir::new().unwrap();
-    let body = "[ \"$1\" = run ] && [ \"$2\" = --archived ] || exit 7\n\
-                case \"$3\" in '<skills>'*'<skill name=\"result-summary-privacy\">'*'the question'*) ;; *) exit 8;; esac\n\
+    let body = "[ \"$1\" = run ] && [ \"$2\" = --standalone ] && [ \"$3\" = --archived ] || exit 7\n\
+                [ \"$4\" = --agent ] && [ \"$5\" = database-studio ] || exit 9\n\
+                case \"$OPENCODE_CONFIG_CONTENT\" in *'\"effect\":\"deny\"'*) ;; *) exit 10;; esac\n\
+                case \"$6\" in '<skills>'*'<skill name=\"result-summary-privacy\">'*'the question'*) ;; *) exit 8;; esac\n\
                 printf '\\033[32m{\"answer\":\"Done\",\"follow_ups\":[]}\\033[0m\\n'";
     let opencode = write_script(bin.path(), "opencode", body, 0o755);
     let agent = DetectedAgent {
@@ -221,6 +223,7 @@ async fn garbage_output_is_invalid_reply_and_empty_output_is_rejected() {
         stdin: Some("q".to_string()),
         output_file: None,
         env: Vec::new(),
+        support_files: Vec::new(),
     };
     assert!(matches!(
         run_agent(&inv, sandbox.path(), Duration::from_secs(20)).await,
@@ -239,6 +242,7 @@ async fn slow_agent_times_out_and_is_killed() {
         stdin: Some("q".to_string()),
         output_file: None,
         env: Vec::new(),
+        support_files: Vec::new(),
     };
     let started = Instant::now();
     let err = run_agent(&inv, sandbox.path(), Duration::from_millis(500))
@@ -283,6 +287,7 @@ async fn sandbox_is_created_with_owner_only_permissions() {
         stdin: Some("q".to_string()),
         output_file: None,
         env: Vec::new(),
+        support_files: Vec::new(),
     };
     run_agent(&inv, &sandbox, Duration::from_secs(20))
         .await
@@ -322,6 +327,7 @@ async fn cancelling_stops_the_agent_and_its_children() {
         stdin: Some("q".to_string()),
         output_file: None,
         env: Vec::new(),
+        support_files: Vec::new(),
     };
     let cancel = AgentCancel::new();
     let trigger = cancel.clone();
