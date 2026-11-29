@@ -1727,7 +1727,7 @@ impl StudioShell {
             .border_1()
             .border_color(t.border)
             .child(
-                gpui_kit::img(ds_design_system::TABLEX_ICON_PATH)
+                ds_design_system::brand::tablex_mark()
                     .size(px(64.0))
                     .flex_shrink_0(),
             )

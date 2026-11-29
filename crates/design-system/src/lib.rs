@@ -4,6 +4,7 @@
 //! Type names keep their historical `Astryx` prefix so feature code reads stable semantic
 //! roles; only the values and shapes behind them follow Aurora.
 
+pub mod brand;
 pub mod components;
 pub mod engine;
 pub mod fonts;
