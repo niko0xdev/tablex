@@ -1,42 +1,53 @@
 # TableX
 
-A lightweight, local-first, cloud-native, **AI-first** database client for macOS (Apple Silicon ARM64), built in Rust with **GPUI** (`gpui-kit`) and an internal **Astryx Native** design system (Astryx "Neutral" theme).
+**A free, local-first database client for Mac, with an agent built into the SQL workflow.**
 
-TableX was called Database Studio up to 0.1.0. Quit Database Studio before your first launch of TableX so the snapshot includes your latest changes. TableX copies saved profiles, settings, and history from `~/Library/Application Support/dev.databasestudio.app` to `dev.tablex.app`. Changes made later in either app stay in that app. Saved passwords move from the old Keychain service on first use, and macOS may ask for access to an item the old app saved.
+Browse tables, edit data, and run SQL against PostgreSQL, MySQL, MariaDB, and SQLite. Ask a question in the app, review the SQL plan, and choose which steps to run.
 
-## Highlights
+[Download the macOS preview](https://github.com/niko0xdev/tablex/releases) · [Try it with SQLite](#try-it-with-sqlite) · [Build from source](#build-from-source)
 
-- **AI-first, with the agent you already use**: ask in plain words and a local agent CLI on your Mac (Claude Code, Codex CLI, OpenCode, Gemini CLI, Pi, or Goose, detected automatically) proposes a plan of SQL steps. TableX runs only the steps you approve: **Plan mode** by default, **Act mode** auto-runs reads, writes always open a Review dialog, and production keeps Plan mode with writes blocked. Agents see the schema only (result rows only if you opt in), never credentials, and sign in through their own CLI, so no API keys are stored. See ADR-014.
+![TableX showing two proposed SQL steps and the Run step button on a sample database](design/previews/04-thread-plan.jpg)
 
-- **Native macOS ARM64 GPU UI**: Built on `gpui-kit` (GPUI + AccessKit accessibility + Tree-sitter SQL editor) with Astryx Neutral Light/Dark/System semantic tokens ([design spec](design/DESIGN_SPEC.md)). Zero Electron, zero WebView, zero React/StyleX at runtime.
-- **Local-First & Private**: No product login, no SaaS backend, zero telemetry. Credentials live in macOS Keychain (`Security.framework`) or session-only zeroizing memory; non-secret profiles and settings live in `~/Library/Application Support/dev.tablex.app/state.sqlite3` (`0600`).
-- **P0 Relational Engines**: SQLite (bundled), PostgreSQL 14+, and MySQL 8.x / MariaDB LTS with lossless typed values (`Decimal`, `Uuid`, `Json`, `Bytes`, `Timestamp`), metadata introspection, and bounded streaming results.
-- **First-Class Multi-Cloud & Tunnel Connectivity**: Direct TLS (strict `rustls` preserving original destination DNS/SNI), SSH (`StrictHostKeyChecking=yes`), SOCKS5 (remote DNS), Kubernetes port-forward, AWS SSM & RDS IAM, GCP Cloud SQL Auth Proxy v2 & IAP+SSH, and Azure Bastion+SSH & Entra ID DB tokens.
-- **Safety by Default**: Production profiles default to enforced read-only mode, omit SQL text from query history, display a persistent production indicator, stage grid edits client-side with parameterized SQL preview and NULL-safe optimistic concurrency checks, and never bind `Cmd+S` to commit DB changes.
+## Install
 
-## Quick Start
+The preview requires macOS 14 or later on Apple silicon. Download the ARM64 DMG and its SHA-256 file from Releases. With both files in the same directory, run `shasum -a 256 -c` followed by the downloaded `.sha256` filename. Open the verified DMG and drag TableX to Applications. See the release notes for that build's signing and notarisation status.
 
-```bash
-# Run full workspace tests
-cargo test --workspace
+If you used Database Studio 0.1.0, quit it before opening TableX for the first time. TableX copies its saved profiles, settings, and history. macOS may ask for permission to move saved passwords to the new Keychain service.
 
-# Run non-GUI self-check (local state, helper detection)
-cargo run --package tablex -- --self-check
+## Try it with SQLite
 
-# Launch TableX
-cargo run --package tablex
+Create a disposable database in Terminal.
 
-# Launch dev-only Astryx Native Design Gallery
-cargo run --package ds-design-gallery
-
-# Build signed/ad-hoc macOS ARM64 .app bundle and DMG (excludes design-gallery)
-./packaging/macos/build_dmg.sh
+```sh
+demo_dir="$(mktemp -d)"
+sqlite3 "$demo_dir/orders.sqlite" <<'SQL'
+CREATE TABLE orders (id INTEGER PRIMARY KEY, region TEXT, amount INTEGER);
+INSERT INTO orders (region, amount) VALUES
+  ('London', 120), ('London', 80), ('Manchester', 150);
+SQL
+printf '%s\n' "$demo_dir/orders.sqlite"
 ```
 
-## Documentation
+1. Add a SQLite connection in TableX, enter the printed file path, and connect.
+2. Open the SQL editor and run `SELECT region, SUM(amount) FROM orders GROUP BY region;`.
+3. To try the agent, install and sign in to a supported CLI, select it under **Settings › AI & agents**, and open a chat for the connection.
+4. Ask “What is the total order amount by region?” Review the plan and choose **Run step**.
 
-- [M0 Reference & Compatibility Matrix](docs/reference-matrix/m0-matrix.md)
-- [ADR Register](docs/adr/README.md)
-- [Milestone & Acceptance Ledger](docs/LEDGER.md)
-- [Operations & Troubleshooting Runbooks](docs/runbooks/README.md)
-- [Agent Operating Contract](AGENTS.md)
+## How the agent works
+
+TableX uses a supported agent CLI installed on your Mac. It can detect Claude Code, Codex CLI, OpenCode, Gemini CLI, Pi, and Goose. You can use the database client without an agent or a TableX account. Your agent provider may process prompts remotely and charge for usage.
+
+The agent receives the question and schema context by default. TableX includes result rows only when you opt in and keeps saved database credentials in macOS Keychain. In Plan mode, you approve SQL steps before execution. Act mode can run reads automatically. Writes go through a review dialog, and the agent runs in Plan mode with writes blocked on profiles marked Production. See [ADR-014](docs/adr/README.md) for the supported context and controls.
+
+## Build from source
+
+On an Apple silicon Mac, install the Xcode Command Line Tools and [rustup](https://rustup.rs/). The repository pins the Rust toolchain.
+
+```sh
+cargo run --locked --package tablex
+cargo test --workspace --locked
+```
+
+See [Contributing](CONTRIBUTING.md) for the full checks and packaging command, [Security](SECURITY.md) for private reporting, and the [runbooks](docs/runbooks/README.md) for connection and migration troubleshooting.
+
+TableX is released under the [MIT Licence](LICENSE). See [third-party notices](THIRD_PARTY_NOTICES.md) for bundled assets.

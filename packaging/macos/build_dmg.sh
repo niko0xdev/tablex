@@ -25,6 +25,17 @@ DMG_NAME="TableX-$VERSION-arm64.dmg"
 DMG_PATH="$DIST_DIR/$DMG_NAME"
 STAGING_DIR="$DIST_DIR/dmg-staging"
 
+if [[ -n "${NOTARY_KEYCHAIN_PROFILE:-}" ]]; then
+  if [[ -z "${DEVELOPER_ID_APP:-}" ]]; then
+    echo "ERROR: DEVELOPER_ID_APP is required for notarisation." >&2
+    exit 1
+  fi
+  if ! command -v cargo-about >/dev/null; then
+    echo "ERROR: Install cargo-about to include dependency licences in the notarised build." >&2
+    exit 1
+  fi
+fi
+
 echo "==> Building locked release binary $VERSION (tablex only; excluding design-gallery)..."
 cargo build --release --locked --package tablex --bin tablex --target aarch64-apple-darwin
 
@@ -40,6 +51,21 @@ mkdir -p "$APP_BUNDLE/Contents/MacOS" "$APP_BUNDLE/Contents/Resources"
 cp "$BIN_PATH" "$APP_BUNDLE/Contents/MacOS/tablex"
 chmod 0755 "$APP_BUNDLE/Contents/MacOS/tablex"
 cp "$INFO_PLIST" "$APP_BUNDLE/Contents/Info.plist"
+
+LICENCES_DIR="$APP_BUNDLE/Contents/Resources/Licences"
+ASSETS_DIR="$ROOT_DIR/crates/design-system/assets"
+mkdir -p "$LICENCES_DIR"
+cp "$ROOT_DIR/LICENSE" "$LICENCES_DIR/TableX.txt"
+cp "$ASSETS_DIR/fonts/"OFL-*.txt "$LICENCES_DIR/"
+cp "$ASSETS_DIR/engines/README.md" "$LICENCES_DIR/DatabaseEngineMarks.md"
+
+if [[ -n "${NOTARY_KEYCHAIN_PROFILE:-}" ]]; then
+  cargo about generate --locked --fail --target aarch64-apple-darwin \
+    --manifest-path "$ROOT_DIR/crates/app/Cargo.toml" \
+    --config "$ROOT_DIR/packaging/macos/dependency-licences.toml" \
+    --output-file "$LICENCES_DIR/RustDependencies.html" \
+    "$ROOT_DIR/packaging/macos/dependency-licences.hbs"
+fi
 
 # Produce Finder and Dock representations from the same mark shown inside the app.
 (
@@ -83,6 +109,7 @@ if [[ -n "${DEVELOPER_ID_APP:-}" && -n "${NOTARY_KEYCHAIN_PROFILE:-}" ]]; then
   codesign --force --timestamp --sign "$DEVELOPER_ID_APP" "$DMG_PATH"
   xcrun notarytool submit "$DMG_PATH" --keychain-profile "$NOTARY_KEYCHAIN_PROFILE" --wait
   xcrun stapler staple "$DMG_PATH"
+  xcrun stapler validate "$DMG_PATH"
   spctl --assess --type open --context context:primary-signature -v "$DMG_PATH"
 fi
 
