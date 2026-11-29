@@ -245,3 +245,4 @@ Release candidate verification on 29/11/2026, macOS ARM64:
 ## Donation QR codes (29/11/2026)
 
 - The supplied wallet addresses passed the EVM mixed-case checksum, Bitcoin mainnet Bech32, and Solana 32-byte Base58 format checks. ZXing-C++ decoded all four PNGs at native size and at the 144 px README display size. Each QR matched its printed address, with chain IDs 1 and 56 distinguishing Ethereum and BNB Smart Chain.
+- The README links to the standalone sponsor page through an Aurora-coloured image button. The target, image paths, and all four QR payloads were checked again after moving the addresses to that page.

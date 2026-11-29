@@ -52,13 +52,4 @@ See [Contributing](CONTRIBUTING.md) for the full checks and packaging command, [
 
 TableX is released under the [MIT Licence](LICENSE). See [third-party notices](THIRD_PARTY_NOTICES.md) for bundled assets.
 
-## Buy me a coffee
-
-If TableX helps you, you can support its development with a crypto donation. Scan with a compatible wallet or copy the address, then confirm the network before sending. You choose the amount.
-
-| Asset | Network | Scan with wallet | Copy address |
-| --- | --- | --- | --- |
-| **ETH** | Ethereum mainnet | <img src="docs/donations/eth.png" width="144" alt="ETH donation QR code"> | `0x7Db7995517fA7Ea69269580aA8bcAFfa9f103119` |
-| **BTC** | Bitcoin mainnet | <img src="docs/donations/btc.png" width="144" alt="BTC donation QR code"> | `bc1q6887pfghlkeg7vt8ecx0wr7wyeldht34faegnv` |
-| **SOL** | Solana mainnet | <img src="docs/donations/sol.png" width="144" alt="SOL donation QR code"> | `sbCPtRpm54EvpQV9spS476Ki1zRwkpDvwh4wmkh1i8u` |
-| **BNB** | BNB Smart Chain mainnet | <img src="docs/donations/bnb.png" width="144" alt="BNB donation QR code"> | `0x7Db7995517fA7Ea69269580aA8bcAFfa9f103119` |
+[![Buy me a coffee – sponsor TableX](docs/donations/sponsor.png)](SPONSOR.md)
