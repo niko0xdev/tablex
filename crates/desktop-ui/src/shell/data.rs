@@ -854,13 +854,9 @@ impl StudioShell {
                         .group_hover(group.clone(), |s| s.w(px(20.0)))
                 })
                 .child(lucide(IconName::X, 12.0, t.text_muted))
-                .on_click(cx.listener(move |this, _, _, cx| {
+                .on_click(cx.listener(move |this, _, window, cx| {
                     cx.stop_propagation();
-                    this.vm.tabs.retain(|t| t.id != tid);
-                    if this.vm.active_tab_id == Some(tid) {
-                        this.vm.active_tab_id = this.vm.tabs.last().map(|t| t.id);
-                    }
-                    cx.notify();
+                    this.close_workspace_tab(tid, window, cx);
                 }));
 
             tabs_row = tabs_row.child(
@@ -890,16 +886,7 @@ impl StudioShell {
                     })
                     .when(!active, |el| el.hover(move |s| s.bg(hover)))
                     .on_click(cx.listener(move |this, _, window, cx| {
-                        this.vm.active_tab_id = Some(tid);
-                        if let Some(t) = this.vm.tabs.iter().find(|t| t.id == tid)
-                            && t.kind == TabKind::Sql
-                        {
-                            let draft = t.sql_text.clone();
-                            this.sql_input.update(cx, |inp, cx| {
-                                inp.set_value(draft, window, cx);
-                            });
-                        }
-                        cx.notify();
+                        this.select_workspace_tab(Some(tid), window, cx);
                     }))
                     .child(lucide(icon, 14.0, t.text_muted))
                     .child(label)

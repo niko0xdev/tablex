@@ -12,6 +12,44 @@ use ds_design_system::{ButtonTone, type_scale};
 use ds_domain::QueryStatus;
 
 impl StudioShell {
+    pub(super) fn save_sql_draft(&mut self, cx: &mut Context<Self>) {
+        let Some(tab) = self.active_tab().filter(|tab| tab.kind == TabKind::Sql) else {
+            return;
+        };
+
+        if !self.vm.settings.persist_sql_drafts {
+            self.vm.banner_info =
+                Some("Draft kept in this tab. Local draft storage is off.".to_string());
+            cx.notify();
+            return;
+        }
+
+        let draft = WorkspaceTab {
+            id: tab.id,
+            profile_id: tab.profile_id,
+            title: tab.title.clone(),
+            kind: tab.kind,
+            namespace: tab.namespace.clone(),
+            object_name: tab.table.clone(),
+            sql_draft: self.sql_input.read(cx).value().to_string(),
+            dirty: false,
+        };
+        match self.services.repo.save_draft(&draft) {
+            Ok(()) => {
+                if let Some(tab) = self.active_tab_mut() {
+                    tab.sql_text = draft.sql_draft;
+                    tab.dirty = false;
+                }
+                self.vm.banner_info =
+                    Some("Draft saved locally (database not modified).".to_string());
+            }
+            Err(error) => {
+                self.vm.banner_error = Some((error.message, error.remediation));
+            }
+        }
+        cx.notify();
+    }
+
     pub(super) fn render_sql_tab(
         &self,
         tokens: &AstryxTokens,
@@ -156,30 +194,7 @@ impl StudioShell {
                     .child(lucide(IconName::Save, 14.0, t.text_secondary))
                     .child("Save draft")
                     .child(kbd("⌘S", t.text_muted))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        let persist = this.vm.settings.persist_sql_drafts;
-                        let draft_tab = this.active_tab_mut().map(|t| {
-                            t.dirty = false;
-                            WorkspaceTab {
-                                id: t.id,
-                                profile_id: t.profile_id,
-                                title: t.title.clone(),
-                                kind: t.kind,
-                                namespace: t.namespace.clone(),
-                                object_name: t.table.clone(),
-                                sql_draft: t.sql_text.clone(),
-                                dirty: false,
-                            }
-                        });
-                        if let Some(wt) = draft_tab {
-                            if persist {
-                                let _ = this.services.repo.save_draft(&wt);
-                            }
-                            this.vm.banner_info =
-                                Some("Draft saved locally (database not modified).".to_string());
-                            cx.notify();
-                        }
-                    })),
+                    .on_click(cx.listener(|this, _, _, cx| this.save_sql_draft(cx))),
             )
             .child(div().flex_1())
             .when(read_only, |el| {
@@ -250,6 +265,7 @@ impl StudioShell {
                     .bg(t.sunken)
                     .border_1()
                     .border_color(t.border)
+                    .key_context("SqlEditor")
                     .child(Editor::new(&self.sql_input).bordered(false).h_full()),
             ),
         );

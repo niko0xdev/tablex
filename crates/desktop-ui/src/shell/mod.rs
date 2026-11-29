@@ -29,9 +29,9 @@ use gpui_kit::component::{
     input::{Editor, EditorState, Input, InputEvent, InputState},
 };
 use gpui_kit::{
-    AnyElement, AppContext as _, Context, Entity, FontWeight, InteractiveElement as _, IntoElement,
-    KeyBinding, Menu, MenuItem, ParentElement as _, Render, ScrollHandle, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Window, WindowBounds,
+    AnyElement, AppContext as _, Context, Entity, FocusHandle, FontWeight, InteractiveElement as _,
+    IntoElement, KeyBinding, Menu, MenuItem, ParentElement as _, Render, ScrollHandle,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window, WindowBounds,
     WindowOptions, actions, div, prelude::FluentBuilder as _, px, size, svg,
 };
 use std::sync::Arc;
@@ -99,6 +99,7 @@ pub struct StudioShell {
     tokio: TokioHandle,
     vm: AppViewModel,
     theme_synced: bool,
+    focus: FocusHandle,
     // Controlled input entities
     sql_input: Entity<EditorState>,
     profile_search_input: Entity<InputState>,
@@ -211,7 +212,12 @@ impl StudioShell {
             InputState::new(window, cx).placeholder("AWS Region (us-east-1) / Azure Sub ID")
         });
 
-        let mut subs = Vec::new();
+        let focus = cx.focus_handle();
+        focus.focus(window, cx);
+        // Keep shell actions reachable when a focused input disappears.
+        let mut subs = vec![cx.on_focus_lost(window, |this, window, cx| {
+            this.focus.focus(window, cx);
+        })];
         subs.push(
             cx.subscribe_in(&sql_input, window, |this, state, event, _, cx| {
                 if matches!(event, InputEvent::Change) {
@@ -265,6 +271,7 @@ impl StudioShell {
             tokio: tokio.clone(),
             vm,
             theme_synced: true,
+            focus,
             sql_input,
             profile_search_input,
             palette_input,
@@ -451,6 +458,7 @@ impl Render for StudioShell {
             .overflow_hidden()
             .bg(t.canvas)
             .text_color(t.text_primary)
+            .track_focus(&self.focus)
             .on_action(cx.listener(|this, _: &OpenCommandPalette, window, cx| {
                 this.toggle_command_palette(window, cx);
             }))
@@ -480,11 +488,11 @@ impl Render for StudioShell {
                     this.open_new_sql_tab(pid, window, cx);
                 }
             }))
-            .on_action(cx.listener(|this, _: &CloseActiveTab, _, cx| {
-                if let Some(tid) = this.vm.active_tab_id {
-                    this.vm.tabs.retain(|t| t.id != tid);
-                    this.vm.active_tab_id = this.vm.tabs.last().map(|t| t.id);
-                    cx.notify();
+            .on_action(cx.listener(|this, _: &CloseActiveTab, window, cx| {
+                if this.vm.route == Some(AppRoute::Workspace)
+                    && let Some(tab_id) = this.vm.active_tab_id
+                {
+                    this.close_workspace_tab(tab_id, window, cx);
                 }
             }))
             .on_action(cx.listener(|this, _: &RunCurrentStatement, _, cx| {
@@ -494,14 +502,7 @@ impl Render for StudioShell {
                 this.execute_active_sql(true, false, cx);
             }))
             .on_action(cx.listener(|this, _: &SaveSqlDraft, _, cx| {
-                if let Some(t) = this.active_tab_mut()
-                    && t.kind == TabKind::Sql
-                {
-                    t.dirty = false;
-                    this.vm.banner_info =
-                        Some("Draft saved locally (database not modified).".to_string());
-                    cx.notify();
-                }
+                this.save_sql_draft(cx);
             }))
             .on_action(cx.listener(|this, _: &ToggleInspector, _, cx| {
                 this.vm.show_inspector = !this.vm.show_inspector;
@@ -555,6 +556,48 @@ impl Render for StudioShell {
     }
 }
 
+fn bind_shortcuts(cx: &mut gpui_kit::App) {
+    cx.bind_keys([
+        KeyBinding::new("cmd-k", OpenCommandPalette, None),
+        KeyBinding::new("cmd-n", NewThread, None),
+        KeyBinding::new("escape", DismissOverlay, None),
+        KeyBinding::new("cmd-shift-n", NewConnection, None),
+        KeyBinding::new("cmd-0", SwitchToAsk, None),
+        KeyBinding::new("cmd-t", NewSqlTab, None),
+        KeyBinding::new("cmd-w", CloseActiveTab, None),
+        KeyBinding::new("cmd-enter", RunCurrentStatement, None),
+        // The editor input has its own Command-Return binding.
+        KeyBinding::new("cmd-enter", RunCurrentStatement, Some("SqlEditor > Input")),
+        KeyBinding::new("cmd-shift-enter", RunAllStatements, None),
+        KeyBinding::new("cmd-s", SaveSqlDraft, None),
+        KeyBinding::new("cmd-i", ToggleInspector, None),
+        KeyBinding::new("cmd-1", SwitchToWorkspace, None),
+        KeyBinding::new("cmd-2", SwitchToCloud, None),
+        KeyBinding::new("cmd-3", SwitchToSettings, None),
+        // Palette keys win over the input's own bindings and the global ⌘↵.
+        KeyBinding::new(
+            "up",
+            palette::PaletteSelectPrevious,
+            Some("CommandPalette > Input"),
+        ),
+        KeyBinding::new(
+            "down",
+            palette::PaletteSelectNext,
+            Some("CommandPalette > Input"),
+        ),
+        KeyBinding::new(
+            "enter",
+            palette::PaletteConfirm,
+            Some("CommandPalette > Input"),
+        ),
+        KeyBinding::new(
+            "cmd-enter",
+            palette::PaletteAskInActMode,
+            Some("CommandPalette > Input"),
+        ),
+    ]);
+}
+
 /// Launches the native macOS GPUI window with integrated TitleBar, full Lucide assets, menus, and clean shutdown.
 pub fn launch_desktop_app(services: Arc<AppServices>, tokio: TokioHandle) {
     gpui_kit::application()
@@ -563,43 +606,7 @@ pub fn launch_desktop_app(services: Arc<AppServices>, tokio: TokioHandle) {
             gpui_kit::init(cx);
             ds_design_system::fonts::register_fonts(cx);
 
-            cx.bind_keys([
-                KeyBinding::new("cmd-k", OpenCommandPalette, None),
-                KeyBinding::new("cmd-n", NewThread, None),
-                KeyBinding::new("escape", DismissOverlay, None),
-                KeyBinding::new("cmd-shift-n", NewConnection, None),
-                KeyBinding::new("cmd-0", SwitchToAsk, None),
-                KeyBinding::new("cmd-t", NewSqlTab, None),
-                KeyBinding::new("cmd-w", CloseActiveTab, None),
-                KeyBinding::new("cmd-enter", RunCurrentStatement, None),
-                KeyBinding::new("cmd-shift-enter", RunAllStatements, None),
-                KeyBinding::new("cmd-s", SaveSqlDraft, None),
-                KeyBinding::new("cmd-i", ToggleInspector, None),
-                KeyBinding::new("cmd-1", SwitchToWorkspace, None),
-                KeyBinding::new("cmd-2", SwitchToCloud, None),
-                KeyBinding::new("cmd-3", SwitchToSettings, None),
-                // Palette keys win over the input's own bindings and the global ⌘↵.
-                KeyBinding::new(
-                    "up",
-                    palette::PaletteSelectPrevious,
-                    Some("CommandPalette > Input"),
-                ),
-                KeyBinding::new(
-                    "down",
-                    palette::PaletteSelectNext,
-                    Some("CommandPalette > Input"),
-                ),
-                KeyBinding::new(
-                    "enter",
-                    palette::PaletteConfirm,
-                    Some("CommandPalette > Input"),
-                ),
-                KeyBinding::new(
-                    "cmd-enter",
-                    palette::PaletteAskInActMode,
-                    Some("CommandPalette > Input"),
-                ),
-            ]);
+            bind_shortcuts(cx);
 
             cx.set_menus(vec![
                 Menu {
@@ -682,4 +689,93 @@ pub fn launch_desktop_app(services: Arc<AppServices>, tokio: TokioHandle) {
                 let _ = shell.update(cx, StudioShell::open_about);
             });
         });
+}
+
+#[cfg(all(test, feature = "preview"))]
+mod shortcut_tests {
+    use super::*;
+    use gpui_kit::Focusable as _;
+    use gpui_kit::test::TestWindowExt as _;
+
+    #[test]
+    fn shortcuts_work_at_startup_and_after_closing_a_focused_overlay() {
+        let state = tempfile::tempdir().unwrap();
+        let repo =
+            ds_local_storage::LocalRepository::open_at(state.path().join("state.sqlite3")).unwrap();
+        let services = AppServices::from_parts(
+            Arc::new(repo),
+            Arc::new(ds_credential_store::MemorySecretStore::new()),
+        );
+        let tokio = tokio::runtime::Runtime::new().unwrap();
+        let app = gpui_kit::TestAppContext::single();
+        let (handle, shell) = app.update(|cx| {
+            gpui_kit::init(cx);
+            ds_design_system::fonts::register_fonts(cx);
+            bind_shortcuts(cx);
+            gpui_kit::open_window(
+                WindowOptions {
+                    show: false,
+                    ..Default::default()
+                },
+                cx,
+                |window, cx| {
+                    cx.new(|cx| StudioShell::new(services, tokio.handle().clone(), window, cx))
+                },
+            )
+            .unwrap()
+        });
+
+        app.update(|cx| {
+            handle
+                .update(cx, |_, window, cx| {
+                    window.render_frame(cx);
+                    window.press("cmd-k", cx);
+                    assert!(shell.read(cx).vm.show_command_palette);
+
+                    window.render_frame(cx);
+                    let palette_focus = shell.read(cx).palette_input.read(cx).focus_handle(cx);
+                    assert!(palette_focus.is_focused(window));
+                    window.press("down", cx);
+                    assert_eq!(shell.read(cx).vm.palette_selected, 1);
+                    window.press("up", cx);
+                    assert_eq!(shell.read(cx).vm.palette_selected, 0);
+                    window.press("escape", cx);
+                    assert!(!shell.read(cx).vm.show_command_palette);
+
+                    window.render_frame(cx);
+                    window.press("cmd-3", cx);
+                    assert_eq!(shell.read(cx).vm.route, Some(AppRoute::Settings));
+
+                    let profile_id = Uuid::new_v4();
+                    shell.update(cx, |this, _| this.vm.selected_profile_id = Some(profile_id));
+                    window.press("cmd-t", cx);
+                    let first_tab_id = shell.read(cx).vm.active_tab_id.unwrap();
+                    shell.update(cx, |this, cx| {
+                        this.sql_input.update(cx, |input, cx| {
+                            input.set_value("SELECT 42;", window, cx);
+                            input.focus(window, cx);
+                        });
+                        this.active_tab_mut().unwrap().dirty = true;
+                    });
+                    window.press("cmd-s", cx);
+                    let drafts = shell.read(cx).services.repo.list_drafts().unwrap();
+                    assert_eq!(drafts.len(), 1);
+                    assert_eq!(drafts[0].id, first_tab_id);
+                    assert_eq!(drafts[0].sql_draft, "SELECT 42;");
+                    let tab = shell.read(cx).active_tab().unwrap();
+                    assert!(!tab.dirty);
+                    assert!(!tab.running_query);
+
+                    window.press("cmd-t", cx);
+                    assert_ne!(shell.read(cx).vm.active_tab_id, Some(first_tab_id));
+                    window.press("cmd-w", cx);
+                    assert_eq!(shell.read(cx).vm.active_tab_id, Some(first_tab_id));
+                    assert_eq!(shell.read(cx).sql_input.read(cx).value(), "SELECT 42;");
+
+                    window.press("cmd-enter", cx);
+                    assert!(shell.read(cx).active_tab().unwrap().running_query);
+                })
+                .unwrap()
+        });
+    }
 }

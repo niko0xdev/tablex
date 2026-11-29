@@ -236,6 +236,37 @@ impl StudioShell {
         cx.notify();
     }
 
+    pub(super) fn select_workspace_tab(
+        &mut self,
+        tab_id: Option<Uuid>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.vm.active_tab_id = tab_id;
+        if let Some(tab) = self.active_tab().filter(|tab| tab.kind == TabKind::Sql) {
+            let draft = tab.sql_text.clone();
+            self.sql_input.update(cx, |input, cx| {
+                input.set_value(draft, window, cx);
+            });
+        }
+        cx.notify();
+    }
+
+    pub(super) fn close_workspace_tab(
+        &mut self,
+        tab_id: Uuid,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.vm.tabs.retain(|tab| tab.id != tab_id);
+        if self.vm.active_tab_id == Some(tab_id) {
+            self.vm.pending_destructive_confirm = None;
+            self.select_workspace_tab(self.vm.tabs.last().map(|tab| tab.id), window, cx);
+        } else {
+            cx.notify();
+        }
+    }
+
     pub(super) fn reload_table_tab(&mut self, tab_id: Uuid, cx: &mut Context<Self>) {
         let Some(tab) = self.vm.tabs.iter().find(|t| t.id == tab_id).cloned() else {
             return;
@@ -317,10 +348,17 @@ impl StudioShell {
         let Some(tab) = self.active_tab().cloned() else {
             return;
         };
-        if tab.kind != TabKind::Sql {
+        if tab.kind != TabKind::Sql
+            || tab.running_query
+            || self.vm.route != Some(AppRoute::Workspace)
+            || self.vm.modal.is_some()
+            || self.vm.show_command_palette
+        {
             return;
         }
-        let sql = self.sql_input.read(cx).value().to_string();
+        let editor = self.sql_input.read(cx);
+        let cursor = editor.cursor();
+        let sql = editor.value().to_string();
         let engine = self
             .vm
             .profiles
@@ -376,7 +414,7 @@ impl StudioShell {
                             &conn.session,
                             conn.generation,
                             &sql,
-                            Some(0),
+                            Some(cursor),
                             run_all,
                             opts,
                         )
