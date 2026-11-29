@@ -1758,6 +1758,7 @@ dependencies = [
  "ds-domain",
  "gpui-kit",
  "serde_json",
+ "tracing",
 ]
 
 [[package]]

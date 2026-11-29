@@ -539,13 +539,14 @@ fn settings_row(
         .child(div().flex_shrink_0().child(control))
 }
 
-/// Segmented control track; add `seg`s as children.
+/// Aurora segmented track (`.tabs`): a `soft` pill; add `seg`s as children. Tracks that
+/// wrap onto two lines override the radius with `radii::PANEL`.
 pub(super) fn seg_track(t: &AstryxTokens) -> Div {
     div()
         .flex()
         .flex_shrink_0()
-        .p(px(2.0))
-        .rounded(px(radii::ELEMENT))
+        .p(px(3.0))
+        .rounded_full()
         .bg(t.surface_raised)
 }
 
@@ -555,10 +556,11 @@ pub(super) fn seg(t: &AstryxTokens, label: &'static str, active: bool, pad: f32)
     div()
         .flex()
         .items_center()
-        .h(px(28.0))
-        .px(px(pad))
-        .rounded(px(8.0))
-        .text_size(px(type_scale::CODE))
+        .justify_center()
+        .h(px(30.0))
+        .px(px(pad + 2.0))
+        .rounded_full()
+        .text_size(px(type_scale::LABEL))
         .child(label)
         .when(active, |el| {
             el.bg(t.surface)
@@ -584,7 +586,7 @@ pub(super) fn switch(t: &AstryxTokens, on: bool) -> Div {
         .p(px(2.0))
         .rounded_full()
         .cursor_pointer()
-        .bg(if on { t.accent } else { t.border_strong })
+        .bg(if on { t.accent } else { t.switch_off })
         .when(on, |el| el.justify_end())
         .child(
             div()

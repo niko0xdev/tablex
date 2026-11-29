@@ -588,7 +588,7 @@ impl StudioShell {
                 .child(
                     div()
                         .size(px(32.0))
-                        .rounded(px(radii::ELEMENT))
+                        .rounded_full()
                         .bg(t.surface_raised)
                         .flex()
                         .items_center()
@@ -792,7 +792,7 @@ impl StudioShell {
                     .id(SharedString::from(format!("conn-more-{pid}")))
                     .flex_shrink_0()
                     .size(px(28.0))
-                    .rounded(px(radii::ELEMENT))
+                    .rounded_full()
                     .flex()
                     .items_center()
                     .justify_center()
@@ -1092,14 +1092,12 @@ impl StudioShell {
                             .child(
                                 page_button(
                                     t,
-                                    ButtonTone::Primary,
+                                    ButtonTone::DangerSolid,
                                     Some(IconName::Trash),
                                     "Delete",
                                     sizes::ELEMENT_MD,
                                     false,
                                 )
-                                .bg(t.danger)
-                                .text_color(t.on_accent)
                                 .id(SharedString::from(format!("conn-del-confirm-{pid}")))
                                 .on_click(cx.listener(
                                     move |this, _, _, cx| {
@@ -1730,7 +1728,7 @@ impl StudioShell {
                             .h(px(30.0))
                             .pl(px(10.0))
                             .pr(px(4.0))
-                            .rounded(px(radii::ELEMENT))
+                            .rounded_full()
                             .bg(t.surface)
                             .self_start()
                             .child(

@@ -1,5 +1,5 @@
-//! Database engine marks: the brand glyph for each `EngineKind`, tinted with the engine's
-//! brand colour so a connection's engine is recognisable at a glance.
+//! Database engine marks: the brand glyph for each `EngineKind` on its own Aurora pastel
+//! tile, so a connection's engine is recognisable at a glance.
 //!
 //! The glyphs are Simple Icons (CC0) masks embedded at compile time and served through
 //! [`StudioAssets`], which wraps the gpui-kit icon catalogue. A mark never stands alone:
@@ -14,7 +14,7 @@ use gpui_kit::{
     svg,
 };
 
-use crate::tokens::AstryxTokens;
+use crate::tokens::{AstryxTokens, Tint};
 
 const POSTGRES_SVG: &[u8] = include_bytes!("../assets/engines/postgresql.svg");
 const MYSQL_SVG: &[u8] = include_bytes!("../assets/engines/mysql.svg");
@@ -63,21 +63,21 @@ pub fn engine_icon_path(engine: EngineKind) -> &'static str {
     }
 }
 
-/// Brand tint for an engine mark as `(glyph, tile)` hex colours for the given mode.
-///
-/// Light mode uses each project's own brand colour on a pale tile; dark mode lifts the
-/// glyph so it keeps at least 3:1 against its tile (WCAG 1.4.11, non-text contrast).
-pub fn engine_brand_hex(engine: EngineKind, dark: bool) -> (u32, u32) {
-    match (engine, dark) {
-        (EngineKind::Postgres, false) => (0x336791, 0xE6EEF6),
-        (EngineKind::Postgres, true) => (0x9DBFE3, 0x22344A),
-        (EngineKind::Mysql, false) => (0x00618A, 0xE3F1F6),
-        (EngineKind::Mysql, true) => (0x7FC4E0, 0x1C3640),
-        (EngineKind::MariaDb, false) => (0x003545, 0xF6ECE7),
-        (EngineKind::MariaDb, true) => (0xE0A890, 0x40291F),
-        (EngineKind::Sqlite, false) => (0x0F80CC, 0xE4F1FA),
-        (EngineKind::Sqlite, true) => (0x8CCBF2, 0x183549),
+/// The Aurora pastel tile an engine's mark sits on. Each engine gets a different tile so
+/// neighbouring connections read apart even before the glyph shape is noticed.
+pub fn engine_tint(engine: EngineKind) -> Tint {
+    match engine {
+        EngineKind::Postgres => Tint::Sky,
+        EngineKind::Mysql => Tint::Butter,
+        EngineKind::MariaDb => Tint::Peach,
+        EngineKind::Sqlite => Tint::Mint,
     }
+}
+
+/// Tint for an engine mark as `(glyph, tile)` hex colours for the given mode, taken from
+/// the Aurora pastel tiles (at least 4.5:1 in both modes).
+pub fn engine_brand_hex(engine: EngineKind, dark: bool) -> (u32, u32) {
+    engine_tint(engine).hex(dark)
 }
 
 /// Brand tint as GPUI colours: `(glyph, tile)`.
@@ -86,7 +86,7 @@ pub fn engine_brand(engine: EngineKind, tokens: &AstryxTokens) -> (Hsla, Hsla) {
     (rgb(fg).into(), rgb(bg).into())
 }
 
-/// The bare engine glyph at `size` points, tinted with its brand colour.
+/// The bare engine glyph at `size` points, tinted with its tile colour.
 pub fn engine_glyph(tokens: &AstryxTokens, engine: EngineKind, size: f32) -> gpui_kit::Svg {
     let (fg, _) = engine_brand(engine, tokens);
     svg()

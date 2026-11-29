@@ -623,7 +623,7 @@ impl StudioShell {
                         None => div()
                             .flex_shrink_0()
                             .size(px(24.0))
-                            .rounded(px(8.0))
+                            .rounded_full()
                             .bg(t.surface_raised)
                             .flex()
                             .items_center()

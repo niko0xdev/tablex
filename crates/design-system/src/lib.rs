@@ -1,9 +1,12 @@
-//! Astryx Native design system for Database Studio.
+//! Aurora design system for Database Studio: warm paper neutrals, a violet accent, pill
+//! controls, floating surfaces, and the Plus Jakarta Sans and IBM Plex Mono typefaces.
 //!
-//! Reference: `meta/astryx` (`00417ea53de4`, MIT). Native Rust GPUI port — zero React/StyleX/WebView.
+//! Type names keep their historical `Astryx` prefix so feature code reads stable semantic
+//! roles; only the values and shapes behind them follow Aurora.
 
 pub mod components;
 pub mod engine;
+pub mod fonts;
 pub mod syntax;
 pub mod tokens;
 

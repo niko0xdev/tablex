@@ -281,7 +281,7 @@ impl StudioShell {
                     .items_center()
                     .justify_center()
                     .size(px(28.0))
-                    .rounded(px(radii::ELEMENT))
+                    .rounded_full()
                     .cursor_pointer()
                     .hover(move |s| s.bg(hover))
                     .child(lucide(
