@@ -241,3 +241,9 @@ Release candidate verification on 29/11/2026, macOS ARM64:
 - The v0.1.4 GitHub release download passed SHA-256 and image integrity verification. Gatekeeper rejected the disk image because it has no usable signature. The local signing check found no valid identity. Public download and E2E verification depend on creating and publishing a notarised candidate.
 - On the v0.1.4 base, `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings`, and `cargo test --workspace --locked` passed on macOS ARM64. The workspace suite reported 246 passed, no failures, and four ignored. The compiled live Agent test separately passed with `DS_LIVE_AGENT=codex` against disposable SQLite data, returning the expected totals after the approved read.
 - `cargo audit --no-fetch` reported zero known vulnerabilities and nine unmaintained dependency warnings against the local RustSec database. The PR's hosted macOS job did not run any steps. GitHub reported recent account payment failures or the spending limit as the reason.
+
+## Local agent documentation (29/11/2026)
+
+- Diagram Design at `795eec4` passed `self_check.py` and `verify_geometry.py` for both standalone diagrams. The exported SVGs render inline in the documentation. Chrome displayed both HTML and SVG figures at 1,440 px and 390 px, with scrolling contained to the figure on mobile. The policy examples opened and closed by keyboard, and the HTML generated no external requests.
+- Relative Markdown links, heading anchors, and image paths passed local checks. The guide distinguishes CLI execution on the Mac from provider inference, and documents the planning context and opt-in summary data against the current source.
+- `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings`, and `cargo test --workspace --locked` passed on macOS ARM64 (246 passed, no failures, and four ignored).

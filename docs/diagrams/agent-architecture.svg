@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 720" role="img" aria-labelledby="agent-architecture-title agent-architecture-desc" id="agent-architecture-root">
+<title id="agent-architecture-title">TableX and the local agent</title>
+<desc id="agent-architecture-desc">The CLI proposes SQL. TableX holds the database session and executes permitted steps. The CLI may use a remote model provider.</desc>
+<defs>
+      <style>#agent-architecture-root { color: #1F1D1A; }
+      #agent-architecture-root header p, #agent-architecture-root section p { max-width: 70ch; }
+      #agent-architecture-root figure { margin: 0; }
+      #agent-architecture-root .viewport { overflow-x: auto; border: 1px solid #D2CDC2; border-radius: 8px; }
+      #agent-architecture-root .viewport svg { display: block; width: 100%; min-width: 1280px; height: auto; }
+      #agent-architecture-root :focus-visible { outline: 2px solid #6D28D9; outline-offset: 3px; }
+      #agent-architecture-root figcaption { margin: .8rem 0 1.6rem; color: #5F5A52; }
+      #agent-architecture-root details { margin: .65rem 0; padding: .75rem 1rem; background: #FFFFFF; border: 1px solid #D2CDC2; border-radius: 6px; }
+      #agent-architecture-root summary { cursor: pointer; font-weight: 700; }
+      #agent-architecture-root details p { margin-bottom: .25rem; }
+      @media print {
+#agent-architecture-root .viewport { overflow: visible; }
+      #agent-architecture-root .viewport svg { min-width: 0; }
+}</style><marker id="agent-architecture-base" viewBox="0 0 8 8" refX="8" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L8,4 L0,8 Z" fill="#5F5A52"/></marker><marker id="agent-architecture-accent" viewBox="0 0 8 8" refX="8" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L8,4 L0,8 Z" fill="#6D28D9"/></marker><marker id="agent-architecture-link" viewBox="0 0 8 8" refX="8" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L8,4 L0,8 Z" fill="#0E7490"/></marker></defs>
+<rect x="0" y="0" width="1280" height="720" rx="0" fill="#F5F3EE" stroke="none" />
+<rect x="40" y="56" width="864" height="608" rx="8" fill="#EFECE5" stroke="#D2CDC2" stroke-dasharray="6 5"/>
+<rect x="80" y="116" width="364" height="364" rx="8" fill="#F5F3EE" stroke="#D2CDC2" />
+<text x="64" y="91" fill="#5F5A52" font-family="IBM Plex Mono, ui-monospace, monospace" font-size="15" font-weight="600" text-anchor="start">YOUR MAC</text>
+<text x="100" y="145" fill="#5F5A52" font-family="IBM Plex Mono, ui-monospace, monospace" font-size="13" font-weight="600" text-anchor="start">TABLEX PROCESS</text>
+<text x="984" y="128" fill="#5F5A52" font-family="IBM Plex Mono, ui-monospace, monospace" font-size="13" font-weight="600" text-anchor="start">MODEL PROVIDER</text>
+<path d="M412 208 H580" fill="none" stroke="#6D28D9" stroke-width="1.8"  marker-end="url(#agent-architecture-accent)"/>
+<path d="M860 208 H984" fill="none" stroke="#0E7490" stroke-width="1.8" stroke-dasharray="5 4" marker-end="url(#agent-architecture-link)"/>
+<path d="M262 260 V340" fill="none" stroke="#6D28D9" stroke-width="1.8"  marker-end="url(#agent-architecture-accent)"/>
+<path d="M412 392 H580" fill="none" stroke="#5F5A52" stroke-width="1.8"  marker-end="url(#agent-architecture-base)"/>
+<path d="M262 444 V560 Q262 568 270 568 H580" fill="none" stroke="#5F5A52" stroke-width="1.8"  marker-end="url(#agent-architecture-base)"/>
+<path d="M412 432 H492 Q500 432 500 440 V472 Q500 480 508 480 H1104 Q1112 480 1112 488 V520" fill="none" stroke="#0E7490" stroke-width="1.8"  marker-end="url(#agent-architecture-link)"/>
+<rect x="434.0" y="182" width="124" height="20" rx="2" fill="#F5F3EE" stroke="none" /><text x="496" y="197" fill="#5F5A52" font-family="IBM Plex Mono, ui-monospace, monospace" font-size="13" font-weight="500" text-anchor="middle">PROMPT / PLAN</text>
+<rect x="864.0" y="182" width="116" height="20" rx="2" fill="#F5F3EE" stroke="none" /><text x="922" y="197" fill="#5F5A52" font-family="IBM Plex Mono, ui-monospace, monospace" font-size="13" font-weight="500" text-anchor="middle">PROVIDER API</text>
+<rect x="274.0" y="289" width="128" height="20" rx="2" fill="#F5F3EE" stroke="none" /><text x="338" y="304" fill="#5F5A52" font-family="IBM Plex Mono, ui-monospace, monospace" font-size="13" font-weight="500" text-anchor="middle">ALLOWED STEP</text>
+<rect x="440.0" y="366" width="112" height="20" rx="2" fill="#F5F3EE" stroke="none" /><text x="496" y="381" fill="#5F5A52" font-family="IBM Plex Mono, ui-monospace, monospace" font-size="13" font-weight="500" text-anchor="middle">READ SECRET</text>
+<rect x="402.0" y="542" width="48" height="20" rx="2" fill="#F5F3EE" stroke="none" /><text x="426" y="557" fill="#5F5A52" font-family="IBM Plex Mono, ui-monospace, monospace" font-size="13" font-weight="500" text-anchor="middle">SQL</text>
+<rect x="699.0" y="454" width="138" height="20" rx="2" fill="#F5F3EE" stroke="none" /><text x="768" y="469" fill="#5F5A52" font-family="IBM Plex Mono, ui-monospace, monospace" font-size="13" font-weight="500" text-anchor="middle">DRIVER / ROUTE</text>
+<rect x="112" y="156" width="300" height="104" rx="6" fill="#EFE9FF" stroke="#6D28D9" /><text x="132" y="195" fill="#1F1D1A" font-family="Plus Jakarta Sans, system-ui, sans-serif" font-size="23" font-weight="700" text-anchor="start">Ask workspace</text><text x="132" y="225" fill="#5F5A52" font-family="IBM Plex Mono, ui-monospace, monospace" font-size="15" font-weight="500" text-anchor="start">Question · plan · review</text>
+<rect x="112" y="340" width="300" height="104" rx="6" fill="#FFFFFF" stroke="#D2CDC2" /><text x="132" y="379" fill="#1F1D1A" font-family="Plus Jakarta Sans, system-ui, sans-serif" font-size="23" font-weight="700" text-anchor="start">Query engine</text><text x="132" y="409" fill="#5F5A52" font-family="IBM Plex Mono, ui-monospace, monospace" font-size="15" font-weight="500" text-anchor="start">Connection · driver · SQL</text>
+<rect x="580" y="156" width="280" height="104" rx="6" fill="#FFFFFF" stroke="#D2CDC2" /><text x="600" y="195" fill="#1F1D1A" font-family="Plus Jakarta Sans, system-ui, sans-serif" font-size="23" font-weight="700" text-anchor="start">Local agent CLI</text><text x="600" y="225" fill="#5F5A52" font-family="IBM Plex Mono, ui-monospace, monospace" font-size="15" font-weight="500" text-anchor="start">Planning subprocess</text>
+<rect x="580" y="340" width="280" height="104" rx="6" fill="#FFFFFF" stroke="#D2CDC2" /><text x="600" y="379" fill="#1F1D1A" font-family="Plus Jakarta Sans, system-ui, sans-serif" font-size="23" font-weight="700" text-anchor="start">macOS Keychain</text><text x="600" y="409" fill="#5F5A52" font-family="IBM Plex Mono, ui-monospace, monospace" font-size="15" font-weight="500" text-anchor="start">Saved DB credentials</text>
+<rect x="580" y="520" width="280" height="96" rx="6" fill="#FFFFFF" stroke="#D2CDC2" /><text x="600" y="559" fill="#1F1D1A" font-family="Plus Jakarta Sans, system-ui, sans-serif" font-size="23" font-weight="700" text-anchor="start">SQLite file</text><text x="600" y="589" fill="#5F5A52" font-family="IBM Plex Mono, ui-monospace, monospace" font-size="15" font-weight="500" text-anchor="start">On this Mac</text>
+<rect x="984" y="156" width="256" height="104" rx="6" fill="#FFFFFF" stroke="#D2CDC2" /><text x="1004" y="195" fill="#1F1D1A" font-family="Plus Jakarta Sans, system-ui, sans-serif" font-size="23" font-weight="700" text-anchor="start">Remote inference</text><text x="1004" y="225" fill="#5F5A52" font-family="IBM Plex Mono, ui-monospace, monospace" font-size="15" font-weight="500" text-anchor="start">If the CLI uses it</text>
+<rect x="984" y="520" width="256" height="96" rx="6" fill="#FFFFFF" stroke="#D2CDC2" /><text x="1004" y="559" fill="#1F1D1A" font-family="Plus Jakarta Sans, system-ui, sans-serif" font-size="23" font-weight="700" text-anchor="start">Database server</text><text x="1004" y="589" fill="#5F5A52" font-family="IBM Plex Mono, ui-monospace, monospace" font-size="15" font-weight="500" text-anchor="start">Postgres · MySQL family</text>
+</svg>
