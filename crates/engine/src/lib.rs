@@ -41,11 +41,10 @@ pub struct AppServices {
 
 impl AppServices {
     pub fn bootstrap_production() -> AppResult<Arc<Self>> {
-        // Data saved under an earlier bundle identifier (Database Studio) moves to the current
-        // folder before the state database is opened; Keychain items move on first read.
+        // State saved under an earlier bundle identifier is copied to the current folder before the state database is opened; Keychain items move on first read.
         match migrate_legacy_app_support(DEFAULT_BUNDLE_ID, LEGACY_BUNDLE_IDS)? {
-            LegacyMigration::Moved { .. } => {
-                tracing::info!("Moved app data from an earlier bundle identifier")
+            LegacyMigration::Copied { .. } => {
+                tracing::info!("Imported app data from an earlier bundle identifier")
             }
             LegacyMigration::AlreadyPresent | LegacyMigration::NothingToMigrate => {}
         }

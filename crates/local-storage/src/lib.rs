@@ -19,7 +19,7 @@ use uuid::Uuid;
 
 pub const DEFAULT_BUNDLE_ID: &str = "dev.tablex.app";
 /// Bundle identifiers the app shipped under before, newest first. Their app support folders
-/// are moved to `DEFAULT_BUNDLE_ID` on first launch (`migrate_legacy_app_support`).
+/// are used as the source for the first-launch state snapshot.
 pub const LEGACY_BUNDLE_IDS: &[&str] = &["dev.databasestudio.app"];
 const CURRENT_SCHEMA_VERSION: i64 = 2;
 
@@ -28,18 +28,14 @@ const CURRENT_SCHEMA_VERSION: i64 = 2;
 pub enum LegacyMigration {
     /// The folder for the current identifier already exists, so nothing was touched.
     AlreadyPresent,
-    /// No folder from an earlier identifier was found.
+    /// No state database from an earlier identifier was found.
     NothingToMigrate,
-    /// The folder of an earlier identifier was moved to the current one.
-    Moved { from: PathBuf, to: PathBuf },
+    /// A consistent snapshot of the earlier state database was installed.
+    Copied { from: PathBuf, to: PathBuf },
 }
 
-/// Moves the app support folder of the newest earlier bundle identifier that has one to the
-/// folder for `bundle_id`, so saved profiles, settings, and history survive a rename.
-///
-/// Nothing is moved when the current folder already exists, and a symbolic link in place of a
-/// legacy folder is ignored rather than followed. The move is a single `rename` within the same
-/// parent folder, so it either happens completely or not at all.
+/// Takes a consistent snapshot of the previous state database on first launch.
+/// Saved profiles, settings, and history carry over while the old app retains its own files.
 pub fn migrate_legacy_app_support(
     bundle_id: &str,
     legacy_ids: &[&str],
@@ -62,25 +58,55 @@ pub fn migrate_legacy_dir(
     legacy_ids: &[&str],
 ) -> AppResult<LegacyMigration> {
     let to = base.join(bundle_id);
-    if std::fs::symlink_metadata(&to).is_ok() {
-        return Ok(LegacyMigration::AlreadyPresent);
+    match std::fs::symlink_metadata(&to) {
+        Ok(_) => return Ok(LegacyMigration::AlreadyPresent),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => {
+            return Err(AppError::local_storage(format!(
+                "Unable to inspect app data: {error}"
+            )));
+        }
     }
+
     for legacy in legacy_ids {
         let from = base.join(legacy);
-        let is_real_dir = std::fs::symlink_metadata(&from)
-            .map(|m| m.file_type().is_dir())
-            .unwrap_or(false);
-        if !is_real_dir {
+        if !std::fs::symlink_metadata(&from).is_ok_and(|meta| meta.is_dir()) {
             continue;
         }
-        std::fs::rename(&from, &to).map_err(|e| {
-            AppError::local_storage(format!(
-                "Failed to move app data from {} to {}: {e}",
-                from.display(),
-                to.display()
-            ))
-        })?;
-        return Ok(LegacyMigration::Moved { from, to });
+        let source = from.join("state.sqlite3");
+        match std::fs::symlink_metadata(&source) {
+            Ok(meta) if meta.is_file() => {}
+            Ok(_) => continue,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => {
+                return Err(AppError::local_storage(format!(
+                    "Unable to inspect legacy state: {error}"
+                )));
+            }
+        }
+        let snapshot_error = |error: &dyn std::fmt::Display| {
+            AppError::local_storage(format!("Unable to migrate legacy state: {error}"))
+        };
+        let staging = tempfile::tempdir_in(base).map_err(|error| snapshot_error(&error))?;
+        let staged_db = staging.path().join("state.sqlite3");
+        let conn = Connection::open_with_flags(&source, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .map_err(|error| snapshot_error(&error))?;
+        conn.backup(rusqlite::MAIN_DB, &staged_db, rusqlite::backup::NO_PROGRESS)
+            .map_err(|error| snapshot_error(&error))?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&staged_db, std::fs::Permissions::from_mode(0o600))
+                .map_err(|error| snapshot_error(&error))?;
+        }
+        // Publish the complete snapshot in one step. A parallel first launch can win the rename.
+        if let Err(error) = std::fs::rename(staging.path(), &to) {
+            if std::fs::symlink_metadata(&to).is_ok() {
+                return Ok(LegacyMigration::AlreadyPresent);
+            }
+            return Err(snapshot_error(&error));
+        }
+        return Ok(LegacyMigration::Copied { from, to });
     }
     Ok(LegacyMigration::NothingToMigrate)
 }
@@ -637,27 +663,30 @@ mod tests {
     use tempfile::TempDir;
 
     #[test]
-    fn legacy_app_support_folder_moves_with_its_saved_profiles() {
+    fn legacy_state_is_copied_with_a_wal_connection_open() {
         let base = TempDir::new().unwrap();
         let legacy = base.path().join(LEGACY_BUNDLE_IDS[0]);
         let repo = LocalRepository::open_at(legacy.join("state.sqlite3")).unwrap();
         let profile = ConnectionProfile::new_sqlite("local", "/tmp/a.sqlite3".into());
         repo.upsert_profile(&profile).unwrap();
-        drop(repo);
+        assert!(legacy.join("state.sqlite3-wal").exists());
 
         let outcome =
             migrate_legacy_dir(base.path(), DEFAULT_BUNDLE_ID, LEGACY_BUNDLE_IDS).unwrap();
         let current = base.path().join(DEFAULT_BUNDLE_ID);
         assert_eq!(
             outcome,
-            LegacyMigration::Moved {
+            LegacyMigration::Copied {
                 from: legacy.clone(),
                 to: current.clone()
             }
         );
-        assert!(!legacy.exists());
-        let repo = LocalRepository::open_at(current.join("state.sqlite3")).unwrap();
-        let profiles = repo.list_profiles().unwrap();
+        let current_repo = LocalRepository::open_at(current.join("state.sqlite3")).unwrap();
+        let profiles = current_repo.list_profiles().unwrap();
+        let legacy_only = ConnectionProfile::new_sqlite("legacy only", "/tmp/b.sqlite3".into());
+        repo.upsert_profile(&legacy_only).unwrap();
+        assert_eq!(repo.list_profiles().unwrap().len(), 2);
+        assert_eq!(current_repo.list_profiles().unwrap().len(), 1);
         assert_eq!(profiles.len(), 1);
         assert_eq!(profiles[0].id, profile.id);
 

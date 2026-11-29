@@ -67,6 +67,8 @@ pub const LEGACY_KEYCHAIN_SERVICES: &[&str] = &["dev.databasestudio.app"];
 pub enum KeychainFailure {
     /// `Security.framework` returned this `OSStatus`.
     Status(i32),
+    /// A create-only operation found an existing item.
+    AlreadyExists,
     /// Persistent Keychain storage is not available on this platform.
     Unsupported,
 }
@@ -75,6 +77,7 @@ impl KeychainFailure {
     fn detail(self) -> String {
         match self {
             Self::Status(code) => format!("Keychain error code: {code}"),
+            Self::AlreadyExists => "A Keychain item already exists".into(),
             Self::Unsupported => "Keychain storage is not available on this platform".into(),
         }
     }
@@ -84,6 +87,8 @@ impl KeychainFailure {
 /// one; tests use an in-memory stand-in.
 pub trait KeychainBackend: Send + Sync {
     fn set(&self, service: &str, account: &str, secret: &[u8]) -> Result<(), KeychainFailure>;
+    /// Creates a new item, returning `AlreadyExists` without changing an existing item.
+    fn create(&self, service: &str, account: &str, secret: &[u8]) -> Result<(), KeychainFailure>;
     /// `Ok(None)` when no item exists.
     fn get(&self, service: &str, account: &str) -> Result<Option<Vec<u8>>, KeychainFailure>;
     /// `Ok(())` when no item exists.
@@ -102,6 +107,25 @@ impl KeychainBackend for SystemKeychain {
         {
             security_framework::passwords::set_generic_password(service, account, secret)
                 .map_err(|e| KeychainFailure::Status(e.code()))
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            let _ = (service, account, secret);
+            Err(KeychainFailure::Unsupported)
+        }
+    }
+
+    fn create(&self, service: &str, account: &str, secret: &[u8]) -> Result<(), KeychainFailure> {
+        #[cfg(target_os = "macos")]
+        {
+            use security_framework::os::macos::keychain::SecKeychain;
+            const ERR_SEC_DUPLICATE_ITEM: i32 = -25299;
+            SecKeychain::default()
+                .and_then(|keychain| keychain.add_generic_password(service, account, secret))
+                .map_err(|error| match error.code() {
+                    ERR_SEC_DUPLICATE_ITEM => KeychainFailure::AlreadyExists,
+                    code => KeychainFailure::Status(code),
+                })
         }
         #[cfg(not(target_os = "macos"))]
         {
@@ -196,12 +220,25 @@ impl KeychainSecretStore {
             let Some(bytes) = self.backend.get(legacy, handle).map_err(Self::read_error)? else {
                 continue;
             };
-            if self.backend.set(&self.service, handle, &bytes).is_ok() {
-                // Best effort: a leftover legacy item is harmless and is removed with the
-                // profile, because `delete` clears legacy services too.
-                let _ = self.backend.delete(legacy, handle);
+            let secret = Self::decode(bytes)?;
+            match self
+                .backend
+                .create(&self.service, handle, secret.expose().as_bytes())
+            {
+                Ok(()) => {
+                    let _ = self.backend.delete(legacy, handle);
+                }
+                Err(KeychainFailure::AlreadyExists) => {
+                    return self
+                        .backend
+                        .get(&self.service, handle)
+                        .map_err(Self::read_error)?
+                        .map(Self::decode)
+                        .transpose();
+                }
+                Err(_) => {}
             }
-            return Self::decode(bytes).map(Some);
+            return Ok(Some(secret));
         }
         Ok(None)
     }
@@ -221,7 +258,7 @@ impl SecretStore for KeychainSecretStore {
                 KeychainFailure::Unsupported => AppError::unsupported(
                     "Persistent Keychain storage is only implemented for macOS",
                 ),
-                KeychainFailure::Status(_) => AppError::new(
+                KeychainFailure::Status(_) | KeychainFailure::AlreadyExists => AppError::new(
                     ErrorCategory::PermissionDenied,
                     "Unable to store credential in macOS Keychain",
                 )
@@ -251,7 +288,11 @@ impl SecretStore for KeychainSecretStore {
 
     fn delete(&self, handle: &str) -> AppResult<()> {
         self.ephemeral.delete(handle)?;
-        for service in std::iter::once(&self.service).chain(&self.legacy_services) {
+        for service in self
+            .legacy_services
+            .iter()
+            .chain(std::iter::once(&self.service))
+        {
             self.backend.delete(service, handle).map_err(|failure| {
                 AppError::new(
                     ErrorCategory::PermissionDenied,
@@ -325,6 +366,7 @@ mod tests {
     struct FakeKeychain {
         items: Arc<Mutex<FakeItems>>,
         failing_service: Option<String>,
+        saved_during_migration: Option<Vec<u8>>,
     }
 
     impl FakeKeychain {
@@ -353,6 +395,31 @@ mod tests {
                 .unwrap()
                 .insert((service.to_string(), account.to_string()), secret.to_vec());
             Ok(())
+        }
+
+        fn create(
+            &self,
+            service: &str,
+            account: &str,
+            secret: &[u8],
+        ) -> Result<(), KeychainFailure> {
+            if self.failing_service.as_deref() == Some(service) {
+                return Err(KeychainFailure::Status(-25293));
+            }
+            let mut items = self.items.lock().unwrap();
+            let key = (service.to_string(), account.to_string());
+            if let Some(value) = &self.saved_during_migration {
+                items.insert(key.clone(), value.clone());
+            }
+            match items.entry(key) {
+                std::collections::hash_map::Entry::Vacant(slot) => {
+                    slot.insert(secret.to_vec());
+                    Ok(())
+                }
+                std::collections::hash_map::Entry::Occupied(_) => {
+                    Err(KeychainFailure::AlreadyExists)
+                }
+            }
         }
 
         fn get(&self, service: &str, account: &str) -> Result<Option<Vec<u8>>, KeychainFailure> {
@@ -420,6 +487,20 @@ mod tests {
         assert_eq!(secret.expose(), "old-pw");
         assert!(fake.has(OLD, "profile:1:db_auth"));
         assert!(!fake.has(NEW, "profile:1:db_auth"));
+    }
+
+    #[test]
+    fn migration_preserves_a_concurrently_saved_password() {
+        let fake = FakeKeychain {
+            saved_during_migration: Some(b"new-pw".to_vec()),
+            ..FakeKeychain::default()
+        };
+        let handle = "profile:1:db_auth";
+        fake.insert(OLD, handle, "old-pw");
+        let store = store_over(&fake);
+
+        assert_eq!(store.get(handle).unwrap().unwrap().expose(), "new-pw");
+        assert_eq!(fake.get(NEW, handle).unwrap().unwrap(), b"new-pw");
     }
 
     #[test]

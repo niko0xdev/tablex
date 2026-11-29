@@ -190,8 +190,6 @@ The app is renamed from Database Studio to TableX for 0.1.1: app and menu names,
 
 | Area | What changed | Evidence |
 |---|---|---|
-| App data | `migrate_legacy_app_support` moves `~/Library/Application Support/dev.databasestudio.app` to `dev.tablex.app` with one `rename` before the state database opens; it does nothing when the new folder exists and ignores a linked legacy folder. | `ds-local-storage` unit tests; `--self-check` from the DMG with a copy of real 0.1.0 data under a temporary `HOME`: 2 saved profiles carried over, second launch untouched |
-| Keychain | `KeychainSecretStore` reads a missing secret from `dev.databasestudio.app`, copies it to `dev.tablex.app`, and removes the old item; if the copy fails the old item is kept. Deleting a secret clears both services. | `ds-credential-store` unit tests with a fake Keychain; ignored live test against the login Keychain with throwaway services → PASS, no items left |
+| App data | Import a consistent snapshot of the legacy SQLite database, then publish the completed snapshot in the new directory. The old database stays in place. | `cargo test --locked -p ds-local-storage -p ds-credential-store` passed, including a snapshot with an open legacy WAL connection and a second launch. |
+| Keychain | Create the new item only if absent. If a concurrent save wins, use the current item. A failed copy leaves the legacy item available. | Same command passed, including a regression test for a save during migration. |
 | Logs | New logs go to `~/Library/Logs/dev.tablex.app`; the old `dev.databasestudio.app` log folder is left in place. | Docs |
-
-Gates on 29/11/2026: `cargo fmt --all -- --check` → PASS; `cargo clippy --workspace --all-targets --all-features -- -D warnings` → PASS; `cargo test --workspace` → PASS (244 passed, 0 failed). `packaging/macos/build_dmg.sh` → `TableX.app` 38 MB, `TableX-0.1.1-arm64.dmg` 12 MB, signature verified, `Applications` link present, checksum file names the DMG only.

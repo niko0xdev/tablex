@@ -2,7 +2,7 @@
 
 A lightweight, local-first, cloud-native, **AI-first** database client for macOS (Apple Silicon ARM64), built in Rust with **GPUI** (`gpui-kit`) and an internal **Astryx Native** design system (Astryx "Neutral" theme).
 
-TableX was called Database Studio up to 0.1.0. On first launch, TableX moves saved profiles, settings, and history from `~/Library/Application Support/dev.databasestudio.app` to `dev.tablex.app`, and moves each saved password from the old Keychain service the first time it is used (macOS may ask once to allow access to an item the old app saved).
+TableX was called Database Studio up to 0.1.0. Quit Database Studio before your first launch of TableX so the snapshot includes your latest changes. TableX copies saved profiles, settings, and history from `~/Library/Application Support/dev.databasestudio.app` to `dev.tablex.app`. Changes made later in either app stay in that app. Saved passwords move from the old Keychain service on first use, and macOS may ask for access to an item the old app saved.
 
 ## Highlights
 
