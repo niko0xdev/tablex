@@ -247,3 +247,8 @@ Release candidate verification on 29/11/2026, macOS ARM64:
 - Diagram Design at `795eec4` passed `self_check.py` and `verify_geometry.py` for both standalone diagrams. The exported SVGs render inline in the documentation. Chrome displayed both HTML and SVG figures at 1,440 px and 390 px, with scrolling contained to the figure on mobile. The policy examples opened and closed by keyboard, and the HTML generated no external requests.
 - Relative Markdown links, heading anchors, and image paths passed local checks. The guide distinguishes CLI execution on the Mac from provider inference, and documents the planning context and opt-in summary data against the current source.
 - `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings`, and `cargo test --workspace --locked` passed on macOS ARM64 (246 passed, no failures, and four ignored).
+
+## Donation QR codes (29/11/2026)
+
+- The supplied wallet addresses passed the EVM mixed-case checksum, Bitcoin mainnet Bech32, and Solana 32-byte Base58 format checks. ZXing-C++ decoded all four PNGs at native size and at the 144 px README display size. Each QR matched its printed address, with chain IDs 1 and 56 distinguishing Ethereum and BNB Smart Chain.
+- The README links to the standalone sponsor page through an Aurora-coloured image button. The target, image paths, and all four QR payloads were checked again after moving the addresses to that page.

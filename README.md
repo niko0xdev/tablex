@@ -51,3 +51,5 @@ cargo test --workspace --locked
 See [Contributing](CONTRIBUTING.md) for the full checks and packaging command, [Security](SECURITY.md) for private reporting, and the [runbooks](docs/runbooks/README.md) for connection and migration troubleshooting.
 
 TableX is released under the [MIT Licence](LICENSE). See [third-party notices](THIRD_PARTY_NOTICES.md) for bundled assets.
+
+[![Buy me a coffee – sponsor TableX](docs/donations/sponsor.png)](SPONSOR.md)
