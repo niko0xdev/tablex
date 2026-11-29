@@ -70,8 +70,15 @@ pub fn migrate_legacy_dir(
 
     for legacy in legacy_ids {
         let from = base.join(legacy);
-        if !std::fs::symlink_metadata(&from).is_ok_and(|meta| meta.is_dir()) {
-            continue;
+        match std::fs::symlink_metadata(&from) {
+            Ok(meta) if meta.is_dir() => {}
+            Ok(_) => continue,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => {
+                return Err(AppError::local_storage(format!(
+                    "Unable to inspect legacy app data: {error}"
+                )));
+            }
         }
         let source = from.join("state.sqlite3");
         match std::fs::symlink_metadata(&source) {
@@ -87,7 +94,15 @@ pub fn migrate_legacy_dir(
         let snapshot_error = |error: &dyn std::fmt::Display| {
             AppError::local_storage(format!("Unable to migrate legacy state: {error}"))
         };
-        let staging = tempfile::tempdir_in(base).map_err(|error| snapshot_error(&error))?;
+        let mut staging = tempfile::Builder::new();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            staging.permissions(std::fs::Permissions::from_mode(0o700));
+        }
+        let staging = staging
+            .tempdir_in(base)
+            .map_err(|error| snapshot_error(&error))?;
         let staged_db = staging.path().join("state.sqlite3");
         let conn = Connection::open_with_flags(&source, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
             .map_err(|error| snapshot_error(&error))?;
@@ -681,6 +696,22 @@ mod tests {
                 to: current.clone()
             }
         );
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(
+                std::fs::metadata(&current).unwrap().permissions().mode() & 0o777,
+                0o700
+            );
+            assert_eq!(
+                std::fs::metadata(current.join("state.sqlite3"))
+                    .unwrap()
+                    .permissions()
+                    .mode()
+                    & 0o777,
+                0o600
+            );
+        }
         let current_repo = LocalRepository::open_at(current.join("state.sqlite3")).unwrap();
         let profiles = current_repo.list_profiles().unwrap();
         let legacy_only = ConnectionProfile::new_sqlite("legacy only", "/tmp/b.sqlite3".into());
