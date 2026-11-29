@@ -1939,9 +1939,7 @@ impl StudioShell {
                                 .text_size(px(type_scale::LABEL))
                                 .line_height(px(19.0))
                                 .text_color(t.text_primary)
-                                .child(what_to_do(&format!(
-                                    "{r} Database Studio never stores agent keys."
-                                )))
+                                .child(what_to_do(&format!("{r} TableX never stores agent keys.")))
                         }))
                         .child(actions),
                 );
@@ -2676,7 +2674,7 @@ impl StudioShell {
                 Some(p) if p.environment.is_production() => (
                     "Blocked on production.".to_string(),
                     format!(
-                        "{} opens read-only, so this write cannot run from Database Studio. Copy the SQL into your change process instead.",
+                        "{} opens read-only, so this write cannot run from TableX. Copy the SQL into your change process instead.",
                         p.name
                     ),
                 ),

@@ -1,4 +1,4 @@
-//! Native macOS GPUI shell for Database Studio, AI-first on the Astryx design system.
+//! Native macOS GPUI shell for TableX, AI-first on the Astryx design system.
 //!
 //! Structure:
 //! - A unified title bar (new chat, `⌘K` search-or-ask, theme switch).
@@ -65,7 +65,7 @@ use crate::state::{
 };
 
 actions!(
-    database_studio,
+    tablex,
     [
         OpenCommandPalette,
         NewThread,
@@ -602,12 +602,12 @@ pub fn launch_desktop_app(services: Arc<AppServices>, tokio: TokioHandle) {
 
             cx.set_menus(vec![
                 Menu {
-                    name: "Database Studio".into(),
+                    name: "TableX".into(),
                     disabled: false,
                     items: vec![
                         MenuItem::action("Settings...", SwitchToSettings),
                         MenuItem::separator(),
-                        MenuItem::action("Quit Database Studio", QuitApp),
+                        MenuItem::action("Quit TableX", QuitApp),
                     ],
                 },
                 Menu {
@@ -672,6 +672,6 @@ pub fn launch_desktop_app(services: Arc<AppServices>, tokio: TokioHandle) {
                     cx.new(|cx| StudioShell::new(services_win, tokio_win, window, cx))
                 },
             )
-            .expect("Failed to open Database Studio main window");
+            .expect("Failed to open TableX main window");
         });
 }

@@ -1,6 +1,6 @@
 ---
 name: sql-mysql
-description: MySQL 8 dialect rules for Database Studio plans and fixes. Use when the connection engine is MySQL.
+description: MySQL 8 dialect rules for TableX plans and fixes. Use when the connection engine is MySQL.
 license: MIT
 metadata:
   tablex-tasks: plan fix editor-fix

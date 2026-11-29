@@ -12,7 +12,7 @@
 //!   Result rows are included only when the caller opts in (`AiSettings::share_result_rows`).
 //! - Agents are spawned with explicit argument arrays, never via a shell.
 //! - Prompts and environment values are never logged.
-//! - The agent proposes; Database Studio executes, and only steps the policy allows.
+//! - The agent proposes; TableX executes, and only steps the policy allows.
 
 pub mod context;
 pub mod detect;

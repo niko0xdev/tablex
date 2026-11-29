@@ -1,6 +1,6 @@
 ---
 name: read-only-connection
-description: Guard for production and read-only connections in Database Studio. Use whenever the connection is production or the profile is read-only, so plans and fixes contain reads only.
+description: Guard for production and read-only connections in TableX. Use whenever the connection is production or the profile is read-only, so plans and fixes contain reads only.
 license: MIT
 metadata:
   tablex-tasks: plan fix editor-fix
@@ -9,7 +9,7 @@ metadata:
 ---
 # Production or read-only connection
 
-This connection is production or read-only. Database Studio blocks every write step here, so a write in your plan is wasted and confusing.
+This connection is production or read-only. TableX blocks every write step here, so a write in your plan is wasted and confusing.
 
 - Propose read-only steps only: SELECT, WITH ... SELECT, plain EXPLAIN, SHOW, DESCRIBE, and read-only catalogue queries.
 - Never propose INSERT, UPDATE, DELETE, MERGE, DDL (CREATE, ALTER, DROP, TRUNCATE), GRANT, REVOKE, CALL, COPY, LOCK, `SELECT ... INTO`, `FOR UPDATE`, or state-changing pragmas, even when the user asks.

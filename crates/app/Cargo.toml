@@ -1,12 +1,12 @@
 [package]
-name = "database-studio"
+name = "tablex"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 
 [[bin]]
-name = "database-studio"
+name = "tablex"
 path = "src/main.rs"
 
 [dependencies]

@@ -1,4 +1,4 @@
-//! Aurora semantic tokens for Database Studio.
+//! Aurora semantic tokens for TableX.
 //!
 //! The palette follows the Aurora workspace design system: warm paper neutrals (`page`,
 //! `surf`, `soft`, `line`), a single violet accent for primary actions and focus, muted

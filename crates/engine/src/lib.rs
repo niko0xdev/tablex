@@ -17,7 +17,10 @@ use ds_cloud::CloudRegistry;
 use ds_credential_store::KeychainSecretStore;
 use ds_db_drivers::DriverRegistry;
 use ds_domain::{AppResult, ConnectionProfile, SecretStore, TransportProvider};
-use ds_local_storage::{DEFAULT_BUNDLE_ID, LocalRepository};
+use ds_local_storage::{
+    DEFAULT_BUNDLE_ID, LEGACY_BUNDLE_IDS, LegacyMigration, LocalRepository,
+    migrate_legacy_app_support,
+};
 use ds_transport::{DefaultToolchainSupervisor, DefaultTransportProvider};
 use std::sync::Arc;
 
@@ -38,6 +41,14 @@ pub struct AppServices {
 
 impl AppServices {
     pub fn bootstrap_production() -> AppResult<Arc<Self>> {
+        // Data saved under an earlier bundle identifier (Database Studio) moves to the current
+        // folder before the state database is opened; Keychain items move on first read.
+        match migrate_legacy_app_support(DEFAULT_BUNDLE_ID, LEGACY_BUNDLE_IDS)? {
+            LegacyMigration::Moved { .. } => {
+                tracing::info!("Moved app data from an earlier bundle identifier")
+            }
+            LegacyMigration::AlreadyPresent | LegacyMigration::NothingToMigrate => {}
+        }
         let repo = Arc::new(LocalRepository::open_default(DEFAULT_BUNDLE_ID)?);
         let secrets: Arc<dyn SecretStore> = Arc::new(KeychainSecretStore::default());
         Ok(Self::from_parts(repo, secrets))

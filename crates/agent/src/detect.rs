@@ -30,7 +30,7 @@ pub enum SignInState {
     Ready,
     /// The agent's own configuration shows no sign-in method at all.
     NotSignedIn,
-    /// A sign-in may exist in a place Database Studio does not read (for example a `.env` file
+    /// A sign-in may exist in a place TableX does not read (for example a `.env` file
     /// or the system keychain), so it cannot say either way.
     Unknown,
 }
@@ -114,7 +114,7 @@ impl DetectedAgent {
                 _ => format!("Run `{bin}` once in Terminal and sign in, then Re-scan."),
             }),
             AgentReadiness::UnknownSignIn => Some(format!(
-                "Database Studio could not confirm the sign-in without reading credentials. If asking fails, run `{bin}` once in Terminal."
+                "TableX could not confirm the sign-in without reading credentials. If asking fails, run `{bin}` once in Terminal."
             )),
         }
     }

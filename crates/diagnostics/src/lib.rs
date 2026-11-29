@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use std::sync::OnceLock;
 use tracing_appender::non_blocking::WorkerGuard;
 
-pub const DEFAULT_BUNDLE_ID: &str = "dev.databasestudio.app";
+pub const DEFAULT_BUNDLE_ID: &str = "dev.tablex.app";
 
 struct RedactionRules {
     patterns: Vec<(Regex, &'static str)>,
@@ -102,7 +102,7 @@ pub fn init_logging(bundle_id: &str) -> AppResult<LogGuard> {
 
     let file_appender = tracing_appender::rolling::Builder::new()
         .rotation(tracing_appender::rolling::Rotation::DAILY)
-        .filename_prefix("database-studio")
+        .filename_prefix("tablex")
         .filename_suffix("log")
         .max_log_files(7)
         .build(&dir)

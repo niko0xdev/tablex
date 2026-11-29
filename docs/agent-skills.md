@@ -1,6 +1,6 @@
 # Built-in agent skills
 
-Database Studio ships a small catalogue of built-in skills that make the agent CLIs it drives plan SQL more efficiently and more safely. The skills are written once, in the portable Agent Skills `SKILL.md` format, and injected into every supported harness: Claude Code, Codex CLI, OpenCode, Gemini CLI, Pi, and Goose.
+TableX ships a small catalogue of built-in skills that make the agent CLIs it drives plan SQL more efficiently and more safely. The skills are written once, in the portable Agent Skills `SKILL.md` format, and injected into every supported harness: Claude Code, Codex CLI, OpenCode, Gemini CLI, Pi, and Goose.
 
 Design approved on 29/11/2026 (brainstorm sketch `/tmp/brainstorm-tablex-agent-skills-29112026.html`).
 
@@ -8,7 +8,7 @@ Design approved on 29/11/2026 (brainstorm sketch `/tmp/brainstorm-tablex-agent-s
 
 - The agent receives the question, recent conversation, and schema names and types. It never receives credentials, a connection, or tools.
 - Result rows reach the agent only for summaries, and only when the user turns on Settings › AI & agents › share result rows (off by default, limited to 50 rows).
-- The agent replies with a JSON plan. Database Studio classifies each step (`classify_sql_access`), applies `step_policy` (Plan or Act mode, production forces Plan mode and blocks writes), and runs only what the policy and the user allow.
+- The agent replies with a JSON plan. TableX classifies each step (`classify_sql_access`), applies `step_policy` (Plan or Act mode, production forces Plan mode and blocks writes), and runs only what the policy and the user allow.
 
 Skills add guidance on top of this. They never relax a policy: a skill that tells an agent to propose a write on production would still be blocked by `step_policy`.
 
@@ -16,7 +16,7 @@ Skills add guidance on top of this. They never relax a policy: a skill that tell
 
 Researched 29/11/2026 from official documentation. The full notes, including unverified points, are in the session notes that accompanied this change; the key facts follow.
 
-| Harness | Native skills and instructions | How a native skill is loaded | Channel used by Database Studio |
+| Harness | Native skills and instructions | How a native skill is loaded | Channel used by TableX |
 |---|---|---|---|
 | Claude Code | `.claude/skills/<name>/SKILL.md`, `~/.claude/skills`, `CLAUDE.md` memory ([skills](https://code.claude.com/docs/en/skills), [memory](https://code.claude.com/docs/en/memory)) | Through the `Skill` tool; only descriptions sit in context until then ([tools reference](https://code.claude.com/docs/en/tools-reference)) | `--append-system-prompt <text>` ([CLI reference](https://code.claude.com/docs/en/cli-reference)), checked in the installed 2.1.296 help |
 | Codex CLI | `AGENTS.md` chain, `.agents/skills`, `~/.agents/skills` ([AGENTS.md](https://learn.chatgpt.com/docs/agent-configuration/agents-md), [skills](https://learn.chatgpt.com/docs/build-skills)) | Codex "still reads the full SKILL.md" when it selects a skill, which needs a tool | `-c developer_instructions="…"` ([config reference](https://learn.chatgpt.com/docs/config-file/config-reference)) |
@@ -25,7 +25,7 @@ Researched 29/11/2026 from official documentation. The full notes, including unv
 | Pi | `AGENTS.md`, `SYSTEM.md`, `APPEND_SYSTEM.md`, `.pi/skills`, `.agents/skills` ([configuration](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/configuration.md), [skills](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/skills.md)) | The model reads `SKILL.md` with its read tool | Preamble on stdin (`--append-system-prompt` and `--system-prompt` in Pi 1.5.0 leave `system.content` empty and are not delivered to the model) |
 | Goose | `.goosehints`, `AGENTS.md`, `.agents/skills`, recipes ([goosehints](https://goose-docs.ai/docs/guides/context-engineering/using-goosehints), [skills](https://goose-docs.ai/docs/guides/context-engineering/using-skills), [recipes](https://goose-docs.ai/docs/guides/recipes/recipe-reference)) | Through the built-in Skills platform extension | Preamble on stdin (Goose is not installed on the verification machine, so its system flags were not checked) |
 
-Key finding: every harness can read the Agent Skills format, but each one loads a skill's body through a tool. Database Studio runs agents with no tools (`--tools ""`, `--no-tools`, `GOOSE_MODE=approve` with stdin closed, Gemini `--approval-mode plan`, Codex `-s read-only`), so native discovery cannot work and stays disabled (Pi also passes `--no-skills` and `--no-context-files`). The Agent Skills integration guide allows the alternative used here: "inject skill content into the prompt programmatically" ([integrate skills](https://agentskills.io/integrate-skills)). The format itself is defined in the [Agent Skills specification](https://agentskills.io/specification).
+Key finding: every harness can read the Agent Skills format, but each one loads a skill's body through a tool. TableX runs agents with no tools (`--tools ""`, `--no-tools`, `GOOSE_MODE=approve` with stdin closed, Gemini `--approval-mode plan`, Codex `-s read-only`), so native discovery cannot work and stays disabled (Pi also passes `--no-skills` and `--no-context-files`). The Agent Skills integration guide allows the alternative used here: "inject skill content into the prompt programmatically" ([integrate skills](https://agentskills.io/integrate-skills)). The format itself is defined in the [Agent Skills specification](https://agentskills.io/specification).
 
 ## Catalogue
 

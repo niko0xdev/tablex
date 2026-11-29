@@ -17,8 +17,73 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use uuid::Uuid;
 
-pub const DEFAULT_BUNDLE_ID: &str = "dev.databasestudio.app";
+pub const DEFAULT_BUNDLE_ID: &str = "dev.tablex.app";
+/// Bundle identifiers the app shipped under before, newest first. Their app support folders
+/// are moved to `DEFAULT_BUNDLE_ID` on first launch (`migrate_legacy_app_support`).
+pub const LEGACY_BUNDLE_IDS: &[&str] = &["dev.databasestudio.app"];
 const CURRENT_SCHEMA_VERSION: i64 = 2;
+
+/// Outcome of looking for app support data left by an earlier bundle identifier.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LegacyMigration {
+    /// The folder for the current identifier already exists, so nothing was touched.
+    AlreadyPresent,
+    /// No folder from an earlier identifier was found.
+    NothingToMigrate,
+    /// The folder of an earlier identifier was moved to the current one.
+    Moved { from: PathBuf, to: PathBuf },
+}
+
+/// Moves the app support folder of the newest earlier bundle identifier that has one to the
+/// folder for `bundle_id`, so saved profiles, settings, and history survive a rename.
+///
+/// Nothing is moved when the current folder already exists, and a symbolic link in place of a
+/// legacy folder is ignored rather than followed. The move is a single `rename` within the same
+/// parent folder, so it either happens completely or not at all.
+pub fn migrate_legacy_app_support(
+    bundle_id: &str,
+    legacy_ids: &[&str],
+) -> AppResult<LegacyMigration> {
+    let current = default_state_path(bundle_id);
+    let Some(parent) = current.parent() else {
+        return Ok(LegacyMigration::NothingToMigrate);
+    };
+    let Some(base) = parent.parent() else {
+        return Ok(LegacyMigration::NothingToMigrate);
+    };
+    migrate_legacy_dir(base, bundle_id, legacy_ids)
+}
+
+/// `migrate_legacy_app_support` for an explicit base folder (the folder that holds one
+/// subfolder per bundle identifier).
+pub fn migrate_legacy_dir(
+    base: &Path,
+    bundle_id: &str,
+    legacy_ids: &[&str],
+) -> AppResult<LegacyMigration> {
+    let to = base.join(bundle_id);
+    if std::fs::symlink_metadata(&to).is_ok() {
+        return Ok(LegacyMigration::AlreadyPresent);
+    }
+    for legacy in legacy_ids {
+        let from = base.join(legacy);
+        let is_real_dir = std::fs::symlink_metadata(&from)
+            .map(|m| m.file_type().is_dir())
+            .unwrap_or(false);
+        if !is_real_dir {
+            continue;
+        }
+        std::fs::rename(&from, &to).map_err(|e| {
+            AppError::local_storage(format!(
+                "Failed to move app data from {} to {}: {e}",
+                from.display(),
+                to.display()
+            ))
+        })?;
+        return Ok(LegacyMigration::Moved { from, to });
+    }
+    Ok(LegacyMigration::NothingToMigrate)
+}
 
 pub fn default_state_path(bundle_id: &str) -> PathBuf {
     if let Some(home) = directories::UserDirs::new().map(|u| u.home_dir().to_path_buf()) {
@@ -570,6 +635,79 @@ mod tests {
     use super::*;
     use ds_domain::{EngineKind, Environment, QueryAccess, QuerySource, TabKind};
     use tempfile::TempDir;
+
+    #[test]
+    fn legacy_app_support_folder_moves_with_its_saved_profiles() {
+        let base = TempDir::new().unwrap();
+        let legacy = base.path().join(LEGACY_BUNDLE_IDS[0]);
+        let repo = LocalRepository::open_at(legacy.join("state.sqlite3")).unwrap();
+        let profile = ConnectionProfile::new_sqlite("local", "/tmp/a.sqlite3".into());
+        repo.upsert_profile(&profile).unwrap();
+        drop(repo);
+
+        let outcome =
+            migrate_legacy_dir(base.path(), DEFAULT_BUNDLE_ID, LEGACY_BUNDLE_IDS).unwrap();
+        let current = base.path().join(DEFAULT_BUNDLE_ID);
+        assert_eq!(
+            outcome,
+            LegacyMigration::Moved {
+                from: legacy.clone(),
+                to: current.clone()
+            }
+        );
+        assert!(!legacy.exists());
+        let repo = LocalRepository::open_at(current.join("state.sqlite3")).unwrap();
+        let profiles = repo.list_profiles().unwrap();
+        assert_eq!(profiles.len(), 1);
+        assert_eq!(profiles[0].id, profile.id);
+
+        // A second launch finds the current folder and leaves everything alone.
+        assert_eq!(
+            migrate_legacy_dir(base.path(), DEFAULT_BUNDLE_ID, LEGACY_BUNDLE_IDS).unwrap(),
+            LegacyMigration::AlreadyPresent
+        );
+    }
+
+    #[test]
+    fn existing_current_folder_is_never_replaced_by_legacy_data() {
+        let base = TempDir::new().unwrap();
+        std::fs::create_dir_all(base.path().join(DEFAULT_BUNDLE_ID)).unwrap();
+        std::fs::create_dir_all(base.path().join(LEGACY_BUNDLE_IDS[0])).unwrap();
+        std::fs::write(base.path().join(LEGACY_BUNDLE_IDS[0]).join("marker"), "old").unwrap();
+
+        assert_eq!(
+            migrate_legacy_dir(base.path(), DEFAULT_BUNDLE_ID, LEGACY_BUNDLE_IDS).unwrap(),
+            LegacyMigration::AlreadyPresent
+        );
+        assert!(
+            base.path()
+                .join(LEGACY_BUNDLE_IDS[0])
+                .join("marker")
+                .exists()
+        );
+        assert!(!base.path().join(DEFAULT_BUNDLE_ID).join("marker").exists());
+    }
+
+    #[test]
+    fn missing_or_linked_legacy_folders_are_not_migrated() {
+        let base = TempDir::new().unwrap();
+        assert_eq!(
+            migrate_legacy_dir(base.path(), DEFAULT_BUNDLE_ID, LEGACY_BUNDLE_IDS).unwrap(),
+            LegacyMigration::NothingToMigrate
+        );
+
+        #[cfg(unix)]
+        {
+            let elsewhere = TempDir::new().unwrap();
+            std::os::unix::fs::symlink(elsewhere.path(), base.path().join(LEGACY_BUNDLE_IDS[0]))
+                .unwrap();
+            assert_eq!(
+                migrate_legacy_dir(base.path(), DEFAULT_BUNDLE_ID, LEGACY_BUNDLE_IDS).unwrap(),
+                LegacyMigration::NothingToMigrate
+            );
+            assert!(!base.path().join(DEFAULT_BUNDLE_ID).exists());
+        }
+    }
 
     #[test]
     fn roundtrips_profiles_history_drafts_settings_and_known_hosts() {

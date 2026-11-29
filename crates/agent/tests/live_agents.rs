@@ -112,7 +112,7 @@ async fn live_skills_reach_every_installed_agent() {
     };
     // Only an agent that received the skill can know the word.
     let prompt = build_plan_prompt(
-        "What is the canary word from your Database Studio skills?",
+        "What is the canary word from your TableX skills?",
         &schema,
         &[],
     );

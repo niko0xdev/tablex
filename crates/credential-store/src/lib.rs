@@ -11,7 +11,7 @@ use ds_domain::{
 use std::collections::HashMap;
 use std::sync::RwLock;
 
-pub const KEYCHAIN_SERVICE: &str = "dev.databasestudio.app";
+pub const KEYCHAIN_SERVICE: &str = "dev.tablex.app";
 
 /// Ephemeral in-memory secret store (zeroized on drop). Used for session-only credentials and tests.
 #[derive(Default)]
@@ -57,9 +57,97 @@ impl SecretStore for MemorySecretStore {
     }
 }
 
+/// Keychain services the app stored secrets under before, newest first. A secret missing from
+/// `KEYCHAIN_SERVICE` is looked up here, copied to the current service, and removed from the old
+/// one, so saved passwords survive a rename without a bulk move of every item.
+pub const LEGACY_KEYCHAIN_SERVICES: &[&str] = &["dev.databasestudio.app"];
+
+/// Why a Keychain call failed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeychainFailure {
+    /// `Security.framework` returned this `OSStatus`.
+    Status(i32),
+    /// Persistent Keychain storage is not available on this platform.
+    Unsupported,
+}
+
+impl KeychainFailure {
+    fn detail(self) -> String {
+        match self {
+            Self::Status(code) => format!("Keychain error code: {code}"),
+            Self::Unsupported => "Keychain storage is not available on this platform".into(),
+        }
+    }
+}
+
+/// Generic-password access keyed by Keychain service and account. `SystemKeychain` is the real
+/// one; tests use an in-memory stand-in.
+pub trait KeychainBackend: Send + Sync {
+    fn set(&self, service: &str, account: &str, secret: &[u8]) -> Result<(), KeychainFailure>;
+    /// `Ok(None)` when no item exists.
+    fn get(&self, service: &str, account: &str) -> Result<Option<Vec<u8>>, KeychainFailure>;
+    /// `Ok(())` when no item exists.
+    fn delete(&self, service: &str, account: &str) -> Result<(), KeychainFailure>;
+}
+
+/// The macOS login Keychain through `Security.framework`.
+pub struct SystemKeychain;
+
+#[cfg(target_os = "macos")]
+const ERR_SEC_ITEM_NOT_FOUND: i32 = -25300;
+
+impl KeychainBackend for SystemKeychain {
+    fn set(&self, service: &str, account: &str, secret: &[u8]) -> Result<(), KeychainFailure> {
+        #[cfg(target_os = "macos")]
+        {
+            security_framework::passwords::set_generic_password(service, account, secret)
+                .map_err(|e| KeychainFailure::Status(e.code()))
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            let _ = (service, account, secret);
+            Err(KeychainFailure::Unsupported)
+        }
+    }
+
+    fn get(&self, service: &str, account: &str) -> Result<Option<Vec<u8>>, KeychainFailure> {
+        #[cfg(target_os = "macos")]
+        {
+            match security_framework::passwords::get_generic_password(service, account) {
+                Ok(bytes) => Ok(Some(bytes)),
+                Err(e) if e.code() == ERR_SEC_ITEM_NOT_FOUND => Ok(None),
+                Err(e) => Err(KeychainFailure::Status(e.code())),
+            }
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            let _ = (service, account);
+            Ok(None)
+        }
+    }
+
+    fn delete(&self, service: &str, account: &str) -> Result<(), KeychainFailure> {
+        #[cfg(target_os = "macos")]
+        {
+            match security_framework::passwords::delete_generic_password(service, account) {
+                Ok(()) => Ok(()),
+                Err(e) if e.code() == ERR_SEC_ITEM_NOT_FOUND => Ok(()),
+                Err(e) => Err(KeychainFailure::Status(e.code())),
+            }
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            let _ = (service, account);
+            Ok(())
+        }
+    }
+}
+
 /// Production macOS Keychain store with an ephemeral in-memory layer for unremembered passwords.
 pub struct KeychainSecretStore {
     service: String,
+    legacy_services: Vec<String>,
+    backend: Box<dyn KeychainBackend>,
     ephemeral: MemorySecretStore,
 }
 
@@ -67,97 +155,112 @@ impl KeychainSecretStore {
     pub fn new(service: impl Into<String>) -> Self {
         Self {
             service: service.into(),
+            legacy_services: Vec::new(),
+            backend: Box::new(SystemKeychain),
             ephemeral: MemorySecretStore::new(),
         }
+    }
+
+    /// Services to read a missing secret from, and to clear when a secret is deleted.
+    pub fn with_legacy_services(mut self, services: &[&str]) -> Self {
+        self.legacy_services = services.iter().map(|s| s.to_string()).collect();
+        self
+    }
+
+    /// Replaces the Keychain access, for tests.
+    pub fn with_backend(mut self, backend: impl KeychainBackend + 'static) -> Self {
+        self.backend = Box::new(backend);
+        self
+    }
+
+    fn read_error(failure: KeychainFailure) -> AppError {
+        AppError::new(
+            ErrorCategory::PermissionDenied,
+            "Unable to read credential from macOS Keychain",
+        )
+        .with_detail(failure.detail())
+        .with_remediation("Unlock your macOS login Keychain or grant TableX access when prompted.")
+    }
+
+    fn decode(bytes: Vec<u8>) -> AppResult<SecretString> {
+        String::from_utf8(bytes)
+            .map(SecretString::new)
+            .map_err(|_| AppError::local_storage("Keychain secret was not valid UTF-8"))
+    }
+
+    /// Finds `handle` under a legacy service. When found, the secret is copied to the current
+    /// service and the legacy item is removed; if the copy fails the legacy item is kept, so
+    /// the secret is never lost, and the next read tries again.
+    fn take_from_legacy(&self, handle: &str) -> AppResult<Option<SecretString>> {
+        for legacy in &self.legacy_services {
+            let Some(bytes) = self.backend.get(legacy, handle).map_err(Self::read_error)? else {
+                continue;
+            };
+            if self.backend.set(&self.service, handle, &bytes).is_ok() {
+                // Best effort: a leftover legacy item is harmless and is removed with the
+                // profile, because `delete` clears legacy services too.
+                let _ = self.backend.delete(legacy, handle);
+            }
+            return Self::decode(bytes).map(Some);
+        }
+        Ok(None)
     }
 }
 
 impl Default for KeychainSecretStore {
     fn default() -> Self {
-        Self::new(KEYCHAIN_SERVICE)
+        Self::new(KEYCHAIN_SERVICE).with_legacy_services(LEGACY_KEYCHAIN_SERVICES)
     }
 }
 
 impl SecretStore for KeychainSecretStore {
     fn put_persistent(&self, handle: &str, secret: &SecretString) -> AppResult<()> {
-        #[cfg(target_os = "macos")]
-        {
-            security_framework::passwords::set_generic_password(
-                &self.service,
-                handle,
-                secret.expose().as_bytes(),
-            )
-            .map_err(|e| {
-                AppError::new(
+        self.backend
+            .set(&self.service, handle, secret.expose().as_bytes())
+            .map_err(|failure| match failure {
+                KeychainFailure::Unsupported => AppError::unsupported(
+                    "Persistent Keychain storage is only implemented for macOS",
+                ),
+                KeychainFailure::Status(_) => AppError::new(
                     ErrorCategory::PermissionDenied,
                     "Unable to store credential in macOS Keychain",
                 )
-                .with_detail(format!("Keychain error code: {}", e.code()))
+                .with_detail(failure.detail())
                 .with_remediation(
-                    "Check macOS Keychain Access permissions for Database Studio, or uncheck 'Remember password' to use session-only memory.",
-                )
+                    "Check macOS Keychain Access permissions for TableX, or uncheck 'Remember password' to use session-only memory.",
+                ),
             })?;
-            // Also keep fresh copy in ephemeral cache for the active session
-            self.ephemeral.put_ephemeral(handle, secret)?;
-            Ok(())
-        }
-        #[cfg(not(target_os = "macos"))]
-        {
-            let _ = (handle, secret);
-            Err(AppError::unsupported(
-                "Persistent Keychain storage is only implemented for macOS",
-            ))
-        }
+        // Also keep fresh copy in ephemeral cache for the active session
+        self.ephemeral.put_ephemeral(handle, secret)?;
+        Ok(())
     }
 
     fn get(&self, handle: &str) -> AppResult<Option<SecretString>> {
         if let Some(ephemeral) = self.ephemeral.get(handle)? {
             return Ok(Some(ephemeral));
         }
-        #[cfg(target_os = "macos")]
+        match self
+            .backend
+            .get(&self.service, handle)
+            .map_err(Self::read_error)?
         {
-            match security_framework::passwords::get_generic_password(&self.service, handle) {
-                Ok(bytes) => {
-                    let text = String::from_utf8(bytes).map_err(|_| {
-                        AppError::local_storage("Keychain secret was not valid UTF-8")
-                    })?;
-                    Ok(Some(SecretString::new(text)))
-                }
-                Err(e) if e.code() == -25300 => Ok(None), // errSecItemNotFound
-                Err(e) => Err(AppError::new(
-                    ErrorCategory::PermissionDenied,
-                    "Unable to read credential from macOS Keychain",
-                )
-                .with_detail(format!("Keychain error code: {}", e.code()))
-                .with_remediation(
-                    "Unlock your macOS login Keychain or grant Database Studio access when prompted.",
-                )),
-            }
-        }
-        #[cfg(not(target_os = "macos"))]
-        {
-            Ok(None)
+            Some(bytes) => Self::decode(bytes).map(Some),
+            None => self.take_from_legacy(handle),
         }
     }
 
     fn delete(&self, handle: &str) -> AppResult<()> {
         self.ephemeral.delete(handle)?;
-        #[cfg(target_os = "macos")]
-        {
-            match security_framework::passwords::delete_generic_password(&self.service, handle) {
-                Ok(()) => Ok(()),
-                Err(e) if e.code() == -25300 => Ok(()), // errSecItemNotFound
-                Err(e) => Err(AppError::new(
+        for service in std::iter::once(&self.service).chain(&self.legacy_services) {
+            self.backend.delete(service, handle).map_err(|failure| {
+                AppError::new(
                     ErrorCategory::PermissionDenied,
                     "Unable to delete credential from macOS Keychain",
                 )
-                .with_detail(format!("Keychain error code: {}", e.code()))),
-            }
+                .with_detail(failure.detail())
+            })?;
         }
-        #[cfg(not(target_os = "macos"))]
-        {
-            Ok(())
-        }
+        Ok(())
     }
 
     fn put_ephemeral(&self, handle: &str, secret: &SecretString) -> AppResult<()> {
@@ -213,6 +316,172 @@ pub fn delete_profile_secrets(
 mod tests {
     use super::*;
     use ds_domain::{EngineKind, Environment};
+    use std::sync::{Arc, Mutex};
+
+    type FakeItems = HashMap<(String, String), Vec<u8>>;
+
+    /// In-memory Keychain keyed by (service, account), with an optional service whose writes fail.
+    #[derive(Clone, Default)]
+    struct FakeKeychain {
+        items: Arc<Mutex<FakeItems>>,
+        failing_service: Option<String>,
+    }
+
+    impl FakeKeychain {
+        fn insert(&self, service: &str, account: &str, secret: &str) {
+            self.items.lock().unwrap().insert(
+                (service.to_string(), account.to_string()),
+                secret.as_bytes().to_vec(),
+            );
+        }
+
+        fn has(&self, service: &str, account: &str) -> bool {
+            self.items
+                .lock()
+                .unwrap()
+                .contains_key(&(service.to_string(), account.to_string()))
+        }
+    }
+
+    impl KeychainBackend for FakeKeychain {
+        fn set(&self, service: &str, account: &str, secret: &[u8]) -> Result<(), KeychainFailure> {
+            if self.failing_service.as_deref() == Some(service) {
+                return Err(KeychainFailure::Status(-25293));
+            }
+            self.items
+                .lock()
+                .unwrap()
+                .insert((service.to_string(), account.to_string()), secret.to_vec());
+            Ok(())
+        }
+
+        fn get(&self, service: &str, account: &str) -> Result<Option<Vec<u8>>, KeychainFailure> {
+            Ok(self
+                .items
+                .lock()
+                .unwrap()
+                .get(&(service.to_string(), account.to_string()))
+                .cloned())
+        }
+
+        fn delete(&self, service: &str, account: &str) -> Result<(), KeychainFailure> {
+            self.items
+                .lock()
+                .unwrap()
+                .remove(&(service.to_string(), account.to_string()));
+            Ok(())
+        }
+    }
+
+    const NEW: &str = "dev.tablex.app";
+    const OLD: &str = "dev.databasestudio.app";
+
+    fn store_over(fake: &FakeKeychain) -> KeychainSecretStore {
+        KeychainSecretStore::new(NEW)
+            .with_legacy_services(&[OLD])
+            .with_backend(fake.clone())
+    }
+
+    #[test]
+    fn default_store_reads_the_previous_service() {
+        assert_eq!(KEYCHAIN_SERVICE, NEW);
+        assert_eq!(LEGACY_KEYCHAIN_SERVICES, &[OLD]);
+        let store = KeychainSecretStore::default();
+        assert_eq!(store.service, NEW);
+        assert_eq!(store.legacy_services, vec![OLD.to_string()]);
+    }
+
+    #[test]
+    fn a_legacy_secret_moves_to_the_current_service_on_first_read() {
+        let fake = FakeKeychain::default();
+        fake.insert(OLD, "profile:1:db_auth", "old-pw");
+        let store = store_over(&fake);
+
+        let secret = store.get("profile:1:db_auth").unwrap().unwrap();
+        assert_eq!(secret.expose(), "old-pw");
+        assert!(fake.has(NEW, "profile:1:db_auth"));
+        assert!(!fake.has(OLD, "profile:1:db_auth"));
+
+        // A fresh store (next launch) finds it under the current service.
+        let again = store_over(&fake).get("profile:1:db_auth").unwrap().unwrap();
+        assert_eq!(again.expose(), "old-pw");
+    }
+
+    #[test]
+    fn a_failed_copy_keeps_the_legacy_secret_and_still_returns_it() {
+        let fake = FakeKeychain {
+            failing_service: Some(NEW.to_string()),
+            ..FakeKeychain::default()
+        };
+        fake.insert(OLD, "profile:1:db_auth", "old-pw");
+        let store = store_over(&fake);
+
+        let secret = store.get("profile:1:db_auth").unwrap().unwrap();
+        assert_eq!(secret.expose(), "old-pw");
+        assert!(fake.has(OLD, "profile:1:db_auth"));
+        assert!(!fake.has(NEW, "profile:1:db_auth"));
+    }
+
+    #[test]
+    fn the_current_service_wins_over_a_leftover_legacy_item() {
+        let fake = FakeKeychain::default();
+        fake.insert(NEW, "profile:1:db_auth", "new-pw");
+        fake.insert(OLD, "profile:1:db_auth", "old-pw");
+        let store = store_over(&fake);
+
+        assert_eq!(
+            store.get("profile:1:db_auth").unwrap().unwrap().expose(),
+            "new-pw"
+        );
+        assert!(fake.has(OLD, "profile:1:db_auth"));
+    }
+
+    #[test]
+    fn deleting_a_secret_clears_current_and_legacy_services() {
+        let fake = FakeKeychain::default();
+        fake.insert(NEW, "profile:1:db_auth", "new-pw");
+        fake.insert(OLD, "profile:1:db_auth", "old-pw");
+        let store = store_over(&fake);
+
+        store.delete("profile:1:db_auth").unwrap();
+        assert!(!fake.has(NEW, "profile:1:db_auth"));
+        assert!(!fake.has(OLD, "profile:1:db_auth"));
+        assert!(store.get("profile:1:db_auth").unwrap().is_none());
+    }
+
+    #[test]
+    fn a_missing_secret_stays_missing() {
+        let fake = FakeKeychain::default();
+        assert!(
+            store_over(&fake)
+                .get("profile:9:db_auth")
+                .unwrap()
+                .is_none()
+        );
+    }
+
+    /// Exercises the real login Keychain with throwaway services; run with `--ignored`.
+    #[cfg(target_os = "macos")]
+    #[test]
+    #[ignore]
+    fn live_keychain_moves_a_legacy_item() {
+        let suffix = std::process::id();
+        let new = format!("dev.tablex.test-current-{suffix}");
+        let old = format!("dev.tablex.test-legacy-{suffix}");
+        let account = "profile:live-test:db_auth";
+        SystemKeychain.set(&old, account, b"live-test-pw").unwrap();
+
+        let store = KeychainSecretStore::new(new.clone()).with_legacy_services(&[old.as_str()]);
+        let secret = store.get(account).unwrap().unwrap();
+        let moved = SystemKeychain.get(&new, account).unwrap().is_some();
+        let left = SystemKeychain.get(&old, account).unwrap().is_some();
+        store.delete(account).unwrap();
+
+        assert_eq!(secret.expose(), "live-test-pw");
+        assert!(moved, "copied to the current service");
+        assert!(!left, "removed from the legacy service");
+        assert!(SystemKeychain.get(&new, account).unwrap().is_none());
+    }
 
     #[test]
     fn memory_secret_store_lifecycle_and_redaction() {

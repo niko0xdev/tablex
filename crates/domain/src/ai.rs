@@ -1,6 +1,6 @@
 //! Settings and identifiers for the local AI agent integration.
 //!
-//! Database Studio never talks to a model provider directly. It hands a prompt (schema only,
+//! TableX never talks to a model provider directly. It hands a prompt (schema only,
 //! never credentials) to an agent CLI the user already installed and signed in to, and the
 //! app itself executes the SQL steps the user approves.
 
@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 /// Longest model name accepted in settings.
 pub const MODEL_NAME_MAX_LEN: usize = 128;
 
-/// A local agent command-line tool that Database Studio can delegate planning to.
+/// A local agent command-line tool that TableX can delegate planning to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AgentKind {
