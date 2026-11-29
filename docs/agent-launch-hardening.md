@@ -1,6 +1,6 @@
 # Agent launch hardening
 
-TableX runs each agent CLI so that it sees the app's prompt and nothing else: no tools, no MCP servers, and none of the user's own instructions, skills, plugins, or hooks. This page records how each harness is launched, what was measured on 29/11/2026, and what still depends on the harness.
+TableX launches each agent CLI with controls that limit tool use and inherited configuration. Their effect depends on the CLI and version. This page records the launch settings, what was measured on 29/11/2026, and the remaining limitations. See the [architecture guide](architecture/local-agent.md) for the process and data boundaries.
 
 The launches live in `invocation_for` (`crates/agent/src/run.rs`). Every run also has a cleared, allowlisted environment, an empty `0700` sandbox folder as its working directory, a timeout, and capped output, as described in ADR-014.
 

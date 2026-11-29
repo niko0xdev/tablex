@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>From question to SQL result · TableX</title>
+<style>
+* { box-sizing: border-box; }
+body { margin: 0; background: #F5F3EE; color: #1F1D1A; font: 1rem/1.55 Plus Jakarta Sans, system-ui, sans-serif; }
+main { max-width: 88rem; margin: auto; padding: clamp(1rem,3vw,3rem); }
+header { margin-bottom: 1.5rem; }
+.eyebrow { font: 0.85rem IBM Plex Mono, ui-monospace, monospace; letter-spacing: 0.12em; color: #5F5A52; }
+h1 { font-size: clamp(2rem,5vw,3.3rem); letter-spacing: -0.035em; line-height: 1.1; margin: .65rem 0; }
+header p, section p { max-width: 70ch; }
+figure { margin: 0; }
+.viewport { overflow-x: auto; border: 1px solid #D2CDC2; border-radius: 8px; }
+.viewport svg { display: block; width: 100%; min-width: 1280px; height: auto; }
+:focus-visible { outline: 2px solid #6D28D9; outline-offset: 3px; }
+figcaption { margin: .8rem 0 1.6rem; color: #5F5A52; }
+details { margin: .65rem 0; padding: .75rem 1rem; background: #FFFFFF; border: 1px solid #D2CDC2; border-radius: 6px; }
+summary { cursor: pointer; font-weight: 700; }
+details p { margin-bottom: .25rem; }
+@media print { .viewport { overflow: visible; } .viewport svg { min-width: 0; } }
+</style>
+</head>
+<body>
+<main>
+<header>
+<p class="eyebrow">TABLEX DOCUMENTATION</p>
+<h1>From question to SQL result</h1>
+<p>This example starts with a connected database and follows one read in Plan mode.</p>
+</header>
+<figure>
+<div class="viewport" tabindex="0" role="region" aria-label="From question to SQL result diagram">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 720" role="img" aria-labelledby="agent-sequence-title agent-sequence-desc">
+<title id="agent-sequence-title">From question to SQL result</title>
+<desc id="agent-sequence-desc">A read in Plan mode goes through a visible plan and a Run step action. An optional second CLI run summarises a bounded result sample.</desc>
+<defs><marker id="base" viewBox="0 0 8 8" refX="8" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L8,4 L0,8 Z" fill="#5F5A52"/></marker><marker id="accent" viewBox="0 0 8 8" refX="8" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L8,4 L0,8 Z" fill="#6D28D9"/></marker><marker id="link" viewBox="0 0 8 8" refX="8" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L8,4 L0,8 Z" fill="#0E7490"/></marker></defs>
+<rect x="0" y="0" width="1280" height="720" rx="0" fill="#F5F3EE" stroke="none" />
+<line x1="140" y1="100" x2="140" y2="672" stroke="#D2CDC2" stroke-dasharray="4 4"/>
+<line x1="464" y1="100" x2="464" y2="672" stroke="#D2CDC2" stroke-dasharray="4 4"/>
+<line x1="800" y1="100" x2="800" y2="672" stroke="#D2CDC2" stroke-dasharray="4 4"/>
+<line x1="1136" y1="100" x2="1136" y2="672" stroke="#D2CDC2" stroke-dasharray="4 4"/>
+<rect x="432" y="548" width="404" height="132" rx="8" fill="none" stroke="#D2CDC2" />
+<rect x="432" y="548" width="52" height="24" rx="2" fill="#EFECE5" stroke="#D2CDC2" />
+<text x="458" y="565" fill="#5F5A52" font-family="IBM Plex Mono, ui-monospace, monospace" font-size="12" font-weight="700" text-anchor="middle">OPT</text>
+<text x="500" y="565" fill="#5F5A52" font-family="IBM Plex Mono, ui-monospace, monospace" font-size="12" font-weight="600" text-anchor="start">RESULT SHARING ENABLED</text>
+<path d="M140 146 H464" fill="none" stroke="#6D28D9" stroke-width="1.8"  marker-end="url(#accent)"/>
+<rect x="242.0" y="120" width="120" height="20" rx="2" fill="#F5F3EE" stroke="none" /><text x="302.0" y="135" fill="#5F5A52" font-family="IBM Plex Mono, ui-monospace, monospace" font-size="13" font-weight="500" text-anchor="middle">ASK QUESTION</text>
+<path d="M464 202 H800" fill="none" stroke="#5F5A52" stroke-width="1.8"  marker-end="url(#base)"/>
+<rect x="574.0" y="176" width="116" height="20" rx="2" fill="#F5F3EE" stroke="none" /><text x="632.0" y="191" fill="#5F5A52" font-family="IBM Plex Mono, ui-monospace, monospace" font-size="13" font-weight="500" text-anchor="middle">PLAN PROMPT</text>
+<path d="M800 258 H464" fill="none" stroke="#5F5A52" stroke-width="1.8" stroke-dasharray="5 4" marker-end="url(#base)"/>
+<rect x="586.0" y="232" width="92" height="20" rx="2" fill="#F5F3EE" stroke="none" /><text x="632.0" y="247" fill="#5F5A52" font-family="IBM Plex Mono, ui-monospace, monospace" font-size="13" font-weight="500" text-anchor="middle">SQL PLAN</text>
+<path d="M464 314 H140" fill="none" stroke="#5F5A52" stroke-width="1.8" stroke-dasharray="5 4" marker-end="url(#base)"/>
+<rect x="251.0" y="288" width="102" height="20" rx="2" fill="#F5F3EE" stroke="none" /><text x="302.0" y="303" fill="#5F5A52" font-family="IBM Plex Mono, ui-monospace, monospace" font-size="13" font-weight="500" text-anchor="middle">SHOW PLAN</text>
+<path d="M140 370 H464" fill="none" stroke="#6D28D9" stroke-width="1.8"  marker-end="url(#accent)"/>
+<rect x="254.0" y="344" width="96" height="20" rx="2" fill="#F5F3EE" stroke="none" /><text x="302.0" y="359" fill="#5F5A52" font-family="IBM Plex Mono, ui-monospace, monospace" font-size="13" font-weight="500" text-anchor="middle">RUN STEP</text>
+<path d="M464 426 H1136" fill="none" stroke="#5F5A52" stroke-width="1.8"  marker-end="url(#base)"/>
+<rect x="857.0" y="400" width="118" height="20" rx="2" fill="#F5F3EE" stroke="none" /><text x="916.0" y="415" fill="#5F5A52" font-family="IBM Plex Mono, ui-monospace, monospace" font-size="13" font-weight="500" text-anchor="middle">EXECUTE SQL</text>
+<path d="M1136 476 H464" fill="none" stroke="#5F5A52" stroke-width="1.8" stroke-dasharray="5 4" marker-end="url(#base)"/>
+<rect x="865.0" y="450" width="102" height="20" rx="2" fill="#F5F3EE" stroke="none" /><text x="916.0" y="465" fill="#5F5A52" font-family="IBM Plex Mono, ui-monospace, monospace" font-size="13" font-weight="500" text-anchor="middle">RESULT SET</text>
+<path d="M464 524 H140" fill="none" stroke="#5F5A52" stroke-width="1.8" stroke-dasharray="5 4" marker-end="url(#base)"/>
+<rect x="252.0" y="498" width="100" height="20" rx="2" fill="#F5F3EE" stroke="none" /><text x="302.0" y="513" fill="#5F5A52" font-family="IBM Plex Mono, ui-monospace, monospace" font-size="13" font-weight="500" text-anchor="middle">SHOW ROWS</text>
+<path d="M464 614 H800" fill="none" stroke="#5F5A52" stroke-width="1.8"  marker-end="url(#base)"/>
+<rect x="566.0" y="588" width="132" height="20" rx="2" fill="#F5F3EE" stroke="none" /><text x="632.0" y="603" fill="#5F5A52" font-family="IBM Plex Mono, ui-monospace, monospace" font-size="13" font-weight="500" text-anchor="middle">SUMMARY INPUT</text>
+<path d="M800 654 H464" fill="none" stroke="#5F5A52" stroke-width="1.8" stroke-dasharray="5 4" marker-end="url(#base)"/>
+<rect x="590.0" y="628" width="84" height="20" rx="2" fill="#F5F3EE" stroke="none" /><text x="632.0" y="643" fill="#5F5A52" font-family="IBM Plex Mono, ui-monospace, monospace" font-size="13" font-weight="500" text-anchor="middle">SUMMARY</text>
+<rect x="34" y="40" width="212" height="60" rx="6" fill="#FFFFFF" stroke="#D2CDC2" />
+<text x="140" y="77" fill="#1F1D1A" font-family="Plus Jakarta Sans, system-ui, sans-serif" font-size="22" font-weight="700" text-anchor="middle">You</text>
+<rect x="358" y="40" width="212" height="60" rx="6" fill="#EFE9FF" stroke="#D2CDC2" />
+<text x="464" y="77" fill="#1F1D1A" font-family="Plus Jakarta Sans, system-ui, sans-serif" font-size="22" font-weight="700" text-anchor="middle">TableX</text>
+<rect x="694" y="40" width="212" height="60" rx="6" fill="#FFFFFF" stroke="#D2CDC2" />
+<text x="800" y="77" fill="#1F1D1A" font-family="Plus Jakarta Sans, system-ui, sans-serif" font-size="22" font-weight="700" text-anchor="middle">Local agent CLI</text>
+<rect x="1030" y="40" width="212" height="60" rx="6" fill="#FFFFFF" stroke="#D2CDC2" />
+<text x="1136" y="77" fill="#1F1D1A" font-family="Plus Jakarta Sans, system-ui, sans-serif" font-size="22" font-weight="700" text-anchor="middle">Database</text>
+</svg>
+</div>
+<figcaption>A read in Plan mode goes through a visible plan and a Run step action. An optional second CLI run summarises a bounded result sample.</figcaption>
+</figure>
+<section aria-labelledby="policies">
+<h2 id="policies">Explore the execution policy</h2>
+<details open><summary>Plan mode</summary><p>Run each read yourself. Writes on writable, non-production profiles open Review change and require approval.</p></details>
+<details><summary>Act mode</summary><p>Eligible reads run automatically. Writes still open Review change and require approval.</p></details>
+<details><summary>Production and read-only profiles</summary><p>Production forces Plan mode and blocks agent writes. Read-only profiles also block agent writes. The selected mode still determines how a read-only, non-production profile runs reads.</p></details>
+</section>
+</main>
+</body>
+</html>

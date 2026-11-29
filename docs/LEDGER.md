@@ -242,6 +242,12 @@ Release candidate verification on 29/11/2026, macOS ARM64:
 - On the v0.1.4 base, `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings`, and `cargo test --workspace --locked` passed on macOS ARM64. The workspace suite reported 246 passed, no failures, and four ignored. The compiled live Agent test separately passed with `DS_LIVE_AGENT=codex` against disposable SQLite data, returning the expected totals after the approved read.
 - `cargo audit --no-fetch` reported zero known vulnerabilities and nine unmaintained dependency warnings against the local RustSec database. The PR's hosted macOS job did not run any steps. GitHub reported recent account payment failures or the spending limit as the reason.
 
+## Local agent documentation (29/11/2026)
+
+- Diagram Design at `795eec4` passed `self_check.py` and `verify_geometry.py` for both standalone diagrams. The exported SVGs render inline in the documentation. Chrome displayed both HTML and SVG figures at 1,440 px and 390 px, with scrolling contained to the figure on mobile. The policy examples opened and closed by keyboard, and the HTML generated no external requests.
+- Relative Markdown links, heading anchors, and image paths passed local checks. The guide distinguishes CLI execution on the Mac from provider inference, and documents the planning context and opt-in summary data against the current source.
+- `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings`, and `cargo test --workspace --locked` passed on macOS ARM64 (246 passed, no failures, and four ignored).
+
 ## Donation QR codes (29/11/2026)
 
 - The supplied wallet addresses passed the EVM mixed-case checksum, Bitcoin mainnet Bech32, and Solana 32-byte Base58 format checks. ZXing-C++ decoded all four PNGs at native size and at the 144 px README display size. Each QR matched its printed address, with chain IDs 1 and 56 distinguishing Ethereum and BNB Smart Chain.
