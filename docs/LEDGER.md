@@ -193,3 +193,11 @@ The app is renamed from Database Studio to TableX for 0.1.1: app and menu names,
 | App data | Import a consistent snapshot of the legacy SQLite database, then publish the completed snapshot in the new directory. The old database stays in place. | `cargo test --locked -p ds-local-storage -p ds-credential-store` passed, including a snapshot with an open legacy WAL connection and a second launch. |
 | Keychain | Create the new item only if absent. If a concurrent save wins, use the current item. A failed copy leaves the legacy item available. | Same command passed, including a regression test for a save during migration. |
 | Logs | New logs go to `~/Library/Logs/dev.tablex.app`; the old `dev.databasestudio.app` log folder is left in place. | Docs |
+
+Release candidate verification on 29/11/2026, macOS ARM64:
+
+- `cargo fmt --all -- --check` and `cargo clippy --workspace --all-targets -- -D warnings` passed.
+- `cargo test --workspace --locked` passed with 245 tests, no failures, and four ignored. `cargo test --locked -p ds-credential-store live_keychain -- --ignored` passed against the macOS Keychain with disposable items.
+- `./packaging/macos/build_dmg.sh` produced the ARM64 DMG. The mounted bundle passed `codesign --verify --deep --strict` and contained the Applications shortcut and no design gallery. Its SHA-256 checksum and `hdiutil verify` passed.
+- A fixture written into the state database created by the published 0.1.0 binary was visible to the mounted 0.1.1 binary via `--self-check`. The import preserved the legacy database with an open WAL connection. A second launch preserved the imported profile, and SQLite reported the new database passed `PRAGMA integrity_check`.
+- GitHub Actions could not start the macOS job because of the account's payment or spending limit. The results above were obtained locally.
