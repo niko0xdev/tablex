@@ -113,6 +113,20 @@ Gates after merging: `cargo fmt --all -- --check`, both `cargo clippy … -D war
 
 Gates on 29/11/2026: `cargo fmt --all -- --check` → PASS; `cargo clippy --workspace --all-targets --all-features -- -D warnings` → PASS; `cargo test --workspace` → PASS (176 passed, 0 failed, live tests ignored by default).
 
+### Agent launch hardening (29/11/2026)
+
+| Area | What changed | Evidence |
+|---|---|---|
+| Claude Code | Adds `--strict-mcp-config` and `CLAUDE_CODE_SAFE_MODE=1`: no MCP servers, and no `CLAUDE.md` memory, skills, plugins, or hooks from the user's setup. | `ds-agent` unit and `hardening` tests; live: the user-memory question answered "NO" (it named the user's reply language before) |
+| Codex CLI | Adds `--ignore-user-config`, `--ignore-rules`, `-c features.<name>=false` for shell, exec, code mode, apps, plugins, hooks, browser, computer use, image tools, goals, tool suggestions, and sub-agents, web search off, no project docs, and no skills list. | `ds-agent` unit and `hardening` tests; live: the tool list fell from hundreds (GitHub, deployment, Node REPL) to Codex's built-in wrapper and collaboration functions |
+| OpenCode | Runs `--standalone` with a `database-studio` agent from `OPENCODE_CONFIG_CONTENT` that denies every action, and skips project config and Claude Code files. | `ds-agent` unit, `process`, and `hardening` tests; live: tools fell from `read, write, edit, shell, execute` and more to `skill`, whose calls are refused |
+| Gemini CLI | Adds `--skip-trust` (plan mode was silently dropped in the untrusted sandbox), `-e none`, and a deny-all policy at the admin tier, written fresh into the sandbox (`0600`) before each run. | `ds-agent` unit and `hardening` tests (policy on disk, planted link replaced, paths outside the sandbox refused); live: no override message and the policy is parsed (Gemini CLI not signed in, so no model run) |
+| Docs | `docs/agent-launch-hardening.md` (launches, measurements, residual risks); ADR-014 amended. | Docs review |
+
+Live: `cargo test -p ds-agent --test live_agents -- --ignored --nocapture` passed, with a real plan from Claude Code and the skills canary from Claude Code, Codex CLI, OpenCode, and Pi under the hardened launches.
+
+Gates on 29/11/2026: `cargo fmt --all -- --check` → PASS; `cargo clippy --workspace --all-targets --all-features -- -D warnings` → PASS; `cargo test --workspace` → PASS (184 passed, 0 failed, live tests ignored by default).
+
 ## Remaining External / Environment-Dependent Gates
 
 - **AC04 / AC05 / AC06 live cloud tests**: Require dedicated least-privilege AWS, GCP, and Azure test environments (no production credentials were used or fabricated).
