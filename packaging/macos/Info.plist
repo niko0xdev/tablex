@@ -8,6 +8,8 @@
     <string>TableX</string>
     <key>CFBundleExecutable</key>
     <string>tablex</string>
+    <key>CFBundleIconFile</key>
+    <string>TableX.icns</string>
     <key>CFBundleIdentifier</key>
     <string>dev.tablex.app</string>
     <key>CFBundleInfoDictionaryVersion</key>

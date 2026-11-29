@@ -201,3 +201,11 @@ Release candidate verification on 29/11/2026, macOS ARM64:
 - `./packaging/macos/build_dmg.sh` produced the ARM64 DMG. The mounted bundle passed `codesign --verify --deep --strict` and contained the Applications shortcut and no design gallery. Its SHA-256 checksum and `hdiutil verify` passed.
 - A fixture written into the state database created by the published 0.1.0 binary was visible to the mounted 0.1.1 binary via `--self-check`. The import preserved the legacy database with an open WAL connection. A second launch preserved the imported profile, and SQLite reported the new database passed `PRAGMA integrity_check`.
 - GitHub Actions could not start the macOS job because of the account's payment or spending limit. The results above were obtained locally.
+
+## TableX macOS brand mark (29/11/2026)
+
+- `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`, and `cargo test --workspace --locked` passed on macOS ARM64.
+- The GPUI preview harness rendered the About card in Light and Dark. The mark, TableX™ wordmark, and version were visible in both captures.
+- `./packaging/macos/build_dmg.sh` produced an ARM64 DMG. The checksum, `hdiutil verify`, and strict code-signature checks passed. The bundle declared `TableX.icns`, from which `iconutil` extracted the 16 px and 1024 px representations.
+- From the mounted DMG, `tablex --self-check` completed with a temporary user directory. The native **TableX → About TableX** menu opened the branded About card from a fresh launch, verified from the running app's window.
+- GitHub Actions could not allocate a runner because of the account's payment or spending limit.
