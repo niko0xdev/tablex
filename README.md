@@ -39,6 +39,8 @@ TableX uses a supported agent CLI installed on your Mac. It can detect Claude Co
 
 The agent receives the question and schema context by default. TableX includes result rows only when you opt in and keeps saved database credentials in macOS Keychain. In Plan mode, you approve SQL steps before execution. Act mode can run reads automatically. Writes go through a review dialog, and the agent runs in Plan mode with writes blocked on profiles marked Production. Follow the [local agent guide](docs/using-local-agents.md) for setup, practice queries, and write review. See the [architecture diagrams](docs/architecture/local-agent.md) for process boundaries and data flow.
 
+[![Buy me a coffee – sponsor TableX](docs/donations/sponsor.png)](SPONSOR.md)
+
 ## Build from source
 
 On an Apple silicon Mac, install the Xcode Command Line Tools and [rustup](https://rustup.rs/). The repository pins the Rust toolchain.
@@ -51,5 +53,3 @@ cargo test --workspace --locked
 See [Contributing](CONTRIBUTING.md) for the full checks and packaging command, [Security](SECURITY.md) for private reporting, and the [runbooks](docs/runbooks/README.md) for connection and migration troubleshooting.
 
 TableX is released under the [MIT Licence](LICENSE). See [third-party notices](THIRD_PARTY_NOTICES.md) for bundled assets.
-
-[![Buy me a coffee – sponsor TableX](docs/donations/sponsor.png)](SPONSOR.md)
