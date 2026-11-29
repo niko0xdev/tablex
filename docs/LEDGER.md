@@ -224,3 +224,9 @@ Release candidate verification on 29/11/2026, macOS ARM64:
 - `cargo test --locked -p ds-engine --test live_pg_mysql live_mysql_full_workflow -- --nocapture` passed with `LIVE_MYSQL_PORT` and `LIVE_MYSQL_CA` pointing to a disposable MySQL 8.4 instance requiring TLS. The test covered connection, queries, metadata, and read-only enforcement.
 - The mounted 0.1.3 DMG passed its SHA-256, image, signature, and self-check tests. A fresh launch with a disposable profile connected through the app's **Connect** button. MySQL reported the negotiated `TLS_AES_256_GCM_SHA384` cipher for that app session.
 - GitHub Actions could not start the macOS job because of the account's payment or spending limit. The preview is ad-hoc signed and has no Apple notarisation.
+
+## TableX 0.1.4 keyboard shortcuts
+
+- The shell keeps keyboard focus available at start-up and restores it after focused controls are removed. The SQL editor handles Command–Return at the cursor and Command–Shift–Return for the full buffer. Command–S and the toolbar write the same local draft when draft storage is enabled. Closing a SQL tab reloads the remaining tab's draft into the editor.
+- `cargo fmt --all -- --check`, `cargo clippy --workspace --locked --all-targets -- -D warnings`, and `cargo test --workspace --locked` passed on macOS ARM64. The workspace suite reported 246 passed, no failures, and four ignored.
+- `cargo test --locked -p ds-desktop-ui --features preview shortcut_tests` passed. It dispatches the actual key bindings at start-up, through the command palette, and in the SQL workspace. The start-up assertion failed on the original shell.
