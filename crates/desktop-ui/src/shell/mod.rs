@@ -57,6 +57,7 @@ pub mod preview;
 mod preview_data;
 mod schema;
 mod settings;
+mod trace;
 
 use crate::state::{
     AppRoute, AppViewModel, ConnectionWizardDraft, ModalKind, OpenWorkspaceTab,
@@ -394,6 +395,10 @@ impl Render for StudioShell {
         if route == AppRoute::Ask {
             self.follow_thread();
         }
+        if route != AppRoute::Trace {
+            // Leaving Record trace stops its reads on the shared session.
+            self.stop_trace_reads();
+        }
         self.context_fits = window.viewport_size().width >= px(layout::CONTEXT_PANEL_MIN_WINDOW_PT);
         // The composer input is shared by the home composer and the follow-up pill.
         let placeholder = self.composer_placeholder();
@@ -417,6 +422,7 @@ impl Render for StudioShell {
                         .child(self.render_workspace_center(t, cx)),
                 )
                 .into_any_element(),
+            AppRoute::Trace => self.render_trace(t, cx).into_any_element(),
             AppRoute::CloudAccounts => self.render_cloud_accounts(t, cx).into_any_element(),
             AppRoute::QueryHistory => self.render_history(t, cx).into_any_element(),
             AppRoute::Settings => self.render_settings(t, cx).into_any_element(),

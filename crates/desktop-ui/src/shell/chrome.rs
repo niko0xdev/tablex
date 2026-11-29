@@ -276,6 +276,18 @@ impl StudioShell {
             )
             .child(
                 menu(
+                    "rail-trace",
+                    IconName::GitBranch,
+                    "Record trace",
+                    route == AppRoute::Trace,
+                )
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.vm.route = Some(AppRoute::Trace);
+                    cx.notify();
+                })),
+            )
+            .child(
+                menu(
                     "rail-connections-page",
                     IconName::Database,
                     "Connections",

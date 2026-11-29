@@ -21,6 +21,8 @@ pub enum AppRoute {
     Ask,
     /// Data, SQL, and structure canvases (tabs) with the schema explorer.
     Workspace,
+    /// Record lookup and foreign-key relation trace.
+    Trace,
     /// Connection profiles and cloud accounts.
     CloudAccounts,
     /// Query history.
@@ -748,6 +750,78 @@ pub struct AppViewModel {
     pub palette_selected_query: String,
     /// Saved SQL drafts, loaded when the palette opens (never read during rendering).
     pub palette_drafts: Vec<ds_domain::WorkspaceTab>,
+    /// Record trace state per connection profile.
+    pub trace_by_profile: HashMap<Uuid, TraceState>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum TraceLookupPhase {
+    #[default]
+    Idle,
+    Searching,
+    Done,
+    /// Stopped before it finished (a new search, leaving Record trace, or a disconnect).
+    Cancelled,
+    Failed(String),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum TraceSideTab {
+    #[default]
+    Timeline,
+    RowDetails,
+    Reads,
+}
+
+#[derive(Debug, Clone)]
+pub struct TraceLookupMatch {
+    pub candidate: ds_investigate::LookupCandidate,
+    pub rows: Vec<ds_investigate::TraceRow>,
+    pub more: bool,
+    pub elapsed_ms: u64,
+    pub sql: String,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct TraceState {
+    pub probe: String,
+    pub tables: Vec<TableMeta>,
+    pub relations: Vec<ds_investigate::Relation>,
+    pub phase: TraceLookupPhase,
+    /// How much of the schema the last lookup covered; `None` until one finishes.
+    pub coverage: Option<ds_investigate::LookupCoverage>,
+    pub matches: Vec<TraceLookupMatch>,
+    pub lookup_log: Vec<ds_investigate::QueryLogEntry>,
+    pub trace: Option<ds_investigate::Trace>,
+    pub selected_node: Option<usize>,
+    pub side_tab: TraceSideTab,
+    /// Connection generation `tables` and `relations` were described under. A trace planned
+    /// under an older generation is not followed after a reconnect.
+    pub generation: u64,
+    pub lookup_seq: u64,
+    pub trace_seq: u64,
+    /// Stops the running lookup's reads.
+    pub lookup_cancel: Option<ds_engine::ReadCancel>,
+    /// Stops the current trace's relation reads.
+    pub trace_cancel: Option<ds_engine::ReadCancel>,
+}
+
+impl TraceState {
+    /// Stops every read this state started. Idempotent.
+    pub fn stop_reads(&mut self) {
+        if let Some(c) = self.lookup_cancel.take() {
+            c.cancel();
+        }
+        self.stop_trace_reads();
+    }
+
+    /// Stops the current trace's relation reads, as when the trace is replaced or closed.
+    pub fn stop_trace_reads(&mut self) {
+        if let Some(c) = self.trace_cancel.take() {
+            c.cancel();
+        }
+    }
 }
 
 #[cfg(test)]

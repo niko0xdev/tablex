@@ -11,7 +11,7 @@ pub use grid::{BrowsePage, DataGridService, PendingEditQueue};
 pub use io::{CsvImportPreview, ExportFormat, ExportOptions, ImportExportService};
 pub use metadata::MetadataEngine;
 pub use orchestrator::{ActiveConnection, ConnectionOrchestrator};
-pub use query::{QueryExecutionResult, QueryService};
+pub use query::{QueryExecutionResult, QueryService, ReadCancel};
 
 use ds_cloud::CloudRegistry;
 use ds_credential_store::KeychainSecretStore;

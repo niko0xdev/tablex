@@ -185,6 +185,7 @@ impl DatabaseDriver for PostgresDriver {
             readonly_enforcement,
             tls_policy: profile.tls_policy.clone(),
             tx_state: Mutex::new(TransactionState::Idle),
+            statement_gate: crate::StatementTimeoutGate::new(),
         }))
     }
 }
@@ -195,6 +196,40 @@ pub struct PostgresSession {
     readonly_enforcement: ReadOnlyEnforcement,
     tls_policy: ds_domain::TlsPolicy,
     tx_state: Mutex<TransactionState>,
+    /// Serialises `SET statement_timeout` with the statement it governs (see
+    /// [`crate::StatementTimeoutGate`]).
+    statement_gate: crate::StatementTimeoutGate,
+}
+
+impl PostgresSession {
+    /// Waits for the session and sets the server-side statement timeout for the next
+    /// statement. The returned guard must be held until that statement has been sent, so a
+    /// concurrent statement's `SET` cannot land in between. Failure (for example in an
+    /// aborted transaction) is ignored: the engine's own timeout and cancel still apply.
+    ///
+    /// `statement_timeout` is a session setting: behind a transaction-pooling proxy such as
+    /// PgBouncer it can leak to another client's statement on the same server connection.
+    async fn enter_statement(&self, timeout_secs: u64) -> tokio::sync::MutexGuard<'_, u64> {
+        let secs = timeout_secs.clamp(5, 3600);
+        let in_transaction = self.transaction_state() != TransactionState::Idle;
+        self.statement_gate
+            .enter(secs, in_transaction, move || async move {
+                let Some(sql) = crate::statement_timeout_sql(EngineKind::Postgres, secs) else {
+                    return false;
+                };
+                match self.client.batch_execute(&sql).await {
+                    Ok(()) => true,
+                    Err(e) => {
+                        tracing::debug!(
+                            "PostgreSQL statement_timeout not applied: {}",
+                            redact(&e.to_string())
+                        );
+                        false
+                    }
+                }
+            })
+            .await
+    }
 }
 
 fn to_pg_params(params: &[TypedValue]) -> Vec<Box<dyn ToSql + Sync + Send>> {
@@ -362,6 +397,8 @@ impl DatabaseSession for PostgresSession {
             .await;
         seq += 1;
 
+        // Held from the SET until the statement has been sent; released before rows stream.
+        let gate = self.enter_statement(options.timeout_secs).await;
         let stmt = match self.client.prepare(sql).await {
             Ok(s) => s,
             Err(e) => {
@@ -400,6 +437,7 @@ impl DatabaseSession for PostgresSession {
                     return Err(err);
                 }
             };
+            drop(gate);
             let metrics = QueryMetrics {
                 elapsed_ms: start.elapsed().as_millis() as u64,
                 rows_received: 0,
@@ -468,6 +506,8 @@ impl DatabaseSession for PostgresSession {
                 return Err(err);
             }
         };
+        // The statement has been sent and bound: a later SET cannot affect it.
+        drop(gate);
         tokio::pin!(stream);
 
         let mut batch_rows = Vec::with_capacity(options.batch_rows.min(1024));

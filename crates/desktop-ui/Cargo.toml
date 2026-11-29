@@ -12,6 +12,7 @@ ds-diagnostics.workspace = true
 ds-engine.workspace = true
 ds-cloud.workspace = true
 ds-agent.workspace = true
+ds-investigate.workspace = true
 ds-design-system.workspace = true
 chrono.workspace = true
 gpui-kit.workspace = true

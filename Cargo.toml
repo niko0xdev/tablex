@@ -11,6 +11,7 @@ members = [
     "crates/cloud",
     "crates/engine",
     "crates/agent",
+    "crates/investigate",
     "crates/design-system",
     "crates/desktop-ui",
     "crates/app",
@@ -41,6 +42,7 @@ ds-db-drivers = { path = "crates/db-drivers" }
 ds-cloud = { path = "crates/cloud" }
 ds-engine = { path = "crates/engine" }
 ds-agent = { path = "crates/agent" }
+ds-investigate = { path = "crates/investigate" }
 ds-design-system = { path = "crates/design-system" }
 ds-desktop-ui = { path = "crates/desktop-ui" }
 

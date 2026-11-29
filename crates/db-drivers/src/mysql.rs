@@ -21,6 +21,7 @@ use mysql_async::prelude::*;
 use mysql_async::{Conn, OptsBuilder, Pool, SslOpts, Value as MyValue};
 use rust_decimal::Decimal;
 use std::str::FromStr;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex as StdMutex};
 use std::time::Instant;
 use tokio::sync::{Mutex, mpsc};
@@ -128,6 +129,7 @@ impl DatabaseDriver for MysqlDriver {
             connection_id,
             readonly_enforcement,
             tx_state: StdMutex::new(TransactionState::Idle),
+            statement_timeout_secs: AtomicU64::new(0),
         }))
     }
 }
@@ -139,6 +141,9 @@ pub struct MysqlSession {
     connection_id: u32,
     readonly_enforcement: ReadOnlyEnforcement,
     tx_state: StdMutex<TransactionState>,
+    /// Server statement time limit last set, in seconds (0 = unknown). Session variables
+    /// are not transactional in MySQL or MariaDB, so the value is only sent when it changes.
+    statement_timeout_secs: AtomicU64,
 }
 
 fn active_conn(guard: &mut Option<Conn>) -> AppResult<&mut Conn> {
@@ -314,6 +319,19 @@ impl DatabaseSession for MysqlSession {
 
         let mut guard = self.conn.lock().await;
         let conn = active_conn(&mut guard)?;
+        let secs = options.timeout_secs.clamp(5, 3600);
+        if self.statement_timeout_secs.load(Ordering::Relaxed) != secs
+            && let Some(set) = crate::statement_timeout_sql(self.engine, secs)
+        {
+            // Ignored on failure (older servers): the engine's timeout and KILL QUERY remain.
+            match conn.query_drop(set).await {
+                Ok(()) => self.statement_timeout_secs.store(secs, Ordering::Relaxed),
+                Err(e) => tracing::debug!(
+                    "MySQL statement time limit not applied: {}",
+                    redact(&e.to_string())
+                ),
+            }
+        }
         let my_params = to_mysql_params(params);
 
         if my_params.is_empty() {

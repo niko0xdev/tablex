@@ -140,6 +140,44 @@ Gates on 29/11/2026: `cargo fmt --all -- --check` → PASS; `cargo clippy --work
 
 Gates: `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets --all-features -- -D warnings`, and `cargo test --workspace` → **PASS**. The preview example renders 76 scenarios.
 
+### Record trace (Phase 1) (29/11/2026)
+
+Branch `feat/db-investigation-phase1`.
+
+| Area | What changed | Evidence |
+|---|---|---|
+| `ds-investigate` crate | Pure planning/formatting logic for Record trace (`lookup`, `relations`, `trace`, `timeline`, `evidence`, `sql`): parses ticket probes, ranks indexed/key lookup candidates (indexed-only on Production), plans bounded parameterised `SELECT`s, walks parent/child foreign keys with cycle reuse and a depth limit, orders timestamps chronologically, and renders secret-redacted Markdown evidence. | `cargo test -p ds-investigate` (38 unit tests and 1 SQLite integration test passed, 0 failed) |
+| Engine and drivers | Server-side statement timeouts in the PostgreSQL and MySQL/MariaDB drivers, and `QueryService::execute_read` for single-statement parameterised read-only execution recorded in Activity under `QuerySource::Trace`. | `ds-db-drivers` and `ds-engine` unit tests |
+| Desktop UI | Wired `AppRoute::Trace`, connection rail item (`Record trace`), `⌘K` palette entry, Activity `QuerySource::Trace` chip, and `crates/desktop-ui/src/shell/trace.rs` (lookup search, candidate matches, expandable trace tree, Timeline / Row details / Reads inspector, and Copy evidence Markdown). | Quality gates below |
+
+Review fixes (29/11/2026):
+
+| Finding | Fix | Evidence |
+|---|---|---|
+| PostgreSQL `SET statement_timeout` could interleave between concurrent statements on one session | `StatementTimeoutGate` holds a per-session lock from the `SET` until the statement has been sent and bound, and releases it before rows stream. | `timeout_set_and_statement_start_never_interleave`, `timeout_is_resent_in_transactions_and_after_failures` |
+| A partial lookup was shown as "No matching rows found" | `LookupCoverage` counts candidate columns searched against the total, tables over the 200-table limit, tables that could not be described, schemas that could not be listed, and failed reads. The UI and evidence state the gaps ("Searched 40 of 132 candidate columns …") and only a complete search says nothing matched. | `partial_coverage_is_spelled_out`, `the_column_limit_is_reported_not_hidden`, evidence test |
+| `character(n)` keys cast the column on PostgreSQL | Blank-padded columns bind `$1::text::bpchar`, so the column stays bare and its index usable. | `fixed_char_keys_stay_sargable_on_postgres`, `fixed_char_keys_are_candidates_and_cast_the_parameter` |
+| Superseded lookups kept reading | `ReadCancel` stops a lookup when a new search starts, the trace is closed or replaced, the page is left, or the connection is disconnected. The server is asked to stop a read only once it has reported its columns, so the cancel cannot reach another statement queued ahead of it on the shared session. | `read_cancel_stops_a_running_read_on_the_server`, `an_already_cancelled_read_never_starts` |
+| Key labels and displayed SQL showed secret key values | Key labels and parameter comments are redacted with the same rule as row values. | `secret_keys_are_redacted_in_labels_and_planned_sql`, `display_sql_redacts_values_bound_for_secret_columns` |
+| Hard-coded 30 s trace timeout | Reads use the profile's query timeout, capped at 10 s on Production and 30 s elsewhere. | `production_limits_are_tighter_and_never_exceed_the_connection_timeout` |
+| Untyped SQLite key columns never matched stored integers | An integer-looking key is compared as `col IN (?, ?)` with its integer and text forms; the index still serves it. | `child_rows_are_found_through_an_untyped_foreign_key` (in-memory SQLite) |
+| A cancelled read could show partial rows as loaded | `execute_read` returns `Cancelled` with an error and no rows. | `a_cancel_event_is_reported_as_cancelled_not_loaded`, `refuses_multiple_statements_and_writes_without_running_them` |
+| Lower severity | `bigint unsigned` keys above `i64::MAX` bind as unsigned on MySQL/MariaDB (with an accurate reason elsewhere); row identity uses a typed, escaped encoding so composite keys cannot collide; relation reads are refused after a reconnect until the schema is searched again. | `unsigned_bigints_above_i64_bind_on_mysql_with_honest_reasons_elsewhere`, `composite_identities_do_not_collide` |
+
+Statement timeouts are user-visible and differ by engine. Statements are bounded on the server as well as in the app: editor queries and agent steps by the profile's query timeout, and Record trace reads by its shorter cap:
+
+- PostgreSQL: `statement_timeout` stops any statement, reads and writes alike. Behind a transaction-pooling proxy such as PgBouncer the session setting can reach another client's statement or be lost between statements; the app's own timeout and cancel still apply.
+- MySQL: `max_execution_time` stops read-only `SELECT`s only; writes and DDL are bounded by the app's timeout and `KILL QUERY`.
+- MariaDB: `max_statement_time` stops every statement, including writes and DDL, so a long migration or bulk update run from the editor stops at the profile's query timeout. Raise the profile's query timeout before running one.
+
+Gates on `feat/db-investigation-phase1` after the review fixes:
+
+1. `cargo fmt --all -- --check` → **PASS** (exit 0)
+2. `cargo clippy --workspace --all-targets --all-features -- -D warnings` → **PASS** (exit 0)
+3. `cargo test --workspace` → **PASS** (203 passed, 0 failed, 2 ignored live tests)
+
+Not verified here: the PostgreSQL ordering guarantee against a live server (no `LIVE_PG_PORT` database was available; the ordering is proven by a unit test on the gate), and the UI states by hand in the running app.
+
 ## Remaining External / Environment-Dependent Gates
 
 - **AC04 / AC05 / AC06 live cloud tests**: Require dedicated least-privilege AWS, GCP, and Azure test environments (no production credentials were used or fabricated).

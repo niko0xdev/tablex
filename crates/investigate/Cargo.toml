@@ -1,0 +1,19 @@
+[package]
+name = "ds-investigate"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Record lookup, relation trace, timeline, and evidence for investigating bugs from the database. Pure logic: it plans bounded, parameterised reads and never runs them."
+
+[dependencies]
+ds-domain.workspace = true
+ds-db-core.workspace = true
+chrono.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+rusqlite.workspace = true
+
+[lints]
+workspace = true
