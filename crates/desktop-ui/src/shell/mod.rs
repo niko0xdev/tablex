@@ -81,6 +81,7 @@ actions!(
         SwitchToWorkspace,
         SwitchToCloud,
         SwitchToSettings,
+        ShowAbout,
         QuitApp,
     ]
 );
@@ -518,6 +519,9 @@ impl Render for StudioShell {
                 this.vm.route = Some(AppRoute::Settings);
                 cx.notify();
             }))
+            .on_action(cx.listener(|this, _: &ShowAbout, _, cx| {
+                this.open_about(cx);
+            }))
             .child(self.render_title_bar(t, cx))
             .child(
                 div()
@@ -605,6 +609,8 @@ pub fn launch_desktop_app(services: Arc<AppServices>, tokio: TokioHandle) {
                     name: "TableX".into(),
                     disabled: false,
                     items: vec![
+                        MenuItem::action("About TableX", ShowAbout),
+                        MenuItem::separator(),
                         MenuItem::action("Settings...", SwitchToSettings),
                         MenuItem::separator(),
                         MenuItem::action("Quit TableX", QuitApp),

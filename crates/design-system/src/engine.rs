@@ -21,20 +21,24 @@ const MYSQL_SVG: &[u8] = include_bytes!("../assets/engines/mysql.svg");
 const MARIADB_SVG: &[u8] = include_bytes!("../assets/engines/mariadb.svg");
 const SQLITE_SVG: &[u8] = include_bytes!("../assets/engines/sqlite.svg");
 
-const ENGINE_ASSETS: [(&str, &[u8]); 4] = [
+pub const TABLEX_ICON_PATH: &str = "brand/tablex.png";
+const TABLEX_PNG: &[u8] = include_bytes!("../assets/brand/tablex.png");
+
+const STUDIO_ASSETS: [(&str, &[u8]); 5] = [
+    (TABLEX_ICON_PATH, TABLEX_PNG),
     ("engines/postgresql.svg", POSTGRES_SVG),
     ("engines/mysql.svg", MYSQL_SVG),
     ("engines/mariadb.svg", MARIADB_SVG),
     ("engines/sqlite.svg", SQLITE_SVG),
 ];
 
-/// The application's asset source: the engine marks plus every gpui-kit icon.
+/// The application mark, engine marks, and gpui-kit icon catalogue.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct StudioAssets;
 
 impl AssetSource for StudioAssets {
     fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
-        if let Some((_, bytes)) = ENGINE_ASSETS.iter().find(|(p, _)| *p == path) {
+        if let Some((_, bytes)) = STUDIO_ASSETS.iter().find(|(p, _)| *p == path) {
             return Ok(Some(Cow::Borrowed(bytes)));
         }
         gpui_kit::assets::AllAssets.load(path)
@@ -43,7 +47,7 @@ impl AssetSource for StudioAssets {
     fn list(&self, path: &str) -> Result<Vec<SharedString>> {
         let mut out = gpui_kit::assets::AllAssets.list(path)?;
         out.extend(
-            ENGINE_ASSETS
+            STUDIO_ASSETS
                 .iter()
                 .map(|(p, _)| *p)
                 .filter(|p| p.starts_with(path))

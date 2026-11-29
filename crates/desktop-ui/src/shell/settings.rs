@@ -651,6 +651,15 @@ pub(super) fn preview_settings_helpers_first(cx: &mut App, helpers_first: bool) 
 }
 
 impl StudioShell {
+    pub(super) fn open_about(&mut self, cx: &mut Context<Self>) {
+        cx.set_global(SettingsUi {
+            section: SettingsSection::About,
+            ..SettingsUi::default()
+        });
+        self.vm.route = Some(AppRoute::Settings);
+        cx.notify();
+    }
+
     fn persist_settings(&mut self, cx: &mut Context<Self>) {
         if let Err(e) = self.services.repo.save_settings(&self.vm.settings) {
             self.vm.banner_error = Some((
@@ -1707,17 +1716,49 @@ impl StudioShell {
     }
 
     fn render_settings_about(&self, t: &AstryxTokens) -> Div {
-        settings_card(t, "About", None, None).child(settings_row(
-            t,
-            "TableX",
-            "A local-first database client. Your data and passwords stay on this Mac.",
-            false,
-            div()
-                .font_family(type_scale::MONO_FAMILY)
-                .text_size(px(type_scale::CODE))
-                .text_color(t.text_secondary)
-                .child(format!("Version {}", env!("CARGO_PKG_VERSION"))),
-        ))
+        div()
+            .flex_shrink_0()
+            .flex()
+            .items_center()
+            .gap(px(12.0))
+            .px(px(16.0))
+            .py(px(14.0))
+            .rounded(px(radii::CONTAINER))
+            .border_1()
+            .border_color(t.border)
+            .child(
+                gpui_kit::img(ds_design_system::TABLEX_ICON_PATH)
+                    .size(px(64.0))
+                    .flex_shrink_0(),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(3.0))
+                    .min_w_0()
+                    .child(
+                        div()
+                            .text_size(px(type_scale::HEADING_1))
+                            .line_height(px(32.0))
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(t.text_primary)
+                            .child("TableX™"),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(type_scale::BODY))
+                            .text_color(t.text_secondary)
+                            .child("A local-first database client for macOS."),
+                    )
+                    .child(
+                        div()
+                            .font_family(type_scale::MONO_FAMILY)
+                            .text_size(px(type_scale::SMALL))
+                            .text_color(t.text_secondary)
+                            .child(format!("Version {}", env!("CARGO_PKG_VERSION"))),
+                    ),
+            )
     }
 }
 

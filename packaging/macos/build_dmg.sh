@@ -10,6 +10,7 @@ TARGET_DIR="${CARGO_TARGET_DIR:-$ROOT_DIR/target}"
 APP_NAME="TableX.app"
 APP_BUNDLE="$DIST_DIR/$APP_NAME"
 INFO_PLIST="$ROOT_DIR/packaging/macos/Info.plist"
+ICON_SOURCE="$ROOT_DIR/crates/design-system/assets/brand/tablex.png"
 
 # The DMG name carries the version from Info.plist, which must match the crate version.
 VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$INFO_PLIST")"
@@ -39,6 +40,21 @@ mkdir -p "$APP_BUNDLE/Contents/MacOS" "$APP_BUNDLE/Contents/Resources"
 cp "$BIN_PATH" "$APP_BUNDLE/Contents/MacOS/tablex"
 chmod 0755 "$APP_BUNDLE/Contents/MacOS/tablex"
 cp "$INFO_PLIST" "$APP_BUNDLE/Contents/Info.plist"
+
+# Produce Finder and Dock representations from the same mark shown inside the app.
+(
+  ICON_WORK="$(mktemp -d)"
+  trap 'rm -rf "$ICON_WORK"' EXIT
+  mkdir "$ICON_WORK/TableX.iconset"
+  for SIZE in 16 32 128 256 512; do
+    sips -z "$SIZE" "$SIZE" "$ICON_SOURCE" \
+      --out "$ICON_WORK/TableX.iconset/icon_${SIZE}x${SIZE}.png" >/dev/null
+    sips -z "$((SIZE * 2))" "$((SIZE * 2))" "$ICON_SOURCE" \
+      --out "$ICON_WORK/TableX.iconset/icon_${SIZE}x${SIZE}@2x.png" >/dev/null
+  done
+  iconutil --convert icns "$ICON_WORK/TableX.iconset" \
+    --output "$APP_BUNDLE/Contents/Resources/TableX.icns"
+)
 
 if [[ -n "${DEVELOPER_ID_APP:-}" ]]; then
   echo "==> Signing with Developer ID + Hardened Runtime..."

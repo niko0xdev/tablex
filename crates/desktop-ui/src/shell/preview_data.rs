@@ -123,6 +123,14 @@ pub(super) fn scenarios() -> Vec<(&'static str, bool, f32, f32, DataSetup)> {
         ("25-dark-settings", true, |s, w, cx| {
             s.pd_settings(w, cx, false)
         }),
+        ("78-about-tablex", false, |s, _, cx| {
+            s.pd_base(cx);
+            s.open_about(cx);
+        }),
+        ("79-dark-about-tablex", true, |s, _, cx| {
+            s.pd_base(cx);
+            s.open_about(cx);
+        }),
         // Connection dialog
         ("13-new-connection", false, |s, w, cx| {
             s.pd_wizard(w, cx, |_| {})
