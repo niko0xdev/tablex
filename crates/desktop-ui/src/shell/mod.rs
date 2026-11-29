@@ -519,9 +519,6 @@ impl Render for StudioShell {
                 this.vm.route = Some(AppRoute::Settings);
                 cx.notify();
             }))
-            .on_action(cx.listener(|this, _: &ShowAbout, _, cx| {
-                this.open_about(cx);
-            }))
             .child(self.render_title_bar(t, cx))
             .child(
                 div()
@@ -659,7 +656,7 @@ pub fn launch_desktop_app(services: Arc<AppServices>, tokio: TokioHandle) {
             let bounds = gpui_kit::Bounds::centered(None, size(px(1320.0), px(840.0)), cx);
             let services_win = services.clone();
             let tokio_win = tokio.clone();
-            gpui_kit::open_window(
+            let (_, shell) = gpui_kit::open_window(
                 WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(bounds)),
                     window_min_size: Some(size(
@@ -679,5 +676,10 @@ pub fn launch_desktop_app(services: Arc<AppServices>, tokio: TokioHandle) {
                 },
             )
             .expect("Failed to open TableX main window");
+
+            let shell = shell.downgrade();
+            cx.on_action(move |_: &ShowAbout, cx| {
+                let _ = shell.update(cx, StudioShell::open_about);
+            });
         });
 }
