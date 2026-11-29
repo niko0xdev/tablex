@@ -1,7 +1,8 @@
 //! Live integration tests against real PostgreSQL and MySQL/MariaDB servers (e.g., via Kiri).
 //!
 //! Runs when `LIVE_PG_PORT` / `LIVE_MYSQL_PORT` environment variables are provided;
-//! skips cleanly when running offline unit/E2E CI without containers.
+//! skips cleanly when running offline unit/E2E CI without containers. Set
+//! `LIVE_MYSQL_CA` to a CA PEM path to exercise strict MySQL TLS.
 
 use ds_credential_store::MemorySecretStore;
 use ds_domain::{
@@ -222,7 +223,11 @@ async fn live_mysql_full_workflow_types_introspection_conflict_and_readonly() {
         "ds_user",
         Environment::Dev,
     );
-    profile.tls_policy.mode = TlsMode::Disable;
+    if let Some(ca_path) = std::env::var_os("LIVE_MYSQL_CA") {
+        profile.tls_policy.custom_ca_path = Some(ca_path.into());
+    } else {
+        profile.tls_policy.mode = TlsMode::Disable;
+    }
     let secret = SecretString::new("ds_test_pass");
 
     let conn = services

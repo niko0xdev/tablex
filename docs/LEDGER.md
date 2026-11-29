@@ -216,3 +216,11 @@ Release candidate verification on 29/11/2026, macOS ARM64:
 - `./packaging/macos/build_dmg.sh` built the ARM64 0.1.2 DMG (bundle build 3). The mounted image passed SHA-256, `hdiutil verify`, and strict signature checks. `iconutil` extracted both 16 px and 1024 px icon representations. The native About menu showed the logo, the TableX™ wordmark, and version 0.1.2.
 - The mounted app imported a disposable fixture written into the actual 0.1.0 database schema. It preserved the legacy database with an open WAL connection, retained the imported profile on the second launch, and passed SQLite's integrity check.
 - GitHub Actions could not start the job because of the account's payment or spending limit. The preview uses ad-hoc signing and has no Apple notarisation.
+
+## TableX 0.1.3 MySQL TLS preview
+
+- The fresh-process `mysql_tls_provider` regression test reproduced the Rustls provider panic on 0.1.2. It passed once mysql_async selected the ring provider used by the workspace. `cargo tree -i rustls -e features --locked` showed ring as the sole Rustls provider.
+- `cargo fmt --all -- --check`, `cargo clippy --workspace --locked --all-targets -- -D warnings`, and `cargo test --workspace --locked` passed on macOS ARM64. The workspace suite reported 246 passed, no failures, and four ignored.
+- `cargo test --locked -p ds-engine --test live_pg_mysql live_mysql_full_workflow -- --nocapture` passed with `LIVE_MYSQL_PORT` and `LIVE_MYSQL_CA` pointing to a disposable MySQL 8.4 instance requiring TLS. The test covered connection, queries, metadata, and read-only enforcement.
+- The mounted 0.1.3 DMG passed its SHA-256, image, signature, and self-check tests. A fresh launch with a disposable profile connected through the app's **Connect** button. MySQL reported the negotiated `TLS_AES_256_GCM_SHA384` cipher for that app session.
+- GitHub Actions could not start the macOS job because of the account's payment or spending limit. The preview is ad-hoc signed and has no Apple notarisation.
