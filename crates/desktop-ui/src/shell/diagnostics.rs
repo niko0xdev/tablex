@@ -8,10 +8,6 @@ use super::*;
 use ds_design_system::{ButtonTone, sizes, type_scale};
 use ds_domain::{DiagnosticStageKind, DiagnosticStageResult, StageOutcome};
 use gpui_kit::{Div, Global, Hsla};
-// The shell imports the design-system stage row for this dialog; the dialog now draws the
-// canvas list rows locally (`stage_row`), so the shared import is acknowledged here.
-#[allow(unused_imports)]
-use super::diagnostic_stage_row as _;
 
 /// Where the open connection check was started from.
 #[derive(Default, Clone, Copy)]

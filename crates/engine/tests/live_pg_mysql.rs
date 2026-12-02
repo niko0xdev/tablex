@@ -211,12 +211,26 @@ async fn live_mysql_full_workflow_types_introspection_conflict_and_readonly() {
         return;
     };
     let port: u16 = port_str.parse().expect("valid LIVE_MYSQL_PORT");
+    run_mysql_family_workflow("Kiri MySQL8 Live", EngineKind::Mysql, port).await;
+}
+
+#[tokio::test]
+async fn live_mariadb_full_workflow_types_introspection_conflict_and_readonly() {
+    let Ok(port_str) = std::env::var("LIVE_MARIADB_PORT") else {
+        eprintln!("Skipping live_mariadb test (LIVE_MARIADB_PORT not set)");
+        return;
+    };
+    let port: u16 = port_str.parse().expect("valid LIVE_MARIADB_PORT");
+    run_mysql_family_workflow("Kiri MariaDB 11 Live", EngineKind::MariaDb, port).await;
+}
+
+async fn run_mysql_family_workflow(label: &str, engine: EngineKind, port: u16) {
     let dir = TempDir::new().unwrap();
     let services = test_services(&dir);
 
     let mut profile = ConnectionProfile::new_network(
-        "Kiri MySQL8 Live",
-        EngineKind::Mysql,
+        label,
+        engine,
         "127.0.0.1",
         port,
         "studio_test",
@@ -234,7 +248,7 @@ async fn live_mysql_full_workflow_types_introspection_conflict_and_readonly() {
         .orchestrator
         .connect_profile(&profile, Some(&secret))
         .await
-        .expect("connect to Kiri MySQL 8.4");
+        .unwrap_or_else(|e| panic!("connect to {label}: {e}"));
     conn.session.ping().await.unwrap();
 
     // The pool runs with foreign key checks on, so a leftover child table from
