@@ -237,8 +237,18 @@ async fn live_mysql_full_workflow_types_introspection_conflict_and_readonly() {
         .expect("connect to Kiri MySQL 8.4");
     conn.session.ping().await.unwrap();
 
+    // The pool runs with foreign key checks on, so a leftover child table from
+    // sample data would block this drop. Cleared for a disposable test database.
+    conn.session
+        .execute_dml("SET FOREIGN_KEY_CHECKS = 0", &[])
+        .await
+        .unwrap();
     conn.session
         .execute_dml("DROP TABLE IF EXISTS orders", &[])
+        .await
+        .unwrap();
+    conn.session
+        .execute_dml("SET FOREIGN_KEY_CHECKS = 1", &[])
         .await
         .unwrap();
     conn.session
