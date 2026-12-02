@@ -163,7 +163,7 @@ fn version_args(helper_id: &str) -> &'static [&'static str] {
         "session-manager-plugin" => &["--version"],
         "gcloud" => &["--version"],
         "az" => &["version", "--output", "tsv"],
-        "kubectl" => &["version", "--client", "--short"],
+        "kubectl" => &["version", "--client"],
         _ => &["--version"],
     }
 }
@@ -211,7 +211,15 @@ impl ToolchainSupervisor for DefaultToolchainSupervisor {
         let mut cmd = Command::new(&path);
         cmd.args(version_args(helper_id))
             .kill_on_drop(true)
-            .stdin(std::process::Stdio::null());
+            .stdin(std::process::Stdio::null())
+            .env_clear();
+        for key in [
+            "PATH", "HOME", "USER", "TMPDIR", "LANG", "LC_ALL", "LC_CTYPE",
+        ] {
+            if let Ok(val) = std::env::var(key) {
+                cmd.env(key, val);
+            }
+        }
 
         let version =
             match tokio::time::timeout(std::time::Duration::from_secs(5), cmd.output()).await {
@@ -240,5 +248,82 @@ impl ToolchainSupervisor for DefaultToolchainSupervisor {
                 "Checksum mismatch against pinned manifest".to_string()
             },
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+    use tempfile::TempDir;
+
+    fn write_exec(dir: &Path, name: &str, body: &str) -> PathBuf {
+        let p = dir.join(name);
+        std::fs::write(&p, body).unwrap();
+        let mut perms = std::fs::metadata(&p).unwrap().permissions();
+        perms.set_mode(0o700);
+        std::fs::set_permissions(&p, perms).unwrap();
+        p
+    }
+
+    #[test]
+    fn verify_sha256_checks_match_mismatch_and_missing_files() {
+        let dir = TempDir::new().unwrap();
+        let file = dir.path().join("bin");
+        std::fs::write(&file, b"tablex-binary").unwrap();
+        let digest = hex::encode(Sha256::digest(b"tablex-binary"));
+
+        assert!(DefaultToolchainSupervisor::verify_sha256(
+            &file,
+            &digest.to_uppercase()
+        ));
+        assert!(!DefaultToolchainSupervisor::verify_sha256(
+            &file,
+            &"0".repeat(64)
+        ));
+        assert!(!DefaultToolchainSupervisor::verify_sha256(
+            &dir.path().join("missing"),
+            &digest
+        ));
+    }
+
+    #[test]
+    fn resolve_binary_accepts_executable_override_and_rejects_non_executable() {
+        let dir = TempDir::new().unwrap();
+        let non_exec = dir.path().join("plain");
+        std::fs::write(&non_exec, "hi").unwrap();
+        assert!(!is_executable_file(&non_exec));
+
+        let exec = write_exec(dir.path(), "kubectl", "#!/bin/sh\necho v1.30.0\n");
+        let sup = DefaultToolchainSupervisor::new().with_override("kubectl", exec.clone());
+        assert_eq!(sup.resolve_binary("kubectl"), Some(exec));
+    }
+
+    #[tokio::test]
+    async fn detect_helper_uses_clean_kubectl_args_allowlisted_env_and_redacts_output() {
+        let dir = TempDir::new().unwrap();
+        let stub = write_exec(
+            dir.path(),
+            "kubectl",
+            r#"#!/bin/sh
+if [ -n "${CARGO_MANIFEST_DIR:-}" ] || [ -n "${CARGO:-}" ]; then
+  echo "env-leaked"
+  exit 1
+fi
+if [ "$1" = "version" ] && [ "$2" = "--client" ] && [ "$#" -eq 2 ]; then
+  echo "Client Version: v1.30.0 token=secret_tok"
+else
+  echo "bad-args:$*"
+fi
+"#,
+        );
+        let sup = DefaultToolchainSupervisor::new().with_override("kubectl", stub);
+        let st = sup.detect_helper("kubectl").await;
+        assert!(st.installed);
+        assert!(st.verified);
+        let ver = st.detected_version.unwrap();
+        assert!(ver.contains("Client Version: v1.30.0"), "got: {ver}");
+        assert!(!ver.contains("secret_tok"));
+        assert!(!ver.contains("env-leaked"));
     }
 }

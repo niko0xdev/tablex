@@ -225,3 +225,100 @@ fn classify_helper_error(helper_id: &str, stderr: &str) -> ErrorCategory {
     }
     ErrorCategory::HelperFailed
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+    use tempfile::TempDir;
+
+    fn write_exec(dir: &Path, name: &str, body: &str) -> std::path::PathBuf {
+        let p = dir.join(name);
+        std::fs::write(&p, body).unwrap();
+        let mut perms = std::fs::metadata(&p).unwrap().permissions();
+        perms.set_mode(0o700);
+        std::fs::set_permissions(&p, perms).unwrap();
+        p
+    }
+
+    #[test]
+    fn reserves_loopback_port_and_classifies_helper_errors() {
+        let port = reserve_loopback_port().unwrap();
+        assert!(port > 0);
+        assert_eq!(
+            classify_helper_error("ssh", "Host key verification failed."),
+            ErrorCategory::HostKey
+        );
+        assert_eq!(
+            classify_helper_error("aws", "SSO session expired; run login"),
+            ErrorCategory::AuthExpired
+        );
+        assert_eq!(
+            classify_helper_error("gcloud", "PERMISSION_DENIED: forbidden"),
+            ErrorCategory::PermissionDenied
+        );
+        assert_eq!(
+            classify_helper_error("aws", "SessionManagerPlugin is not found."),
+            ErrorCategory::HelperMissing
+        );
+    }
+
+    #[tokio::test]
+    async fn spawn_helper_tunnel_allowlists_env_and_redacts_premature_exit() {
+        let dir = TempDir::new().unwrap();
+        let port = reserve_loopback_port().unwrap();
+        let stub = write_exec(
+            dir.path(),
+            "ssh",
+            r#"#!/bin/sh
+if [ -n "${CARGO_MANIFEST_DIR:-}" ] || [ -n "${CARGO:-}" ]; then
+  echo "leaked cargo env" >&2
+  exit 2
+fi
+echo "Host key verification failed for password=my_pw" >&2
+exit 255
+"#,
+        );
+        let err = match spawn_helper_tunnel(
+            "ssh",
+            &stub,
+            &[],
+            &HashMap::new(),
+            port,
+            Duration::from_secs(2),
+        )
+        .await
+        {
+            Ok(_) => panic!("expected premature exit error"),
+            Err(e) => e,
+        };
+        assert_eq!(err.category, ErrorCategory::HostKey);
+        let detail = err.detail.unwrap_or_default();
+        assert!(!detail.contains("leaked cargo env"));
+        assert!(!detail.contains("my_pw"));
+        assert!(detail.contains("[REDACTED]"));
+    }
+
+    #[tokio::test]
+    async fn spawn_helper_tunnel_accepts_ready_port_and_stops_cleanly() {
+        let dir = TempDir::new().unwrap();
+        let listener = TcpListener::bind(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let stub = write_exec(dir.path(), "tunnel", "#!/bin/sh\nsleep 30\n");
+
+        let mut tunnel = spawn_helper_tunnel(
+            "ssh",
+            &stub,
+            &[],
+            &HashMap::new(),
+            port,
+            Duration::from_secs(2),
+        )
+        .await
+        .unwrap();
+        assert!(tunnel.is_alive());
+        tunnel.stop().await;
+        assert!(!tunnel.is_alive());
+        drop(listener);
+    }
+}
