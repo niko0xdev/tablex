@@ -30,9 +30,13 @@ fn rules() -> &'static RedactionRules {
             (r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b", "[REDACTED_JWT]"),
             // AWS access key IDs (AKIA / ASIA)
             (r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b", "[REDACTED_AWS_KEY]"),
+            // GitHub personal/OAuth/app tokens and common API key prefixes
+            (r"\bgh[pousr]_[A-Za-z0-9_]{20,}\b", "[REDACTED_GITHUB_TOKEN]"),
+            (r"\bsk-[A-Za-z0-9_-]{16,}\b", "[REDACTED_API_KEY]"),
+            (r"\bAIza[0-9A-Za-z\-_]{30,}\b", "[REDACTED_GOOGLE_API_KEY]"),
             // Key-value secrets in connection strings, query params, JSON, or stderr
             (
-                r#"(?i)((?:password|passwd|pwd|secret|client_secret|access_token|refresh_token|id_token|token|api_key|x-amz-signature|x-amz-security-token|x-amz-credential)["']?\s*[:=]\s*["']?)([^\s&"',;}]+)"#,
+                r#"(?i)((?:password|passwd|pwd|passphrase|secret_key|secret|private_key|client_secret|session_token|access_token|refresh_token|id_token|token|api_key|api-key|otp|x-amz-signature|x-amz-security-token|x-amz-credential)["']?\s*[:=]\s*["']?)([^\s&"',;}]+)"#,
                 "${1}[REDACTED]",
             ),
         ];
@@ -156,5 +160,54 @@ mod tests {
         let clean = redact(pem);
         assert!(!clean.contains("abc123"));
         assert!(clean.contains("[REDACTED_PRIVATE_KEY]"));
+    }
+
+    #[test]
+    fn redacts_tokens_api_keys_otp_and_error_reports() {
+        use chrono::Utc;
+        use ds_domain::{DiagnosticStageKind, DiagnosticStageResult, ErrorCategory, StageOutcome};
+
+        let sample = "ghp_0123456789abcdefghij1234567890 \
+            sk-proj-abcdefghijklmnopqrstuvwxyz12 \
+            AIzaSyDummyKeyValueForRedactionCheck12345 \
+            api-key=\"topsecret\" otp=492817 passphrase='let-me-in' session_token:s3ss";
+        let clean = redact(sample);
+        assert!(!clean.contains("ghp_012345"));
+        assert!(!clean.contains("sk-proj-"));
+        assert!(!clean.contains("AIzaSyDummy"));
+        assert!(!clean.contains("topsecret"));
+        assert!(!clean.contains("492817"));
+        assert!(!clean.contains("let-me-in"));
+        assert!(!clean.contains("s3ss"));
+
+        let err = sanitize_error(
+            AppError::new(
+                ErrorCategory::AuthExpired,
+                "failed with token=tok123 and ghp_0123456789abcdefghij1234567890",
+            )
+            .with_detail("postgres://u:pw123@db.internal/app"),
+        );
+        assert!(!err.message.contains("tok123"));
+        assert!(!err.message.contains("ghp_012345"));
+        assert!(!err.detail.as_deref().unwrap().contains("pw123"));
+
+        let report = DiagnosticReport {
+            generated_at: Utc::now(),
+            profile_name: "Prod".to_string(),
+            engine: "Postgres".to_string(),
+            transport_summary: "Direct".to_string(),
+            stages: vec![DiagnosticStageResult {
+                stage: DiagnosticStageKind::DatabaseAuth,
+                title: "Auth".to_string(),
+                outcome: StageOutcome::Failed,
+                duration_ms: 5,
+                summary: "secret_key=abcxyz123".to_string(),
+                remediation: None,
+            }],
+            redacted_notes: vec![],
+        };
+        let rendered = render_sanitized_report(&report).unwrap();
+        assert!(!rendered.contains("abcxyz123"));
+        assert!(rendered.contains("secret_key=[REDACTED]"));
     }
 }
