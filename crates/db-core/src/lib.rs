@@ -99,7 +99,7 @@ pub fn split_statements(engine: EngineKind, sql: &str) -> Vec<SqlStatementSpan> 
         }
 
         if let Some(ref tag) = dollar_tag {
-            if sql[i..].starts_with(tag.as_str()) {
+            if bytes[i..].starts_with(tag.as_bytes()) {
                 i += tag.len();
                 dollar_tag = None;
                 continue;
@@ -159,7 +159,7 @@ pub fn split_statements(engine: EngineKind, sql: &str) -> Vec<SqlStatementSpan> 
         }
         if b == b'#' && matches!(engine, EngineKind::Mysql | EngineKind::MariaDb) {
             in_line_comment = true;
-            i += 2;
+            i += 1;
             continue;
         }
 
@@ -272,31 +272,31 @@ pub struct DestructiveSqlWarning {
 
 pub fn analyze_destructive_sql(sql: &str) -> Option<DestructiveSqlWarning> {
     let upper = strip_leading_comments(sql).to_ascii_uppercase();
-    if upper.starts_with("DROP ") {
+    if starts_with_keyword(&upper, "DROP") {
         return Some(DestructiveSqlWarning {
             reason: "Statement drops database objects (DROP).".to_string(),
             severity: "high",
         });
     }
-    if upper.starts_with("TRUNCATE ") {
+    if starts_with_keyword(&upper, "TRUNCATE") {
         return Some(DestructiveSqlWarning {
             reason: "Statement truncates an entire table (TRUNCATE).".to_string(),
             severity: "high",
         });
     }
-    if upper.starts_with("DELETE ") && !upper.contains(" WHERE ") {
+    if starts_with_keyword(&upper, "DELETE") && !contains_keyword(&upper, "WHERE") {
         return Some(DestructiveSqlWarning {
             reason: "DELETE statement has no WHERE clause and will delete every row.".to_string(),
             severity: "high",
         });
     }
-    if upper.starts_with("UPDATE ") && !upper.contains(" WHERE ") {
+    if starts_with_keyword(&upper, "UPDATE") && !contains_keyword(&upper, "WHERE") {
         return Some(DestructiveSqlWarning {
             reason: "UPDATE statement has no WHERE clause and will modify every row.".to_string(),
             severity: "high",
         });
     }
-    if upper.starts_with("ALTER ") {
+    if starts_with_keyword(&upper, "ALTER") {
         return Some(DestructiveSqlWarning {
             reason: "Statement alters schema structure (ALTER).".to_string(),
             severity: "medium",
@@ -305,10 +305,32 @@ pub fn analyze_destructive_sql(sql: &str) -> Option<DestructiveSqlWarning> {
     None
 }
 
+fn starts_with_keyword(upper: &str, kw: &str) -> bool {
+    upper
+        .strip_prefix(kw)
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with(char::is_whitespace))
+}
+
+fn contains_keyword(upper: &str, kw: &str) -> bool {
+    let bytes = upper.as_bytes();
+    let kw_len = kw.len();
+    for (idx, _) in upper.match_indices(kw) {
+        let before_ok =
+            idx == 0 || (!bytes[idx - 1].is_ascii_alphanumeric() && bytes[idx - 1] != b'_');
+        let after_idx = idx + kw_len;
+        let after_ok = after_idx == bytes.len()
+            || (!bytes[after_idx].is_ascii_alphanumeric() && bytes[after_idx] != b'_');
+        if before_ok && after_ok {
+            return true;
+        }
+    }
+    false
+}
+
 fn strip_leading_comments(sql: &str) -> String {
     let mut s = sql.trim_start();
     loop {
-        if let Some(rest) = s.strip_prefix("--") {
+        if let Some(rest) = s.strip_prefix("--").or_else(|| s.strip_prefix('#')) {
             s = rest
                 .split_once('\n')
                 .map_or("", |(_, after)| after)
@@ -704,5 +726,94 @@ mod tests {
         assert!(analyze_destructive_sql("DELETE FROM users;").is_some());
         assert!(analyze_destructive_sql("DELETE FROM users WHERE id = 1;").is_none());
         assert!(analyze_destructive_sql("-- comment\nDROP TABLE users;").is_some());
+    }
+
+    #[test]
+    fn splits_utf8_dollar_quotes_mysql_hash_comments_and_nested_pg_comments() {
+        // Non-ASCII Vietnamese text inside PostgreSQL $$...$$ must never slice at non-char boundary.
+        let pg_sql = "SELECT $tag$Xin chào Tiếng Việt; $$ không cắt$tag$; SELECT /* outer /* inner ; */ still */ 1;";
+        let pg_parts = split_statements(EngineKind::Postgres, pg_sql);
+        assert_eq!(pg_parts.len(), 2);
+        assert!(
+            pg_parts[0]
+                .text
+                .contains("Xin chào Tiếng Việt; $$ không cắt")
+        );
+
+        // MySQL `#` comment followed immediately by newline must not swallow next statement,
+        // nor split on `;` inside `#`.
+        let my_sql = "#;\nSELECT 1;\n# comment; ignored\nSELECT 2;";
+        let my_parts = split_statements(EngineKind::Mysql, my_sql);
+        assert_eq!(my_parts.len(), 2);
+        assert!(my_parts[0].text.ends_with("SELECT 1"));
+        assert!(my_parts[1].text.ends_with("SELECT 2"));
+    }
+
+    #[test]
+    fn analyzes_multiline_and_hash_comment_destructive_sql() {
+        assert!(analyze_destructive_sql("DELETE\nFROM users;").is_some());
+        assert!(analyze_destructive_sql("UPDATE\nusers SET active = false;").is_some());
+        assert!(analyze_destructive_sql("DROP\nTABLE users;").is_some());
+        assert!(analyze_destructive_sql("# comment\nTRUNCATE\nTABLE users;").is_some());
+        assert!(analyze_destructive_sql("DELETE FROM users\nWHERE\nid = 1;").is_none());
+        assert!(analyze_destructive_sql("UPDATE users SET active = 1\nWHERE id = 1;").is_none());
+    }
+
+    #[test]
+    fn statement_at_cursor_and_browse_keyset_and_edits() {
+        let sql = "SELECT 1; SELECT 2;";
+        assert_eq!(
+            statement_at_cursor(EngineKind::Postgres, sql, 2)
+                .unwrap()
+                .text,
+            "SELECT 1"
+        );
+        assert_eq!(
+            statement_at_cursor(EngineKind::Postgres, sql, 12)
+                .unwrap()
+                .text,
+            "SELECT 2"
+        );
+
+        let query = TableBrowseQuery {
+            namespace: "main".to_string(),
+            table: "events".to_string(),
+            filters: vec![ColumnFilter {
+                column: "name".to_string(),
+                operator: FilterOperator::Contains,
+                value: Some(TypedValue::Text("100%_ok".to_string())),
+            }],
+            raw_where: None,
+            sort_by: Some(("id".to_string(), SortDirection::Asc)),
+            tie_breaker_columns: vec!["id".to_string()],
+            keyset_after: Some(vec![("id".to_string(), TypedValue::Int(10))]),
+            page_offset: 0,
+            page_size: 25,
+        };
+        let (browse_sql, browse_params, warn) =
+            build_browse_query(EngineKind::Sqlite, &query).unwrap();
+        assert!(browse_sql.contains(r#"LIKE ? ESCAPE '\'"#));
+        assert!(browse_sql.contains(r#""id" > ?"#));
+        assert!(browse_sql.contains("LIMIT 26"));
+        assert!(warn.is_none());
+        assert_eq!(
+            browse_params[0],
+            TypedValue::Text("%100\\%\\_ok%".to_string())
+        );
+
+        let del = PendingEdit {
+            id: Uuid::new_v4(),
+            namespace: "main".to_string(),
+            table: "events".to_string(),
+            op: EditOp::Delete {
+                key: RowKey {
+                    columns: vec![("id".to_string(), TypedValue::Int(7))],
+                },
+                original_values: vec![],
+            },
+            conflict: None,
+        };
+        let del_stmt = build_pending_edit_sql(EngineKind::Sqlite, &del).unwrap();
+        assert_eq!(del_stmt.sql, r#"DELETE FROM "events" WHERE "id" IS ?"#);
     }
 }
