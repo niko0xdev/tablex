@@ -66,6 +66,38 @@ impl CloudRegistry {
     }
 }
 
+const ALLOWED_CLOUD_CLI_ENV: &[&str] = &[
+    "PATH",
+    "HOME",
+    "USER",
+    "TMPDIR",
+    "LANG",
+    "LC_ALL",
+    "LC_CTYPE",
+    "SSL_CERT_FILE",
+    "HTTPS_PROXY",
+    "HTTP_PROXY",
+    "NO_PROXY",
+    "AWS_PROFILE",
+    "AWS_DEFAULT_PROFILE",
+    "AWS_REGION",
+    "AWS_DEFAULT_REGION",
+    "AWS_CONFIG_FILE",
+    "AWS_SHARED_CREDENTIALS_FILE",
+    "AWS_CA_BUNDLE",
+    "AWS_WEB_IDENTITY_TOKEN_FILE",
+    "AWS_ROLE_ARN",
+    "AWS_ROLE_SESSION_NAME",
+    "AWS_ACCESS_KEY_ID",
+    "AWS_SECRET_ACCESS_KEY",
+    "AWS_SESSION_TOKEN",
+    "GOOGLE_APPLICATION_CREDENTIALS",
+    "CLOUDSDK_CONFIG",
+    "CLOUDSDK_CORE_PROJECT",
+    "CLOUDSDK_CORE_ACCOUNT",
+    "AZURE_CONFIG_DIR",
+];
+
 pub(crate) async fn run_cli_json(
     binary: &std::path::Path,
     args: &[String],
@@ -74,7 +106,13 @@ pub(crate) async fn run_cli_json(
     let mut cmd = tokio::process::Command::new(binary);
     cmd.args(args)
         .stdin(std::process::Stdio::null())
-        .kill_on_drop(true);
+        .kill_on_drop(true)
+        .env_clear();
+    for key in ALLOWED_CLOUD_CLI_ENV {
+        if let Ok(val) = std::env::var(key) {
+            cmd.env(key, val);
+        }
+    }
     let output = tokio::time::timeout(std::time::Duration::from_secs(timeout_secs), cmd.output())
         .await
         .map_err(|_| {
@@ -102,6 +140,12 @@ pub(crate) async fn run_cli_json(
             || lower.contains("reauthenticate")
             || lower.contains("az login")
             || lower.contains("gcloud auth")
+            || lower.contains("aws login")
+            || lower.contains("unable to locate credentials")
+            || lower.contains("invalidclienttokenid")
+            || lower.contains("security token included in the request is invalid")
+            || lower.contains("token has expired")
+            || lower.contains("no active account")
         {
             ds_domain::ErrorCategory::AuthExpired
         } else if lower.contains("accessdenied")

@@ -122,6 +122,7 @@ impl CloudDiscoveryProvider for AzureProvider {
         let bin = self.az_bin()?;
         let mut items = Vec::new();
         let mut warnings = Vec::new();
+        let mut last_err = None;
 
         for (service, engine_label, default_port) in [
             ("postgres", "Azure PostgreSQL Flexible Server", 5432u16),
@@ -140,7 +141,12 @@ impl CloudDiscoveryProvider for AzureProvider {
             }
             match run_cli_json(&bin, &args, 25).await {
                 Ok(stdout) => {
-                    let val: Value = serde_json::from_str(&stdout).unwrap_or(Value::Array(vec![]));
+                    let val: Value = serde_json::from_str(&stdout).map_err(|e| {
+                        AppError::new(
+                            ErrorCategory::HelperFailed,
+                            format!("Invalid {engine_label} discovery response: {e}"),
+                        )
+                    })?;
                     if let Some(arr) = val.as_array() {
                         for srv in arr {
                             let fqdn = srv["fullyQualifiedDomainName"]
@@ -170,11 +176,21 @@ impl CloudDiscoveryProvider for AzureProvider {
                         }
                     }
                 }
+                Err(e) if e.category == ErrorCategory::AuthExpired => return Err(e),
                 Err(e) if e.category == ErrorCategory::PermissionDenied => {
                     warnings.push(format!("Missing list permission for {engine_label}."));
                 }
-                Err(_) => {}
+                Err(e) => {
+                    last_err = Some(e);
+                }
             }
+        }
+
+        if items.is_empty()
+            && warnings.is_empty()
+            && let Some(err) = last_err
+        {
+            return Err(err);
         }
 
         Ok(DiscoveryPage {
@@ -207,7 +223,12 @@ impl CloudDiscoveryProvider for AzureProvider {
         }
         match run_cli_json(&bin, &args, 25).await {
             Ok(stdout) => {
-                let val: Value = serde_json::from_str(&stdout).unwrap_or(Value::Array(vec![]));
+                let val: Value = serde_json::from_str(&stdout).map_err(|e| {
+                    AppError::new(
+                        ErrorCategory::HelperFailed,
+                        format!("Invalid Azure Bastion discovery response: {e}"),
+                    )
+                })?;
                 let mut items = Vec::new();
                 if let Some(arr) = val.as_array() {
                     for b in arr {

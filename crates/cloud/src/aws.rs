@@ -55,7 +55,22 @@ impl IdentityProvider for AwsProvider {
             "json".to_string(),
         ];
         args.extend(Self::base_args(account));
-        let stdout = run_cli_json(&bin, &args, 15).await?;
+        let stdout = run_cli_json(&bin, &args, 15).await.map_err(|err| {
+            if err.category == ErrorCategory::AuthExpired && err.remediation.is_none() {
+                let hints_aws_login = err
+                    .detail
+                    .as_deref()
+                    .is_some_and(|d| d.to_ascii_lowercase().contains("aws login"));
+                let rem = if hints_aws_login {
+                    "Run `aws login` in Terminal for this profile, or sign in via Cloud Accounts."
+                } else {
+                    "Sign in via `aws sso login` or refresh your AWS profile credentials."
+                };
+                err.with_remediation(rem)
+            } else {
+                err
+            }
+        })?;
         let val: Value = serde_json::from_str(&stdout).map_err(|e| {
             AppError::new(
                 ErrorCategory::HelperFailed,
@@ -150,7 +165,12 @@ impl CloudDiscoveryProvider for AwsProvider {
 
         match run_cli_json(&bin, &args, 20).await {
             Ok(stdout) => {
-                let val: Value = serde_json::from_str(&stdout).unwrap_or_default();
+                let val: Value = serde_json::from_str(&stdout).map_err(|e| {
+                    AppError::new(
+                        ErrorCategory::HelperFailed,
+                        format!("Invalid AWS RDS discovery response: {e}"),
+                    )
+                })?;
                 let mut items = Vec::new();
                 if let Some(arr) = val["DBInstances"].as_array() {
                     for db in arr {
@@ -217,7 +237,12 @@ impl CloudDiscoveryProvider for AwsProvider {
 
         match run_cli_json(&bin, &args, 20).await {
             Ok(stdout) => {
-                let val: Value = serde_json::from_str(&stdout).unwrap_or_default();
+                let val: Value = serde_json::from_str(&stdout).map_err(|e| {
+                    AppError::new(
+                        ErrorCategory::HelperFailed,
+                        format!("Invalid AWS SSM discovery response: {e}"),
+                    )
+                })?;
                 let mut items = Vec::new();
                 if let Some(arr) = val["InstanceInformationList"].as_array() {
                     for inst in arr {

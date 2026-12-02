@@ -57,7 +57,12 @@ impl IdentityProvider for GcpProvider {
             "--format=json".to_string(),
         ];
         let stdout = run_cli_json(&bin, &args, 15).await?;
-        let arr: Value = serde_json::from_str(&stdout).unwrap_or(Value::Array(vec![]));
+        let arr: Value = serde_json::from_str(&stdout).map_err(|e| {
+            AppError::new(
+                ErrorCategory::HelperFailed,
+                format!("Invalid gcloud auth output: {e}"),
+            )
+        })?;
         let active_email = arr
             .as_array()
             .and_then(|list| list.first())
@@ -103,6 +108,12 @@ impl IdentityProvider for GcpProvider {
             args.push(format!("--account={}", account.profile_selector));
         }
         let token = run_cli_json(&bin, &args, 15).await?;
+        if token.is_empty() {
+            return Err(AppError::new(
+                ErrorCategory::AuthExpired,
+                "Google Cloud access token generation returned empty output",
+            ));
+        }
         Ok(SecretString::new(token))
     }
 }
@@ -134,7 +145,12 @@ impl CloudDiscoveryProvider for GcpProvider {
         ];
         match run_cli_json(&bin, &args, 25).await {
             Ok(stdout) => {
-                let val: Value = serde_json::from_str(&stdout).unwrap_or(Value::Array(vec![]));
+                let val: Value = serde_json::from_str(&stdout).map_err(|e| {
+                    AppError::new(
+                        ErrorCategory::HelperFailed,
+                        format!("Invalid Cloud SQL discovery response: {e}"),
+                    )
+                })?;
                 let mut items = Vec::new();
                 if let Some(arr) = val.as_array() {
                     for inst in arr {
@@ -221,7 +237,12 @@ impl CloudDiscoveryProvider for GcpProvider {
         ];
         match run_cli_json(&bin, &args, 25).await {
             Ok(stdout) => {
-                let val: Value = serde_json::from_str(&stdout).unwrap_or(Value::Array(vec![]));
+                let val: Value = serde_json::from_str(&stdout).map_err(|e| {
+                    AppError::new(
+                        ErrorCategory::HelperFailed,
+                        format!("Invalid GCE VM discovery response: {e}"),
+                    )
+                })?;
                 let mut items = Vec::new();
                 if let Some(arr) = val.as_array() {
                     for vm in arr {
