@@ -1623,7 +1623,7 @@ checksum = "75b325c5dbd37f80359721ad39aca5a29fb04c89279657cffdda8736d0c0b9d2"
 
 [[package]]
 name = "ds-agent"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "ds-db-core",
  "ds-diagnostics",
@@ -1640,7 +1640,7 @@ dependencies = [
 
 [[package]]
 name = "ds-cloud"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "async-trait",
  "chrono",
@@ -1658,7 +1658,7 @@ dependencies = [
 
 [[package]]
 name = "ds-credential-store"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "ds-domain",
  "security-framework",
@@ -1666,7 +1666,7 @@ dependencies = [
 
 [[package]]
 name = "ds-db-core"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "ds-domain",
  "hex",
@@ -1676,7 +1676,7 @@ dependencies = [
 
 [[package]]
 name = "ds-db-drivers"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "async-trait",
  "chrono",
@@ -1701,7 +1701,7 @@ dependencies = [
 
 [[package]]
 name = "ds-design-gallery"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "ds-design-system",
  "ds-domain",
@@ -1710,7 +1710,7 @@ dependencies = [
 
 [[package]]
 name = "ds-design-system"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "ds-domain",
  "gpui-kit",
@@ -1720,7 +1720,7 @@ dependencies = [
 
 [[package]]
 name = "ds-desktop-ui"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "chrono",
  "ds-agent",
@@ -1743,7 +1743,7 @@ dependencies = [
 
 [[package]]
 name = "ds-diagnostics"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "chrono",
  "directories",
@@ -1757,7 +1757,7 @@ dependencies = [
 
 [[package]]
 name = "ds-domain"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "async-trait",
  "chrono",
@@ -1772,7 +1772,7 @@ dependencies = [
 
 [[package]]
 name = "ds-engine"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -1798,7 +1798,7 @@ dependencies = [
 
 [[package]]
 name = "ds-investigate"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "chrono",
  "ds-db-core",
@@ -1809,7 +1809,7 @@ dependencies = [
 
 [[package]]
 name = "ds-local-storage"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "chrono",
  "directories",
@@ -1823,7 +1823,7 @@ dependencies = [
 
 [[package]]
 name = "ds-transport"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "async-trait",
  "chrono",
@@ -7656,7 +7656,7 @@ dependencies = [
 
 [[package]]
 name = "tablex"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "ds-desktop-ui",
  "ds-diagnostics",
