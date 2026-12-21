@@ -20,6 +20,14 @@ Browse tables, edit data, and run SQL against PostgreSQL, MySQL, MariaDB, and SQ
 
 Requires **macOS 14 or later** on **Apple Silicon (`arm64`)** or **Intel (`amd64`)**. Releases starting with `v0.1.6` are signed with an Apple Developer ID, notarized by Apple, and stapled for macOS Gatekeeper.
 
+### Homebrew
+
+```sh
+brew install --cask niko0xdev/tap/tablex
+```
+
+### Manual download
+
 Download the matching DMG and `.sha256` file from [GitHub Releases](https://github.com/niko0xdev/tablex/releases/latest):
 
 | Mac architecture | Download |
