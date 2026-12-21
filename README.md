@@ -10,7 +10,7 @@ Browse tables, edit data, and run SQL against PostgreSQL, MySQL, MariaDB, and SQ
 
 ## Install
 
-The preview requires macOS 14 or later on Apple silicon. Download the ARM64 DMG and its SHA-256 file from Releases. With both files in the same directory, run `shasum -a 256 -c` followed by the downloaded `.sha256` filename. Open the verified DMG and drag TableX to Applications. See the release notes for that build's signing and notarisation status.
+The preview requires macOS 14 or later on Apple silicon (`arm64`) or Intel (`amd64`). Download the matching DMG (`TableX-<version>-arm64.dmg` or `TableX-<version>-amd64.dmg`) and its SHA-256 file from Releases. With both files in the same directory, run `shasum -a 256 -c` followed by the downloaded `.sha256` filename. Open the verified DMG and drag TableX to Applications. See the release notes for that build's signing and notarisation status.
 
 If you used Database Studio 0.1.0, quit it before opening TableX for the first time. TableX copies its saved profiles, settings, and history. macOS may ask for permission to move saved passwords to the new Keychain service.
 

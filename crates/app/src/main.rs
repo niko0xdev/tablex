@@ -1,4 +1,4 @@
-//! TableX — Production macOS ARM64 composition root.
+//! TableX — Production macOS (arm64/amd64) composition root.
 
 use ds_desktop_ui::launch_desktop_app;
 use ds_diagnostics::{DEFAULT_BUNDLE_ID, init_logging};

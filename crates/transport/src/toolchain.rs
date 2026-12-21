@@ -8,13 +8,37 @@ use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 use tokio::process::Command;
 
+const HOST_ARCH: &str = if cfg!(target_arch = "x86_64") {
+    "amd64"
+} else {
+    "arm64"
+};
+
+const SSM_PLUGIN_ORIGIN: &str = if cfg!(target_arch = "x86_64") {
+    "https://s3.amazonaws.com/session-manager-downloads/plugin/latest/mac/session-manager-plugin.pkg"
+} else {
+    "https://s3.amazonaws.com/session-manager-downloads/plugin/latest/mac_arm64/session-manager-plugin.pkg"
+};
+
+const SSM_PLUGIN_GUIDANCE: &str = if cfg!(target_arch = "x86_64") {
+    "Install official AWS Session Manager Plugin for macOS (Intel)."
+} else {
+    "Install official AWS Session Manager Plugin for Apple Silicon."
+};
+
+const CLOUD_SQL_PROXY_GUIDANCE: &str = if cfg!(target_arch = "x86_64") {
+    "Download official Cloud SQL Auth Proxy v2 (darwin.amd64) or `brew install cloud-sql-proxy`."
+} else {
+    "Download official Cloud SQL Auth Proxy v2 (darwin.arm64) or `brew install cloud-sql-proxy`."
+};
+
 pub fn pinned_helper_manifests() -> Vec<ToolchainManifest> {
     vec![
         ToolchainManifest {
             helper_id: "ssh".to_string(),
             display_name: "OpenSSH Client".to_string(),
             version_requirement: ">=8.0".to_string(),
-            architecture: "arm64".to_string(),
+            architecture: HOST_ARCH.to_string(),
             trusted_origin: "macOS System (/usr/bin/ssh)".to_string(),
             expected_sha256: None,
             license: "BSD".to_string(),
@@ -24,61 +48,69 @@ pub fn pinned_helper_manifests() -> Vec<ToolchainManifest> {
             helper_id: "aws".to_string(),
             display_name: "AWS CLI v2".to_string(),
             version_requirement: ">=2.15".to_string(),
-            architecture: "arm64".to_string(),
+            architecture: HOST_ARCH.to_string(),
             trusted_origin: "https://awscli.amazonaws.com/AWSCLIV2.pkg".to_string(),
             expected_sha256: None,
             license: "Apache-2.0".to_string(),
-            install_guidance: "Install official AWS CLI v2 from aws.amazon.com/cli or `brew install awscli`.".to_string(),
+            install_guidance:
+                "Install official AWS CLI v2 from aws.amazon.com/cli or `brew install awscli`."
+                    .to_string(),
         },
         ToolchainManifest {
             helper_id: "session-manager-plugin".to_string(),
             display_name: "AWS Session Manager Plugin".to_string(),
             version_requirement: ">=1.2".to_string(),
-            architecture: "arm64".to_string(),
-            trusted_origin: "https://s3.amazonaws.com/session-manager-downloads/plugin/latest/mac_arm64/session-manager-plugin.pkg".to_string(),
+            architecture: HOST_ARCH.to_string(),
+            trusted_origin: SSM_PLUGIN_ORIGIN.to_string(),
             expected_sha256: None,
             license: "Apache-2.0".to_string(),
-            install_guidance: "Install official AWS Session Manager Plugin for Apple Silicon.".to_string(),
+            install_guidance: SSM_PLUGIN_GUIDANCE.to_string(),
         },
         ToolchainManifest {
             helper_id: "gcloud".to_string(),
             display_name: "Google Cloud CLI".to_string(),
             version_requirement: ">=460.0".to_string(),
-            architecture: "arm64".to_string(),
+            architecture: HOST_ARCH.to_string(),
             trusted_origin: "https://cloud.google.com/sdk/docs/install".to_string(),
             expected_sha256: None,
             license: "Apache-2.0".to_string(),
-            install_guidance: "Install official Google Cloud CLI from cloud.google.com/sdk.".to_string(),
+            install_guidance: "Install official Google Cloud CLI from cloud.google.com/sdk."
+                .to_string(),
         },
         ToolchainManifest {
             helper_id: "cloud-sql-proxy".to_string(),
             display_name: "Cloud SQL Auth Proxy v2".to_string(),
             version_requirement: ">=2.10".to_string(),
-            architecture: "arm64".to_string(),
-            trusted_origin: "https://storage.googleapis.com/cloud-sql-connectors/cloud-sql-proxy/".to_string(),
+            architecture: HOST_ARCH.to_string(),
+            trusted_origin: "https://storage.googleapis.com/cloud-sql-connectors/cloud-sql-proxy/"
+                .to_string(),
             expected_sha256: None,
             license: "Apache-2.0".to_string(),
-            install_guidance: "Download official Cloud SQL Auth Proxy v2 (darwin.arm64) or `brew install cloud-sql-proxy`.".to_string(),
+            install_guidance: CLOUD_SQL_PROXY_GUIDANCE.to_string(),
         },
         ToolchainManifest {
             helper_id: "az".to_string(),
             display_name: "Azure CLI".to_string(),
             version_requirement: ">=2.58".to_string(),
-            architecture: "arm64".to_string(),
-            trusted_origin: "https://learn.microsoft.com/cli/azure/install-azure-cli-macos".to_string(),
+            architecture: HOST_ARCH.to_string(),
+            trusted_origin: "https://learn.microsoft.com/cli/azure/install-azure-cli-macos"
+                .to_string(),
             expected_sha256: None,
             license: "MIT".to_string(),
-            install_guidance: "Install official Azure CLI via `brew install azure-cli`.".to_string(),
+            install_guidance: "Install official Azure CLI via `brew install azure-cli`."
+                .to_string(),
         },
         ToolchainManifest {
             helper_id: "kubectl".to_string(),
             display_name: "Kubernetes CLI (kubectl)".to_string(),
             version_requirement: ">=1.28".to_string(),
-            architecture: "arm64".to_string(),
-            trusted_origin: "https://kubernetes.io/docs/tasks/tools/install-kubectl-macos/".to_string(),
+            architecture: HOST_ARCH.to_string(),
+            trusted_origin: "https://kubernetes.io/docs/tasks/tools/install-kubectl-macos/"
+                .to_string(),
             expected_sha256: None,
             license: "Apache-2.0".to_string(),
-            install_guidance: "Install official kubectl via `brew install kubernetes-cli`.".to_string(),
+            install_guidance: "Install official kubectl via `brew install kubernetes-cli`."
+                .to_string(),
         },
     ]
 }
@@ -325,5 +357,34 @@ fi
         assert!(ver.contains("Client Version: v1.30.0"), "got: {ver}");
         assert!(!ver.contains("secret_tok"));
         assert!(!ver.contains("env-leaked"));
+    }
+
+    #[test]
+    fn pinned_manifests_match_host_architecture() {
+        let manifests = pinned_helper_manifests();
+        assert!(!manifests.is_empty());
+        for m in &manifests {
+            assert_eq!(m.architecture, HOST_ARCH, "helper {}", m.helper_id);
+        }
+
+        let ssm = manifests
+            .iter()
+            .find(|m| m.helper_id == "session-manager-plugin")
+            .unwrap();
+        let proxy = manifests
+            .iter()
+            .find(|m| m.helper_id == "cloud-sql-proxy")
+            .unwrap();
+        if cfg!(target_arch = "x86_64") {
+            assert_eq!(HOST_ARCH, "amd64");
+            assert!(ssm.trusted_origin.contains("/latest/mac/"));
+            assert!(ssm.install_guidance.contains("Intel"));
+            assert!(proxy.install_guidance.contains("darwin.amd64"));
+        } else {
+            assert_eq!(HOST_ARCH, "arm64");
+            assert!(ssm.trusted_origin.contains("/latest/mac_arm64/"));
+            assert!(ssm.install_guidance.contains("Apple Silicon"));
+            assert!(proxy.install_guidance.contains("darwin.arm64"));
+        }
     }
 }

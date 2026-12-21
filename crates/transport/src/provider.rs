@@ -233,9 +233,11 @@ impl DefaultTransportProvider {
                         ErrorCategory::HelperMissing,
                         "AWS Session Manager Plugin (`session-manager-plugin`) not found",
                     )
-                    .with_remediation(
-                        "Install the official AWS Session Manager Plugin for Apple Silicon.",
-                    ));
+                    .with_remediation(if cfg!(target_arch = "x86_64") {
+                        "Install the official AWS Session Manager Plugin for macOS (Intel)."
+                    } else {
+                        "Install the official AWS Session Manager Plugin for Apple Silicon."
+                    }));
                 }
                 let local_port = reserve_loopback_port()?;
                 let params_json = serde_json::json!({
