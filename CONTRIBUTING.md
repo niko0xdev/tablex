@@ -6,7 +6,7 @@ For a bug report, include the TableX version, macOS version, database engine and
 
 ## Develop locally
 
-Use an Apple silicon Mac with the Xcode Command Line Tools and [rustup](https://rustup.rs/). Run `cargo run --locked --package tablex` to open the app. The [agent operating contract](AGENTS.md) describes the architecture and security boundaries.
+Use a Mac (Apple silicon or Intel) with the Xcode Command Line Tools and [rustup](https://rustup.rs/). Run `cargo run --locked --package tablex` to open the app. The [agent operating contract](AGENTS.md) describes the architecture and security boundaries.
 
 Run the checks before opening a pull request.
 
@@ -16,4 +16,4 @@ cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked
 ```
 
-Use `./packaging/macos/build_dmg.sh` to build the app bundle and DMG. For changes to a user journey, include the steps and environment used to verify it. Keep changes focused and describe any limits of that verification. Contributions to the project are made under the [MIT Licence](LICENSE).
+Use `./packaging/macos/build_dmg.sh` (supports `--arch arm64|amd64|all`, defaults to `arm64`) to build the app bundle and DMG. For changes to a user journey, include the steps and environment used to verify it. Keep changes focused and describe any limits of that verification. Contributions to the project are made under the [MIT Licence](LICENSE).

@@ -4,13 +4,37 @@
 
 Browse tables, edit data, and run SQL against PostgreSQL, MySQL, MariaDB, and SQLite. Ask a question in the app, review the SQL plan, and choose which steps to run.
 
-[Download the macOS preview](https://github.com/niko0xdev/tablex/releases) · [Try it with SQLite](#try-it-with-sqlite) · [Documentation](docs/README.md) · [Build from source](#build-from-source)
+[Download for macOS](https://github.com/niko0xdev/tablex/releases/latest) · [Features](#features) · [Try it with SQLite](#try-it-with-sqlite) · [Documentation](docs/README.md) · [Build from source](#build-from-source)
 
 ![TableX showing two proposed SQL steps and the Run step button on a sample database](design/previews/04-thread-plan.jpg)
 
+## Features
+
+- **Database engines & data grid**: PostgreSQL, MySQL, MariaDB, and bundled SQLite with a virtualized data grid, server-side pagination, staged pending edits with optimistic concurrency checks, streaming CSV/JSON export, and transactional CSV import.
+- **SQL editor & Record trace**: Tree-sitter SQL editor (`⌘↩` runs the current statement, `⇧⌘↩` runs the full buffer, `⌘S` saves local drafts only and never commits), query history, and **Record trace** for key/foreign-key investigation with redacted Markdown evidence export.
+- **Connections & cloud helpers**: Direct connections with strict TLS verification and original hostname SNI, SSH and SOCKS5 tunnels, Kubernetes port-forward, and official CLI helpers for AWS RDS/SSM, GCP Cloud SQL Auth Proxy/IAP, and Azure Flexible Server/Bastion.
+- **Safety & privacy**: Local-first state under `~/Library/Application Support/dev.tablex.app`, credentials stored in macOS Keychain (never plaintext), and Production profiles that default to read-only with a persistent indicator and query text omitted from history by default.
+- **Built-in local agent workflow**: Plan and Act modes with Claude Code, Codex CLI, OpenCode, Gemini CLI, Pi, or Goose — schema-only planning by default and mandatory review before writes.
+
 ## Install
 
-The preview requires macOS 14 or later on Apple silicon (`arm64`) or Intel (`amd64`). Download the matching DMG (`TableX-<version>-arm64.dmg` or `TableX-<version>-amd64.dmg`) and its SHA-256 file from Releases. With both files in the same directory, run `shasum -a 256 -c` followed by the downloaded `.sha256` filename. Open the verified DMG and drag TableX to Applications. See the release notes for that build's signing and notarisation status.
+Requires **macOS 14 or later** on **Apple Silicon (`arm64`)** or **Intel (`amd64`)**. Releases starting with `v0.1.6` are signed with an Apple Developer ID, notarized by Apple, and stapled for macOS Gatekeeper.
+
+Download the matching DMG and `.sha256` file from [GitHub Releases](https://github.com/niko0xdev/tablex/releases/latest):
+
+| Mac architecture | Download |
+|---|---|
+| Apple Silicon (`arm64`) | `TableX-<version>-arm64.dmg` + `.sha256` |
+| Intel (`amd64`) | `TableX-<version>-amd64.dmg` + `.sha256` |
+
+With both files in the same directory, verify the download checksum before opening the DMG:
+
+```sh
+shasum -a 256 -c TableX-<version>-arm64.dmg.sha256   # Apple Silicon
+shasum -a 256 -c TableX-<version>-amd64.dmg.sha256   # Intel
+```
+
+Open the verified DMG and drag **TableX** to **Applications**. See the release notes for each build's exact SHA-256 checksums and signing status.
 
 If you used Database Studio 0.1.0, quit it before opening TableX for the first time. TableX copies its saved profiles, settings, and history. macOS may ask for permission to move saved passwords to the new Keychain service.
 
@@ -45,11 +69,12 @@ The agent receives the question and schema context by default. TableX includes r
 
 ## Build from source
 
-On an Apple silicon Mac, install the Xcode Command Line Tools and [rustup](https://rustup.rs/). The repository pins the Rust toolchain.
+On a Mac (Apple silicon or Intel), install the Xcode Command Line Tools and [rustup](https://rustup.rs/). The repository pins the Rust toolchain and both macOS targets.
 
 ```sh
 cargo run --locked --package tablex
 cargo test --workspace --locked
+./packaging/macos/build_dmg.sh --arch arm64   # or amd64 / all
 ```
 
 See [Contributing](CONTRIBUTING.md) for the full checks and packaging command, [Security](SECURITY.md) for private reporting, and the [runbooks](docs/runbooks/README.md) for connection and migration troubleshooting.
